@@ -11,6 +11,8 @@ import { ProviderLogoOrb } from '../../ui/ProviderLogo'
 import { Section } from '../../ui/Section'
 import { apiKeyAreaCopy, apiKeyStorageNote, isProfileUnlockError, PROFILE_CREDENTIAL_STORE } from './credential-store'
 import { CustomEndpointField } from './CustomEndpointField'
+import { activationPatch, cleanKeyInput, endpointAddress, shownTail } from './key-input'
+import { choosesModel, modelOptions } from './model-choices'
 import { pickReadyProvider } from './provider-readiness'
 
 type Phase =
@@ -20,54 +22,19 @@ type Phase =
   | { kind: 'works'; provider: ProviderId }
   | { kind: 'choice'; providers: ProviderId[]; note?: string }
   | { kind: 'error'; message: string; provider?: ProviderId }
+  | { kind: 'address'; note: string }
 
 const ENV_KEY = 'This provider’s key is set in the environment. Remove it there before pasting one here.'
-const CUSTOM_ENDPOINT_PLACEHOLDER = 'https://your-endpoint/v1'
-const NON_API_PROVIDERS = new Set<ProviderId>(['dust', 'claude-cli', 'codex-cli', 'gemini-cli', 'cloudflare', 'local'])
-
-/** Custom is rejected unless customBaseUrl is already https. Seed the placeholder in that case only. */
-function activationPatch(provider: ProviderId, customBaseUrl: string): Partial<PublicSettings> {
-  if (provider === 'custom' && !/^https:\/\//i.test(customBaseUrl)) {
-    return { provider, customBaseUrl: CUSTOM_ENDPOINT_PLACEHOLDER }
-  }
-  return { provider }
-}
+const NON_API_PROVIDERS = new Set<ProviderId>(['dust', 'claude-cli', 'codex-cli', 'gemini-cli', 'local'])
 
 function ProviderMark({ id }: { id: ProviderId }): JSX.Element {
   return <ProviderLogoOrb id={id} size={20} />
-}
-
-function shownTail(tail: string | undefined): string {
-  if (!tail || !/^[A-Za-z0-9_-]{4}$/.test(tail)) return '••••'
-  return `•••• ${tail}`
 }
 
 function rowStatus(id: ProviderId, phase: Phase, unhealthy: PublicSettings['unhealthyProviders']): string {
   if (phase.kind === 'works' && phase.provider === id) return 'Works ✓'
   if (unhealthy.some((row) => row.provider === id && row.reason === 'auth')) return 'Not working'
   return 'Saved'
-}
-
-/** Merge curated models first, then any live-discovered models and the user's current choice. */
-function modelOptions(id: ProviderId, current: string, discovered?: readonly string[]): string[] {
-  const out: string[] = []
-  const seen = new Set<string>()
-  const add = (model: string): void => {
-    if (!model || seen.has(model)) return
-    seen.add(model)
-    out.push(model)
-  }
-  if (current) add(current)
-  for (const model of PROVIDERS[id].models) add(model)
-  if (discovered) {
-    for (const model of discovered) add(model)
-  }
-  return out
-}
-
-/** Anthropic's models are a cost guardrail, not a choice. Empty model lists have nothing to pick. */
-function choosesModel(id: ProviderId, discovered?: readonly string[]): boolean {
-  return id !== 'anthropic' && (PROVIDERS[id].models.length > 0 || (discovered?.length ?? 0) > 0)
 }
 
 const rowBtn = [
@@ -89,6 +56,7 @@ function savedKeyRow(args: {
   onArmRemove: (id: ProviderId) => void
   onCancelRemove: () => void
   patch: (p: Partial<PublicSettings>) => void
+  onKeyDetached: (url: string) => void
 }): JSX.Element {
   const { id, settings, phase, discovered, providerLocked, modelsLocked, confirmRemove } = args
   const label = PROVIDERS[id].label
@@ -126,7 +94,7 @@ function savedKeyRow(args: {
         </span>
         <span className={`shrink-0 text-[11px] font-medium ${statusTone}`}>{statusText}</span>
         {active ? (
-          <span className="shrink-0 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
+          <span className="shrink-0 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]">
             In use
           </span>
         ) : !allowed ? (
@@ -243,6 +211,7 @@ function savedKeyRow(args: {
                 {options.length} live
               </span>
             ) : null}
+            <ManagedChip keys={settings.managedKeys} k="providerModels" />
           </label>
         </div>
       ) : null}
@@ -252,43 +221,13 @@ function savedKeyRow(args: {
           value={settings.customBaseUrl}
           required={settings.provider === 'custom'}
           disabled={settings.managedKeys.includes('customBaseUrl')}
+          hasKey={!fromEnv}
           patch={args.patch}
+          onSaved={fromEnv ? undefined : args.onKeyDetached}
         />
       ) : null}
     </li>
   )
-}
-
-const OUTER_QUOTE_PAIRS: readonly [string, string][] = [
-  ['"', '"'],
-  ["'", "'"],
-  ['`', '`'],
-  ['\u201C', '\u201D'],
-  ['\u2018', '\u2019'],
-  ['\u00AB', '\u00BB']
-]
-
-function stripOuterQuotes(value: string): string {
-  for (const [open, close] of OUTER_QUOTE_PAIRS) {
-    if (value.length >= 2 && value.startsWith(open) && value.endsWith(close)) {
-      return value.slice(open.length, -close.length).trim()
-    }
-  }
-  return value
-}
-
-function cleanKeyInput(raw: string): string {
-  let text = raw.replace(/[\r\n\u200B-\u200D\uFEFF]/g, '').trim()
-  for (let i = 0; i < 3; i++) {
-    const before = text
-    text = stripOuterQuotes(text)
-    if (/^bearer\s+/i.test(text)) {
-      text = text.replace(/^bearer\s+/i, '').trim()
-    }
-    text = stripOuterQuotes(text)
-    if (text === before) break
-  }
-  return text
 }
 
 export function ApiKeyOne({
@@ -314,7 +253,7 @@ export function ApiKeyOne({
   confirmRemove: ProviderId | null
   onArmRemove: (id: ProviderId) => void
   onCancelRemove: () => void
-  /** When set, Use asks the parent. Cloudflare login stays on that path. */
+  /** When set, Use asks the parent. */
   onActivate?: (id: ProviderId) => void
 }): JSX.Element {
   const provider = settings.provider
@@ -330,6 +269,7 @@ export function ApiKeyOne({
   const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null)
   const gen = useRef(0)
   const pasted = useRef<string | null>(null)
+  const ownKey = useRef(false) // the next key is for the person's own endpoint: probe no provider with it
   const modelInputId = useId()
   const inputId = 'api-key-one'
   const saved = PROVIDER_IDS.filter(
@@ -346,18 +286,19 @@ export function ApiKeyOne({
     return gen.current
   }
 
-  const activateAfterSave = async (provider: ProviderId, ticket: number): Promise<void> => {
+  const activateAfterSave = async (provider: ProviderId, ticket: number, url: string): Promise<void> => {
     if (gen.current !== ticket) return
     const allowed = settings.allowedProviders
     const locked = settings.managedKeys.includes('provider') || !!settings.modelPolicyCapabilities.askChat
     if (!locked && (!allowed || allowed.includes(provider))) {
       try {
-        await patch(activationPatch(provider, settings.customBaseUrl))
+        await patch(activationPatch(provider, url))
       } catch {
         // The key is already in the keystore. A failed switch must not look like a rejected key.
       }
     }
     if (gen.current !== ticket) return
+    ownKey.current = false
     setDraft('')
     setPhase({ kind: 'works', provider })
   }
@@ -407,16 +348,28 @@ export function ApiKeyOne({
       setRecoveryAvailable(isProfileUnlockError(message))
       return
     }
-    await activateAfterSave(res.provider, ticket)
+    await activateAfterSave(res.provider, ticket, settings.customBaseUrl)
   }
 
-  const verifyAndSave = async (provider: ProviderId, secret: string, ticket: number): Promise<void> => {
+  /** `url` is the own endpoint's address: passed in when the field below has just saved a new one. */
+  const verifyAndSave = async (
+    provider: ProviderId,
+    secret: string,
+    ticket: number,
+    url: string = settings.customBaseUrl
+  ): Promise<void> => {
     if (gen.current !== ticket) return
+    ownKey.current = provider === 'custom'
     if (settings.envKeys.includes(provider)) {
       setPhase({ kind: 'error', provider, message: ENV_KEY })
       return
     }
     setRecoveryAvailable(false)
+    // The check goes to the person's own endpoint, so it needs the address first.
+    if (provider === 'custom' && !endpointAddress(url)) {
+      setPhase({ kind: 'address', note: 'Enter your endpoint address. The key is checked after that.' })
+      return
+    }
     setPhase({ kind: 'checking', provider })
     let res: TestKeyResponse
     try {
@@ -443,7 +396,7 @@ export function ApiKeyOne({
       setRecoveryAvailable(isProfileUnlockError(message))
       return
     }
-    await activateAfterSave(provider, ticket)
+    await activateAfterSave(provider, ticket, url)
   }
 
   const onKeyChange = (value: string): void => {
@@ -471,7 +424,7 @@ export function ApiKeyOne({
         (typeof window !== 'undefined' && typeof window.toto?.detectApiKey === 'function'
           ? window.toto.detectApiKey
           : undefined)
-      if (resolver) {
+      if (resolver && !ownKey.current && !(provider === 'custom' && !settings.hasKeys.custom)) {
         void detectAndSave(cleaned, verdict.providers, ticket, resolver)
         return
       }
@@ -480,6 +433,12 @@ export function ApiKeyOne({
     }
     if (verdict.kind === 'blocked') {
       setPhase({ kind: 'error', message: 'That provider is restricted by your organization.' })
+      return
+    }
+    // An own endpoint may use a short key of any shape: offer it, and check nothing until it is chosen.
+    if (verdict.kind === 'short' && (!allowed || allowed.includes('custom')) && /^\S{4,}$/.test(cleaned)) {
+      const note = 'Paste a full API key. For a short key of your own endpoint, choose Custom below.'
+      setPhase({ kind: 'choice', providers: ['custom'], note })
       return
     }
     setPhase({ kind: 'error', message: 'Paste a full API key.' })
@@ -533,6 +492,8 @@ export function ApiKeyOne({
   const modelPolicyLocked = !!askChatPolicy
   const providerLocked = settings.managedKeys.includes('provider') || modelPolicyLocked
   const modelsLocked = modelPolicyLocked || settings.managedKeys.includes('providerModels')
+  const thinkLocked =
+    provider === 'anthropic' || modelPolicyLocked || settings.managedKeys.includes('providerModelsThinking')
   const def = PROVIDERS[provider]
   const showAdvanced = !NON_API_PROVIDERS.has(provider) && (saved.includes(provider) || provider === 'custom')
 
@@ -638,6 +599,7 @@ export function ApiKeyOne({
             Checking {PROVIDERS[phase.provider].label}…
           </span>
         ) : null}
+        {phase.kind === 'address' ? <span>{phase.note}</span> : null}
         {phase.kind === 'works' ? <span className="font-medium text-[color:var(--cl-success)]">Works ✓</span> : null}
         {phase.kind === 'error' ? (
           <span className="flex items-start gap-1.5 text-[color:var(--cl-destructive)]">
@@ -646,6 +608,22 @@ export function ApiKeyOne({
           </span>
         ) : null}
       </div>
+
+      {phase.kind === 'address' ||
+      (phase.kind === 'error' && phase.provider === 'custom' && !settings.hasKeys.custom) ? (
+        <div className="mt-2 flex">
+          <CustomEndpointField
+            value={endpointAddress(settings.customBaseUrl)}
+            required
+            disabled={settings.managedKeys.includes('customBaseUrl')}
+            patch={patch}
+            onSaved={(url) => {
+              const secret = cleanKeyInput(draft)
+              if (secret) void verifyAndSave('custom', secret, nextTicket(), url)
+            }}
+          />
+        </div>
+      ) : null}
 
       {phase.kind === 'choice' ? (
         <div className="mt-2 flex flex-col gap-2">
@@ -678,7 +656,7 @@ export function ApiKeyOne({
           }
         >
           <div className="flex items-start gap-1.5">
-            <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
+            <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--color-accent-text)]" />
             <span>
               This install cannot unlock the existing encrypted profile. You can restore {PROFILE_CREDENTIAL_STORE}{' '}
               access and try again, or create a fresh local profile.
@@ -704,13 +682,14 @@ export function ApiKeyOne({
 
       {storage.detail ? (
         <details className="mt-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-          <summary className="no-drag cl-focus w-fit cursor-pointer list-none text-[12px] text-[color:var(--cl-primary)]">
+          <summary className="no-drag cl-focus w-fit cursor-pointer list-none text-[12px] text-[color:var(--color-accent-text)]">
             Learn more
           </summary>
           <p className="m-0 mt-1 max-w-[42rem] leading-relaxed">{storage.detail}</p>
         </details>
       ) : null}
 
+      <ManagedChip keys={settings.managedKeys} k="provider" />
       {saved.length > 0 ? (
         <ul className="mt-3 flex flex-col gap-2 border-t border-[var(--cl-border)] pt-3">
           {saved.map((id) =>
@@ -727,7 +706,12 @@ export function ApiKeyOne({
               onRemove,
               onArmRemove,
               onCancelRemove,
-              patch
+              patch,
+              onKeyDetached: (url) => {
+                nextTicket()
+                ownKey.current = !!url
+                setPhase(url ? { kind: 'address', note: 'Paste the key for this address.' } : { kind: 'idle' })
+              }
             })
           )}
         </ul>
@@ -785,27 +769,16 @@ export function ApiKeyOne({
                   id={`think-${provider}`}
                   list={`m-${provider}`}
                   value={settings.providerModelsThinking[provider] ?? ''}
-                  disabled={
-                    provider === 'anthropic' ||
-                    modelPolicyLocked ||
-                    settings.managedKeys.includes('providerModelsThinking')
-                  }
+                  disabled={thinkLocked}
                   onCommit={(v) =>
                     patch({
                       providerModelsThinking: { ...settings.providerModelsThinking, [provider]: v }
                     })
                   }
                   placeholder={def.thinkModel || def.defaultModel || 'thinking model id'}
-                  className={[
-                    'w-full',
-                    ctl,
-                    provider === 'anthropic' ||
-                    modelPolicyLocked ||
-                    settings.managedKeys.includes('providerModelsThinking')
-                      ? 'opacity-60'
-                      : ''
-                  ].join(' ')}
+                  className={['w-full', ctl, thinkLocked ? 'opacity-60' : ''].join(' ')}
                 />
+                <ManagedChip keys={settings.managedKeys} k="providerModelsThinking" />
               </div>
               {provider === 'anthropic' ? (
                 <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">

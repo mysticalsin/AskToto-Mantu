@@ -53,6 +53,25 @@ describe('meeting record service', () => {
     expect(files.size).toBe(0)
   })
 
+  it('deleting an item the person added removes it and its words', async () => {
+    const { service, files } = setup()
+    await service.edit('a.md', { file: 'a.md', op: 'add', kind: 'decision', text: 'Book the spare room' })
+    const added = (await service.get('a.md')).items.find((i) => i.text === 'Book the spare room')!
+    expect(await service.edit('a.md', { file: 'a.md', op: 'delete', id: added.id })).toBe(true)
+    expect((await service.get('a.md')).items.filter((i) => i.id === added.id)).toEqual([])
+    expect(files.get(sidecarPath(FOLDER, 'a.md'))).not.toContain('Book the spare room')
+  })
+
+  it('a delete kept beside an added item by an earlier version hides it', async () => {
+    const { service, files } = setup()
+    const at = '2026-01-01T00:00:00.000Z'
+    await service.edit('a.md', { file: 'a.md', op: 'add', kind: 'decision', text: 'Book the spare room' })
+    const stored = JSON.parse(files.get(sidecarPath(FOLDER, 'a.md'))!)
+    stored.edits[stored.added[0].id] = { op: 'delete', at }
+    files.set(sidecarPath(FOLDER, 'a.md'), JSON.stringify(stored))
+    expect((await service.get('a.md')).items.filter((i) => i.text === 'Book the spare room')).toEqual([])
+  })
+
   it('edits removal failure does not throw', async () => {
     const { store } = setup()
     const failing: RecordEditsDeps = {

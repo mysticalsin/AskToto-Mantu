@@ -7,6 +7,7 @@
  * not covered.
  */
 import { execFileAsync, getProcessIdentity, type ProcessIdentity, type SidecarRegistry } from './registry'
+import { refuseWinHelper, winHelperSpec } from './win-helper'
 import { WINDOWS_POWERSHELL } from '../../win-security'
 
 export interface ProcessLink {
@@ -48,12 +49,34 @@ export function parseLinks(text: string): ProcessLink[] {
   return out
 }
 
-/** The one Windows listing per tick: pid and parent pid of every process. */
+/** The PowerShell form of the one Windows listing per tick: pid and parent pid of every process. */
 export const WINDOWS_LINKS_SCRIPT =
   'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'
 
+/** The listing from Métis's own program, or null when there is none or it failed. A working listing is never empty:
+ *  it holds at least this process. */
+async function listProgramLinks(): Promise<ProcessLink[] | null> {
+  const program = winHelperSpec('process-links')
+  if (!program) return null
+  try {
+    const { stdout } = await execFileAsync(program.command, program.args, {
+      encoding: 'utf8',
+      timeout: 15_000,
+      windowsHide: true
+    })
+    const links = parseLinks(stdout)
+    if (links.length > 0) return links
+    refuseWinHelper('process-links', 'no process in the answer')
+  } catch (error) {
+    refuseWinHelper('process-links', String((error as { code?: unknown }).code ?? (error as Error).name))
+  }
+  return null
+}
+
 export async function listProductionLinks(): Promise<ProcessLink[]> {
   if (process.platform === 'win32') {
+    const links = await listProgramLinks()
+    if (links) return links
     const { stdout } = await execFileAsync(
       WINDOWS_POWERSHELL,
       ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_LINKS_SCRIPT],

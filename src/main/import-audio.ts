@@ -105,7 +105,7 @@ export function audioPickerDialogOptions(): Electron.OpenDialogOptions {
   }
 }
 
-function stagePath(path: string): { file?: ImportAudioPickedFile; skipped?: ImportAudioSkippedFile } {
+async function lookAt(path: string): Promise<{ source?: ImportJobSource; skipped?: ImportAudioSkippedFile }> {
   let stat: ReturnType<typeof statSync>
   try {
     stat = statSync(path)
@@ -118,10 +118,13 @@ function stagePath(path: string): { file?: ImportAudioPickedFile; skipped?: Impo
   if (stat.size > MAX_SOURCE_BYTES) {
     return { skipped: { name: basename(path), error: 'That file is larger than 500 MB. Choose a smaller recording.' } }
   }
-  const token = randomBytes(24).toString('base64url')
-  const source = { path, name: basename(path), sizeBytes: stat.size, mtimeMs: stat.mtimeMs, pickedAt: Date.now() }
-  pendingPicks.set(token, source)
-  return { file: { token, name: source.name, sizeBytes: source.sizeBytes, mtimeMs: source.mtimeMs } }
+  // Said here, where each file gets its own reason: a batch start would only count it as dropped.
+  const media = await sniffMediaFile(path).catch(() => null)
+  if (!media) {
+    const error = media === null ? 'Could not read the selected file.' : IMPORT_NOT_MEDIA
+    return { skipped: { name: basename(path), error } }
+  }
+  return { source: { path, name: basename(path), sizeBytes: stat.size, mtimeMs: stat.mtimeMs } }
 }
 
 function assemblePickResult(files: ImportAudioPickedFile[], skipped: ImportAudioSkippedFile[]): ImportAudioPickResult {
@@ -142,17 +145,24 @@ function assemblePickResult(files: ImportAudioPickedFile[], skipped: ImportAudio
 }
 
 /** Stage one or more already-chosen absolute paths (native picker or preload drop). Never returns paths. */
-export function offerAudioPaths(paths: string[]): ImportAudioPickResult {
+export async function offerAudioPaths(paths: string[]): Promise<ImportAudioPickResult> {
   clearExpiredPicks()
   const unique = [...new Set(paths.filter((p) => typeof p === 'string' && p.length > 0))].slice(0, MAX_IMPORT_SELECTION)
   if (!unique.length) return { cancelled: true }
-  const files: ImportAudioPickedFile[] = []
+  const sources: ImportJobSource[] = []
   const skipped: ImportAudioSkippedFile[] = []
   for (const path of unique) {
-    const staged = stagePath(path)
-    if (staged.file) files.push(staged.file)
-    else if (staged.skipped) skipped.push(staged.skipped)
+    const seen = await lookAt(path) // one at a time, so the files keep the order of the pick
+    if (seen.source) sources.push(seen.source)
+    else if (seen.skipped) skipped.push(seen.skipped)
   }
+  // Their time begins after the last look: a cloud file that downloads for minutes takes nothing off the others.
+  const pickedAt = Date.now()
+  const files = sources.map((source): ImportAudioPickedFile => {
+    const token = randomBytes(24).toString('base64url')
+    pendingPicks.set(token, { ...source, pickedAt })
+    return { token, name: source.name, sizeBytes: source.sizeBytes, mtimeMs: source.mtimeMs }
+  })
   return assemblePickResult(files, skipped)
 }
 
@@ -289,7 +299,7 @@ export async function pickAudioFile(
 }
 
 /** Consume a single-use pick capability and verify the source did not change after selection. */
-export function consumePickedAudio(token: string): ImportJobSource {
+export async function consumePickedAudio(token: string): Promise<ImportJobSource> {
   clearExpiredPicks()
   const pick = pendingPicks.get(token)
   pendingPicks.delete(token)
@@ -303,9 +313,10 @@ export function consumePickedAudio(token: string): ImportJobSource {
   if (stat.size !== pick.sizeBytes || stat.mtimeMs !== pick.mtimeMs) {
     throw new Error('The selected recording changed after it was chosen. Choose it again.')
   }
-  if (!sniffMediaFile(pick.path)) {
-    throw new Error(IMPORT_NOT_MEDIA)
-  }
+  const media = await sniffMediaFile(pick.path).catch(() => {
+    throw new Error('The selected recording is no longer available.')
+  })
+  if (!media) throw new Error(IMPORT_NOT_MEDIA)
   return { path: pick.path, name: pick.name, sizeBytes: pick.sizeBytes, mtimeMs: pick.mtimeMs }
 }
 

@@ -3,6 +3,9 @@
  * Without it, the next enrollment re-saves the cached profiles and resurrects erased biometric data.
  * Kept separate from speaker-id.ts so the erasers need not import the extractor and Electron code.
  */
+/** One store per account: a voice kept under one is never matched or rewritten under another. */
+export { localMark as voiceprintMark } from './memory-partition/item-owner'
+
 const resets = new Set<() => void>()
 
 /** Called by each SpeakerId instance; returns an unregister function. */

@@ -16,7 +16,7 @@ export { preloadableLazy, type PreloadableView }
 
 const views = {
   settings: preloadableLazy(() => import('../components/Settings').then((m) => ({ default: m.Settings }))),
-  review: preloadableLazy(() => import('../components/Review').then((m) => ({ default: m.Review }))),
+  review: preloadableLazy(() => import('../components/ReviewPage').then((m) => ({ default: m.ReviewPage }))),
   history: preloadableLazy(() => import('../components/RecallView').then((m) => ({ default: m.RecallView }))),
   agenda: preloadableLazy(() => import('../components/AgendaView').then((m) => ({ default: m.AgendaView }))),
   brain: preloadableLazy(() => import('../components/BrainView').then((m) => ({ default: m.BrainView }))),

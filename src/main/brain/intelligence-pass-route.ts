@@ -10,7 +10,7 @@ import { cappedNotice } from '../llm/capped-notice'
 import { localBaseReady } from '../llm/local-routing'
 import { getState as localRuntimeState } from '../llm/local-runtime'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
-import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
+import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
 import { intelligenceRequiresLocal } from '@shared/intelligence-pass'
 
@@ -46,7 +46,6 @@ function pickConfiguredApiCandidate(s: Settings, allowed: string[] | null): Inte
     if (p === 'dust') continue
     if (!operatorTransport && requiresUserBaseUrl(p) && !providerBaseUrl(p, s)) continue
     let model = resolveModelTier(p, s.providerModels, s.providerModelsThinking, 'deep', s.providerModelsDeep)
-    if (operatorTransport && p === 'cloudflare') model = resolvePortalCloudflareModel(model, 'deep')
     if (def.kind !== 'cli' && !model) continue
     // M2-0412: fleet policy pins the final model for a provider it governs, same as the ask/ingest paths.
     if (def.kind !== 'cli') model = resolveManagedModel(s, 'recap', p, model)

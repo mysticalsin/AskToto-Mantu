@@ -233,6 +233,19 @@ describe('temporary meeting audio spool', () => {
     expect(spool.activeMeetings()).toEqual([])
   })
 
+  it('keeps another owner’s recent audio at launch and at later sweeps', async () => {
+    const first = make()
+    await first.begin(STARTED)
+    await first.append(STARTED, 'you', STARTED, tone(SR))
+    owner = 'owner-b'
+    const later = make() // a new process, another account
+    expect(await later.sweep({ previousProcess: true })).toBe(0)
+    expect(await later.sweep()).toBe(0)
+    expect(folders()).toEqual([String(STARTED)])
+    now = STARTED + 25 * 60 * 60 * 1000
+    expect(await later.sweep()).toBe(1) // the age limit still applies
+  })
+
   it('keeps a recent spool at launch so the careful pass can still run', async () => {
     const first = make()
     await first.begin(STARTED)

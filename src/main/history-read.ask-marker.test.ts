@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -47,5 +47,14 @@ describe('an ask that contains a speech-frame marker', () => {
     expect(row?.title ?? '').not.toContain('Could not read this meeting file')
     const found = await searchMeetings('metis-speech-provenance')
     expect(found.hits.some((hit) => hit.file === file && hit.snippet.includes(marker))).toBe(true)
+  })
+
+  it('leaves a copy without a turn out of History and search, and keeps its file', async () => {
+    const file = `ask-${id}.md`
+    writeFileSync(join(folder, file), askHistoryDocument({ id, updatedAt: 1, turns: [], attachments: [] })!)
+
+    expect(await listMeetings()).toEqual([])
+    expect((await searchMeetings('Ask')).hits).toEqual([])
+    expect(existsSync(join(folder, file))).toBe(true)
   })
 })

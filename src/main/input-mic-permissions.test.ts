@@ -233,14 +233,26 @@ describe('main microphone permission request gate', () => {
         env.authority.activeLease!.sessionId
       )
     ).toBe(true)
-    expect(
+    // The capture is live: Chromium asks this to put names on the microphone list.
+    const check = () =>
       env.check(env.webContents, 'media', CURRENT_ORIGIN, {
         mediaType: 'audio',
         requestingUrl: CURRENT_URL,
         isMainFrame: true
       })
-    ).toBe(false)
+    expect(check()).toBe(true)
     expect(permissionRequest(env, 'media', audioRequest())).toBe(false)
+    env.authority.stop(
+      {
+        webContentsId: env.webContents.id,
+        frameId: '41:1',
+        isTopFrame: true,
+        authSessionGeneration: 4,
+        contextRevision: 9
+      },
+      { sessionId: env.authority.activeLease!.sessionId }
+    )
+    expect(check()).toBe(false)
   })
 
   it('allows an accepted meeting only when its exact renderer has an active capture grant', () => {
@@ -407,9 +419,14 @@ describe('armed system-audio display capture', () => {
     expect(permissionRequest(staleUrl, 'media', displayRequest())).toBe(false)
     const foreign = fixture({ displayArmed: true, allowAnyContents: true })
     let allowed: boolean | undefined
-    foreign.request(otherContents(), 'media', (value) => {
-      allowed = value
-    }, displayRequest())
+    foreign.request(
+      otherContents(),
+      'media',
+      (value) => {
+        allowed = value
+      },
+      displayRequest()
+    )
     expect(allowed).toBe(false)
     const hiddenWindow = fixture({ displayArmed: true })
     hiddenWindow.setWindow(null)
@@ -436,9 +453,9 @@ describe('armed system-audio display capture', () => {
         displayRequest({ mediaTypes: ['audio'] })
       )
     ).toBe(false)
-    expect(
-      permissionRequest(fixture({ displayArmed: true }), 'media', displayRequest({ mediaTypes: ['video'] }))
-    ).toBe(true)
+    expect(permissionRequest(fixture({ displayArmed: true }), 'media', displayRequest({ mediaTypes: ['video'] }))).toBe(
+      true
+    )
     const env = fixture({ displayArmed: true })
     expect(env.check(env.webContents, 'media', CURRENT_ORIGIN, { mediaType: 'video', isMainFrame: true })).toBe(true)
     expect(env.check(env.webContents, 'media', CURRENT_ORIGIN, { isMainFrame: true })).toBe(false)

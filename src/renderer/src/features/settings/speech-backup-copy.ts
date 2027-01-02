@@ -37,7 +37,7 @@ export function backupMessage(backup: SpeechBackupSnapshot, formatTime: (ms: num
     case 'verifying':
       return 'On-device backup: checking the downloaded files.'
     case 'ready':
-      return "On-device speech: ready. Meetings are transcribed on this computer, offline too."
+      return 'On-device speech: ready. Meetings are transcribed on this computer, offline too.'
     case 'retrying':
       return `On-device backup: download paused, retrying ${at}.`
     case 'failed':
@@ -78,8 +78,8 @@ export function backupControls(backup: SpeechBackupSnapshot): BackupControl[] {
 /** The engine selector's Parakeet label: on lean it says so until the backup is actually ready. */
 export function parakeetOptionLabel(lean: boolean, backup: SpeechBackupSnapshot | undefined): string {
   return lean && backup?.state !== 'ready'
-    ? 'Parakeet Ultra · on-device backup (not ready yet)'
-    : 'Parakeet Ultra · European languages'
+    ? 'Parakeet v3 · on-device backup (not ready yet)'
+    : 'Parakeet v3 · European languages'
 }
 
 /** The engine selector's Apple Speech entry: the macOS recognizer exists only on a Mac, so Windows cannot pick it. */

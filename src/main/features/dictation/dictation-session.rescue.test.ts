@@ -4,6 +4,7 @@ import type { ChordWatcherEvent } from '../../voice/chord-watcher'
 import type { DictationInsertionResult, DictationTargetObservation } from './dictation-ports'
 import { DictationSession, type DictationSessionDeps } from './dictation-session'
 import { DICTATION_REASON_COPY } from './dictation-status'
+import { createSelfDictationPorts, SELF_DICTATION_APP_ID } from './dictation-self-target'
 
 // Synthetic fixtures only.
 const TEXT = 'Synthetic dictated sentence for the rescue'
@@ -117,6 +118,43 @@ describe('dictation rescue: words that cannot be typed are handed over, not lost
     await speak(turned)
     expect(turned.copied).toEqual([])
     expect(turned.session.snapshot().reason).toBe('secure_field')
+  })
+
+  it("never rescues a password field of Métis's own window", async () => {
+    // The person moved into a password box of the app itself between the last look and the write.
+    const own = createSelfDictationPorts(() => ({
+      id: 1,
+      isDestroyed: () => false,
+      isFocused: () => true,
+      webContents: {
+        id: 2,
+        isDestroyed: () => false,
+        executeJavaScript: async () => ({
+          editable: false,
+          secure: true,
+          tag: 'INPUT',
+          length: 0,
+          selectionStart: 0,
+          selectionEnd: 0
+        }),
+        insertText: async () => undefined
+      }
+    }))
+    const result = await own.insert({
+      kind: 'dictation.insert',
+      argsHash: 'args',
+      args: {
+        operationId: 'op',
+        target: target({ appId: SELF_DICTATION_APP_ID, windowId: 'self-win:1' }),
+        targetFingerprint: 'fp',
+        text: TEXT,
+        textHash: 'hash',
+        transcriptRevision: 1
+      }
+    })
+    const ctx = setup({ insert: result as DictationInsertionResult })
+    await speak(ctx)
+    expect(ctx.copied).toEqual([])
   })
 
   it('an uncertain insertion is not rescued: the words may already be in the field', async () => {

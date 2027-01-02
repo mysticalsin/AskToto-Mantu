@@ -12,8 +12,9 @@
  */
 const PHANTOM = new Set(['you', 'thank you', 'thanks for watching', 'thanks', 'bye', 'okay', 'ok'])
 
-// Whole-line bracketed/parenthesised caption, or a line that is only musical-note glyphs / starts with one.
-const CAPTION = /^[[(].*[\])]$|^♪+.*$/
+// Whole-line bracketed/parenthesised caption or sound between asterisks, only punctuation ("..."), or a line that is
+// only musical-note glyphs / starts with one.
+const CAPTION = /^[[(].*[\])]$|^\*[^*]+\*$|^\p{P}+$|^♪+.*$/u
 
 export function isNonSpeechLine(text: string): boolean {
   const trimmed = text.trim()
@@ -72,7 +73,11 @@ export function collapseRepeatedPhrase(text: string): string {
  * returning the identical line for window after window can't fill the transcript with dozens of copies.
  */
 export function repeatKey(text: string): string {
-  return text.trim().toLowerCase().replace(/\s+/g, ' ').replace(/[.,!?…\s]+$/g, '')
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[.,!?…\s]+$/g, '')
 }
 
 const PHANTOM_WINDOW = new Set(['hm', 'hmm', 'uh', 'um', 'ah', 'er', 'huh', 'having', 's'])
@@ -118,7 +123,10 @@ export function dropRepeatedBoundary(previous: string, next: string): string {
   if (nextWords.length === 1 || isCapitalToken(nextWord) || foldWord(nextWord).length < 4) return next
   const match = /[\p{L}\p{N}][\p{L}\p{N}'’]*/u.exec(next)
   if (match?.index === undefined) return next
-  return next.slice(match.index + match[0].length).replace(/^[\s,;:.!?-]+/u, '').trim()
+  return next
+    .slice(match.index + match[0].length)
+    .replace(/^[\s,;:.!?-]+/u, '')
+    .trim()
 }
 
 /** Last sentence mark on an echo. An ellipsis is stored as a period, matching the earlier rule. */
@@ -154,6 +162,9 @@ export function dropTrailingEcho(text: string): string {
   const gap = text.slice(prev.index! + prev[0].length, last.index)
   if (/[,:;]/.test(gap)) return text
   const removed = text.slice(last.index ?? 0)
-  const stem = text.slice(0, last.index).replace(/[\s]+$/u, '').trim()
+  const stem = text
+    .slice(0, last.index)
+    .replace(/[\s]+$/u, '')
+    .trim()
   return restoreEchoMark(stem, removed)
 }

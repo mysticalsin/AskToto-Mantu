@@ -36,6 +36,11 @@ export function recordingStartedAt(): number | null {
   return startedAt
 }
 
+/** The start time main admitted for the running meeting, or null. */
+export function recordingMeetingStart(): number | null {
+  return meetingStart
+}
+
 /** True only for the key of the meeting main admitted for the current recording. */
 export function isRecordingMeetingKey(meetingKey: string): boolean {
   return meetingStart !== null && meetingKey === meetingKeyOf(meetingStart)

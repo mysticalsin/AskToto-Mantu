@@ -46,20 +46,19 @@ export const DeliveryHealthPanel = memo(function DeliveryHealthPanel({
   return (
     <div className={card} aria-label="Delivery health">
       <SectionTitle>Delivery health</SectionTitle>
+      {h.status === 'no_data' && mine.length === 0 ? (
+        <EmptyNote>No delivery call is recorded for this account.</EmptyNote>
+      ) : (
+        <>
       <div className="flex flex-wrap items-center gap-2">
         <Pill tone={s.tone}>{s.label}</Pill>
         {h.deliveryCalls > 0 && (
-          <span className="text-xs text-white/45">
+          <span className="text-xs text-white/60">
             {h.analysedCalls} of {h.deliveryCalls} delivery call{h.deliveryCalls === 1 ? '' : 's'} analysed
           </span>
         )}
       </div>
-      <p className="mt-2 text-xs leading-relaxed text-white/50">Rule: {h.rule}</p>
-      {h.status === 'no_data' && mine.length === 0 && (
-        <div className="mt-3">
-          <EmptyNote>No kickoff, status, steering, support or retrospective call is recorded for this account.</EmptyNote>
-        </div>
-      )}
+      <p className="mt-2 text-xs leading-relaxed text-white/60">Why: {h.rule}</p>
       {h.signals.length > 0 && (
         <ul className="mt-4 space-y-3">
           {h.signals.map((sig) => (
@@ -69,7 +68,7 @@ export const DeliveryHealthPanel = memo(function DeliveryHealthPanel({
                 <span className="text-sm text-white/80">{sig.statement}</span>
               </div>
               <div className="mt-2">
-                <EvidenceLine evidence={sig.evidence} />
+                <EvidenceLine evidence={sig.evidence} said={sig.statement} />
               </div>
             </li>
           ))}
@@ -79,6 +78,8 @@ export const DeliveryHealthPanel = memo(function DeliveryHealthPanel({
         <div className="mt-3">
           <CoverageNote calls={mine} />
         </div>
+      )}
+        </>
       )}
     </div>
   )

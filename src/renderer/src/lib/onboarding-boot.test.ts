@@ -41,7 +41,7 @@ describe('provisionalOnboardingSettings', () => {
   it('parses as PublicSettings with onboardingDone false', () => {
     const s = provisionalOnboardingSettings()
     expect(s.onboardingDone).toBe(false)
-    expect(s.provider).toBe('cloudflare')
+    expect(s.provider).toBe('anthropic')
     expect(s.hasApiKey).toBe(false)
   })
 })
@@ -51,9 +51,7 @@ describe('FITO-185-I App boot gate (source contract)', () => {
   const indexHtml = readFileSync(join(__dirname, '../../index.html'), 'utf8')
 
   it('sync-imports OnboardingV2 so exclusive Act 1 does not wait on a lazy chunk', () => {
-    expect(app).toMatch(
-      /import\s*\{\s*OnboardingV2\s*\}\s*from\s*'\.\.\/\.\.\/components\/OnboardingExperience'/
-    )
+    expect(app).toMatch(/import\s*\{\s*OnboardingV2\s*\}\s*from\s*'\.\.\/\.\.\/components\/OnboardingExperience'/)
     expect(app).not.toMatch(/lazy\(\(\)\s*=>\s*import\([^)]*OnboardingExperience/)
   })
 

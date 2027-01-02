@@ -1,5 +1,7 @@
 # CDP smoke for isolated Métis worktrees
 
+Historical: this smoke, its scripts and its workflow were removed from this repository on 2026-12-16. The commands below no longer run.
+
 The hosted smoke builds the current worktree on disposable macOS and Windows runners, starts a fresh Electron profile, binds CDP to `127.0.0.1`, confirms the CDP browser PID is the process it launched, then checks the composer DOM, diagnostic access, and clean shutdown. macOS uses Vercel Agent Browser CLI 0.39.0. Windows uses the app's pinned Playwright CDP client: both Windows CLI variants repeatedly hung during connect or snapshot in hosted runs, so that adapter exercises equivalent DOM, page-error, console, and network-event access without masking the CLI failure. The report identifies the driver and contains only pass/fail fields and synthetic run metadata. It never stores page text, screenshots, request URLs, headers, or bodies.
 
 This lane supplements the existing Playwright lifecycle suite. It is a quick DOM and diagnostic smoke, not proof of audio capture, installer behavior, native Mac history, or physical-device quality. The Windows fallback proves Playwright can observe all three diagnostic event types using synthetic events; it does not claim the Agent Browser CLI works on Windows.

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { transcriptStateKey } from '@shared/hash'
+import { LAST_THEM_SLOT } from '@shared/session-context-request'
 import { CAPTURE_DISPLAY_MISMATCH_NOTICE, SCREEN_CONTEXT_LOST_NOTICE } from '../../lib/ask-context'
 import type { useAskController as UseAskController } from './useAskController'
 
@@ -58,11 +59,7 @@ const host = vi.hoisted(() => {
     const index = cbSlot++
     const prev = callbacks[index]
     const same =
-      prev &&
-      prev.deps &&
-      deps &&
-      prev.deps.length === deps.length &&
-      deps.every((d, i) => Object.is(d, prev.deps![i]))
+      prev && prev.deps && deps && prev.deps.length === deps.length && deps.every((d, i) => Object.is(d, prev.deps![i]))
     if (same) return prev.fn
     callbacks[index] = { fn, deps: deps ? [...deps] : deps }
     return fn
@@ -151,6 +148,7 @@ function askHandle(over: Partial<Ask> = {}): Ask {
 
 function deps(over: Record<string, unknown> = {}) {
   const ask = (over.ask as Ask | undefined) ?? askHandle()
+  const recap = (over.recap as Ask | undefined) ?? askHandle()
   const suggest = (over.suggest as Ask | undefined) ?? askHandle()
   const speculative = (over.speculative as Ask | undefined) ?? askHandle()
   const meetingSessionRef = (over.meetingSessionRef as { current: { epoch: number } } | undefined) ?? {
@@ -159,6 +157,7 @@ function deps(over: Record<string, unknown> = {}) {
   const capturingRef = (over.capturingRef as { current: boolean } | undefined) ?? { current: false }
   const base = {
     ask,
+    recap,
     suggest,
     speculative,
     listen: { lines: [], text: () => '', listening: false, paused: false },
@@ -186,7 +185,7 @@ function deps(over: Record<string, unknown> = {}) {
     openSettings: vi.fn(),
     setOperatorGateNotice: vi.fn()
   }
-  return { ...base, ...over, ask, suggest, speculative, meetingSessionRef, capturingRef }
+  return { ...base, ...over, ask, recap, suggest, speculative, meetingSessionRef, capturingRef }
 }
 
 function render(over: Record<string, unknown> = {}) {
@@ -234,15 +233,20 @@ describe('requireProvider', () => {
       'ai',
       'Your organization restricts which providers you can use. Switch to an approved provider here.'
     )
-    const endpoint = render({ settings: { provider: 'cloudflare', cloudflareBaseUrl: '  ' } })
+    const endpoint = render({ settings: { provider: 'custom', customBaseUrl: '  ' } })
     expect(endpoint.api.requireProvider()).toBe(false)
     expect(endpoint.openSettings.mock.calls[0][1]).toMatch(/No endpoint URL set/)
     const signedOut = render({ settings: { provider: 'openai' } })
     expect(signedOut.api.requireProvider('suggest')).toBe(false)
     expect(signedOut.openSettings).toHaveBeenCalledWith(
       'ai',
-      'Sign in to use your company AI, or connect your AI CLI in Settings.'
+      'Connect an AI: sign in to an AI CLI or add an API key in Settings → AI.'
     )
+  })
+  it('says the organization allows no AI when the allow list is empty', () => {
+    const none = render({ settings: { provider: 'openai', allowedProviders: [] } })
+    expect(none.api.requireProvider()).toBe(false)
+    expect(none.openSettings.mock.calls[0][1]).toBe('Your organization allows no AI. Ask your IT team.')
   })
 })
 
@@ -276,6 +280,31 @@ describe('askScreen', () => {
     expect(window.toto.capture).not.toHaveBeenCalled()
   })
 
+  it('takes no screen while screen access is off, and says so on the answer page, with a ready provider too', async () => {
+    const off = render({
+      settings: { providerReady: true, visionAvailable: true, screenAsk: false, backgroundScreenContext: true }
+    })
+    window.toto.screenContext = vi.fn(async () => ({ capturedAt: 4 }))
+    await off.api.capture()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(window.toto.screenContext).not.toHaveBeenCalled()
+    expect(off.ask.run).not.toHaveBeenCalled()
+    expect(off.setView).toHaveBeenCalledWith('answer')
+    expect(off.setCollapsed).toHaveBeenCalledWith(false)
+    expect(off.setCaptureError).toHaveBeenLastCalledWith(
+      'Screen access is off, so Métis did not look at your screen. Turn it on in Settings, Privacy.'
+    )
+    const byOrg = render({ settings: { providerReady: true, screenAsk: false, managedKeys: ['screenAsk'] } })
+    await byOrg.api.capture()
+    byOrg.api.submit() // Enter on the empty box
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(byOrg.ask.run).not.toHaveBeenCalled()
+    expect(byOrg.setCaptureError.mock.calls.map((call) => call[0]).filter(Boolean)).toEqual([
+      'Your organization turned screen access off, so Métis did not look at your screen.',
+      'Your organization turned screen access off, so Métis did not look at your screen.'
+    ])
+  })
+
   it('captures for on-device OCR when screenAsk is enabled even with no configured LLM provider', async () => {
     const ocrOnly = render({ settings: {} })
     await expect(ocrOnly.api.askScreen('Help me with what is on my screen.')).resolves.toBe('run-1')
@@ -298,6 +327,7 @@ describe('askScreen', () => {
       host.render(() =>
         useAskController({
           ask: ask as never,
+          recap: askHandle() as never,
           suggest: suggest as never,
           speculative: speculative as never,
           listen: listen as never,
@@ -340,7 +370,7 @@ describe('askScreen', () => {
     liveSettings = { screenAsk: false, providerReady: true }
     const third = mount()
     await third.capture()
-    expect(window.toto.capture).toHaveBeenCalledTimes(1)
+    expect(window.toto.capture).not.toHaveBeenCalled()
     expect(openSettings).not.toHaveBeenCalledWith('privacy', expect.anything())
   })
 
@@ -507,6 +537,16 @@ describe('askScreen', () => {
 })
 
 describe('submit, speculative adopt, and answer controls', () => {
+  it('asks a general question without the screen, so its answer can be saved, and a screen question with it', () => {
+    const settings = { providerReady: true, visionAvailable: true, screenAsk: true, backgroundScreenContext: true }
+    const plain = render({ input: 'What is the capital of Australia?', settings })
+    plain.api.submit()
+    expect(plain.ask.run.mock.calls[0][0]).not.toHaveProperty('wantsScreenContext')
+    const screen = render({ input: 'What is this error?', settings })
+    screen.api.submit()
+    expect(screen.ask.run.mock.calls[0][0]).toHaveProperty('wantsScreenContext', true)
+  })
+
   it('sends a typed question without a capture whether or not follow-up memory is live', () => {
     const off = render({ input: 'What changed?' })
     off.api.submit()
@@ -540,6 +580,32 @@ describe('submit, speculative adopt, and answer controls', () => {
     expect(window.toto.setOverlayPinned).toHaveBeenCalledWith(true)
     live.api.clearAnswer()
     expect(window.toto.setOverlayPinned).toHaveBeenCalledWith(false)
+  })
+
+  it('lets a second Enter on the empty box leave the running question alone', () => {
+    const running = { streaming: true }
+    const general = render({ input: '', ask: askHandle({ answer: answer(running) }) })
+    general.api.submit()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(general.ask.run).not.toHaveBeenCalled()
+    const listen = { lines: [], text: () => 'them', listening: true, paused: false }
+    const typed = render({ input: '', listen, suggest: askHandle({ answer: answer(running) }) })
+    typed.api.submit()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(typed.suggest.run).not.toHaveBeenCalled()
+    // A card Métis started by itself is not a question anyone is waiting on.
+    const card = answer({ streaming: true, outputIntent: 'ambient' })
+    render({ input: '', listen, suggest: askHandle({ answer: card }) }).api.submit()
+    expect(window.toto.capture).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the words of the other side out of follow-up memory on Retry and Go deeper of a fact-check', () => {
+    const quoted = answer({ label: 'Fact-check: "we need 22 shares"', prompt: `Claim: "${LAST_THEM_SLOT}"` })
+    const { api } = render({ ask: askHandle({ answer: quoted }) })
+    api.retryAnswer()
+    expect(api.pendingUserRef.current).toBeNull()
+    api.goDeeper()
+    expect(api.pendingUserRef.current).toBeNull()
   })
 
   it('adopts a fresh speculative card and rejects a stale or gated one', () => {
@@ -629,6 +695,30 @@ describe('submit, speculative adopt, and answer controls', () => {
     expect(idle.setView).toHaveBeenCalledWith('answer')
   })
 
+  it('Stop ends a running question first, then the summary, and nothing when neither runs', () => {
+    const running = (id: string): Ask => askHandle({ answer: answer({ id, streaming: true }) })
+    const both = render({ view: 'review', ask: running('question'), recap: running('summary') })
+    both.api.onStop()
+    expect(both.ask.cancel).toHaveBeenCalledWith('user')
+    expect(both.recap.cancel).not.toHaveBeenCalled()
+    const summary = render({ view: 'review', recap: running('summary') })
+    summary.api.onStop()
+    expect(summary.recap.cancel).toHaveBeenCalledWith('user')
+    const idle = render({ view: 'review' })
+    idle.api.onStop()
+    expect(idle.ask.cancel).not.toHaveBeenCalled()
+    expect(idle.suggest.cancel).not.toHaveBeenCalled()
+    expect(idle.recap.cancel).not.toHaveBeenCalled()
+  })
+
+  it('warms the on-device model for a typed question only once the summary is written', () => {
+    const typing = { input: 'Who signs it?', settings: { providerReady: true, localFallbackReady: true } }
+    render({ ...typing, recap: askHandle({ answer: answer({ streaming: true }) }) })
+    expect(window.toto.localPrewarm).not.toHaveBeenCalled()
+    render({ ...typing, recap: askHandle({ answer: answer() }) })
+    expect(window.toto.localPrewarm).toHaveBeenCalledExactlyOnceWith('Who signs it?')
+  })
+
   it('retry and go-deeper do nothing when the answer has no prompt', () => {
     const ask = askHandle({ answer: answer({ prompt: '' }) })
     const { api } = render({ ask })
@@ -652,6 +742,18 @@ describe('screenMissed notice', () => {
   })
 })
 
+describe('screenMissed notice while screen access is off', () => {
+  it('says screen access is off, and does not point to Capture screen', () => {
+    const off = render({
+      ask: askHandle({ answer: answer({ screenMissed: true }) }),
+      settings: { providerReady: true, screenAsk: false }
+    })
+    expect(off.setCaptureError).toHaveBeenLastCalledWith(
+      'Screen access is off, so Métis did not look at your screen. Turn it on in Settings, Privacy.'
+    )
+  })
+})
+
 describe('focus dedupe, speculative races, and a provider change mid-stream', () => {
   it('focuses a finished answer once, and again only when its id changes', () => {
     const ask = askHandle({ answer: answer({ id: 'a1' }) })
@@ -669,6 +771,14 @@ describe('focus dedupe, speculative races, and a provider change mid-stream', ()
     ask.answer = answer({ id: 'a2' })
     host.render(() => useAskController(input as unknown as Parameters<typeof UseAskController>[0]))
     expect(input.setFocusSignal).toHaveBeenCalledTimes(2)
+  })
+
+  it('remembers the question typed in a call until the next one starts: a crash ends listening before it is read', () => {
+    const suggest = askHandle({ run: vi.fn(() => 'typed-1') })
+    const at = (listening: boolean) => ({ suggest, listen: { lines: [], text: () => '', listening, paused: false } })
+    render({ ...at(true), input: 'Who signs it?' }).api.submit()
+    expect(render(at(false)).api.typedSuggestion()).toEqual({ id: 'typed-1', text: 'Who signs it?' })
+    expect(render(at(true)).api.typedSuggestion().id).toBeNull()
   })
 
   it('clears a painted speculative card when the meeting ends or a real suggestion arrives', () => {

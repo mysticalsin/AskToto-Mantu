@@ -1,3 +1,5 @@
+import { ManagedNote } from '../ui/ManagedChip'
+
 export type StealthTheme = 'aurora' | 'christmas'
 
 const STEALTH_THEMES: ReadonlyArray<{
@@ -34,6 +36,7 @@ export function StealthThemePicker({
   return (
     <>
       <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">Hidden mode glow</p>
+      <ManagedNote locked={locked} />
       <div role="radiogroup" aria-label="Hidden mode glow" className="overlay-chrome-grid overlay-chrome-grid--two">
         {STEALTH_THEMES.map((theme) => {
           const on = selected === theme.id

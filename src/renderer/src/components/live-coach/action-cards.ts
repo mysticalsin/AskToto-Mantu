@@ -1,5 +1,5 @@
-import { findDatePhrase } from '@shared/live-coach/checklist'
 import type { CaptureItem } from '@shared/live-coach/types'
+import { whenPhrase } from '@shared/live-coach/when'
 
 /**
  * Plain-text actions for a commitment the coach noted. Nothing here is sent: each result is shown to the person first.
@@ -33,5 +33,5 @@ export function actionItemFor(
   youLabel: string
 ): { text: string; owner: string | null; dueText: string | null } {
   const owner = c.by === 'you' ? youLabel : c.by === 'them' ? (c.ownerName ?? null) : null
-  return { text: c.text, owner, dueText: findDatePhrase(c.text) }
+  return { text: c.text, owner, dueText: whenPhrase(c.text) }
 }

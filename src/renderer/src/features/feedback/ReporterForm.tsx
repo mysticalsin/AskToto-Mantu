@@ -2,10 +2,29 @@ import { useEffect, useRef, useState } from 'react'
 import { FEEDBACK_TEXT_MAX_CHARS, type FeedbackKind } from '@shared/feedback-contract'
 import type { FeedbackDraftInput, FeedbackPreview, FeedbackSendResult } from '@shared/feedback-ipc'
 import { DEFAULT_FEEDBACK_RECIPIENTS } from '@shared/feedback-recipients'
+import { ToggleRow } from '../../ui/Toggle'
 import { ReporterPreview } from './ReporterPreview'
 
 const QUEUED = 'Queued; it will send when Métis is online.'
 const FAILED = 'The report could not be sent.'
+// A draft that Métis only opened is not a sent report: the person still presses Send in the mail program.
+const DRAFT_READY = {
+  'outlook-desktop-eml': 'Your report is ready as a mail in Outlook. It is sent only when you press Send there.',
+  'outlook-web': 'Your report is ready as a mail in Outlook Web. It is sent only when you press Send there.',
+  mailto: 'Your report is ready as a mail. It is sent only when you press Send in your mail app.'
+} as const
+const DRAFT_CARD = {
+  'outlook-desktop-eml': 'Opened in Outlook with log file attached. Not sent yet.',
+  'outlook-web': 'Draft for Outlook Web, log file shown in Downloads. Not sent yet.',
+  mailto: 'Mail draft, log file shown in Downloads. Not sent yet.'
+} as const
+// What the button does on this computer, in each of its three states.
+const ROUTE_LINE = {
+  operator:
+    'Send passes the report to the Operator service of your organisation. If it cannot be reached, the report waits and goes later. If it refuses the report, a mail draft opens instead.',
+  email: 'Send opens a mail draft. It goes only when you press Send there.',
+  none: 'Save report writes it to a folder you choose. Nothing is sent.'
+} as const
 const SEGMENTS = ['problem', 'idea', 'feedback'] as const
 const PLACEHOLDER = {
   problem: 'What happened?',
@@ -21,6 +40,7 @@ const PREFILL_TEMPLATES = {
 } as const
 
 interface SentReceipt {
+  queued: boolean
   ticketId?: string
   delivery?: FeedbackSendResult['delivery']
   attachedLogName?: string
@@ -129,7 +149,8 @@ export function ReporterForm({
   const [includeLogs, setIncludeLogs] = useState(true)
   const [includeScreenshot, setIncludeScreenshot] = useState(false)
   const [draftId, setDraftId] = useState<string | null>(null)
-  const [saveOnly, setSaveOnly] = useState(false)
+  const [route, setRoute] = useState<keyof typeof ROUTE_LINE | null>(null)
+  const saveOnly = route === 'none'
   const [line, setLine] = useState('')
   const [shown, setShown] = useState<FeedbackPreview | null>(null)
   const [settled, setSettled] = useState(false)
@@ -188,7 +209,7 @@ export function ReporterForm({
         }
         draftRef.current = id
         setDraftId(id)
-        setSaveOnly(result?.availability?.transport === 'none')
+        setRoute(result?.availability?.transport ?? null)
         setSettled(true)
       })
       .catch(() => {
@@ -274,7 +295,7 @@ export function ReporterForm({
       }
       draftRef.current = id
       setDraftId(id)
-      setSaveOnly(restarted?.availability?.transport === 'none')
+      setRoute(restarted?.availability?.transport ?? null)
       setLine('')
       setSettled(true)
     } catch {
@@ -297,9 +318,19 @@ export function ReporterForm({
       if (result?.ok) {
         sentRef.current = true
         setDone(true)
-        setLine(result.status === 'queued' ? QUEUED : result.status === 'saved' ? 'Saved' : 'Sent')
+        const { delivery } = result
+        setLine(
+          result.status === 'queued'
+            ? QUEUED
+            : result.status === 'saved'
+              ? 'Saved'
+              : delivery && delivery !== 'operator'
+                ? DRAFT_READY[delivery]
+                : 'Sent'
+        )
         if (result.ticketId || result.outlookWebUrl || result.mailtoUrl || result.copyText) {
           setReceipt({
+            queued: result.status === 'queued',
             ticketId: result.ticketId,
             delivery: result.delivery,
             attachedLogName: result.attachedLogName,
@@ -381,8 +412,7 @@ export function ReporterForm({
       </div>
       <p className="m-0 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
         Report bugs, crashes, or feature suggestions. Redacted logs and crash diagnostics are included by default.
-        Reports notify {DEFAULT_FEEDBACK_RECIPIENTS.join(' & ')} and open an approval ticket for an agent to fix or
-        build.
+        {route ? ` ${ROUTE_LINE[route]}` : null}
       </p>
       <div className="flex flex-wrap items-center gap-1.5" data-reporter="prefill-bar">
         <span className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">Prefill:</span>
@@ -421,26 +451,12 @@ export function ReporterForm({
           'text-left text-[13px] text-[color:var(--cl-foreground)]'
         ].join(' ')}
       />
-      <button
-        type="button"
-        role="switch"
-        aria-checked={includeLogs}
-        aria-label="Include logs"
-        onClick={() => setIncludeLogs((on) => !on)}
-        className="no-drag focus-ring self-start text-[13px]"
-      >
-        Include logs
-      </button>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={includeScreenshot}
-        aria-label="Include a screenshot of the Métis window"
-        onClick={() => setIncludeScreenshot((on) => !on)}
-        className="no-drag focus-ring self-start text-left text-[13px]"
-      >
-        Include a screenshot of the Métis window
-      </button>
+      <ToggleRow label="Include logs" on={includeLogs} onChange={setIncludeLogs} />
+      <ToggleRow
+        label="Include a screenshot of the Métis window"
+        on={includeScreenshot}
+        onChange={setIncludeScreenshot}
+      />
       <button
         type="button"
         disabled={!ready || done}
@@ -463,16 +479,18 @@ export function ReporterForm({
               {receipt.ticketId ? `Ticket ${receipt.ticketId}` : 'Report ready'}
             </span>
             <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-              {receipt.delivery === 'operator'
-                ? 'Sent to Operator & local log bundle saved'
-                : receipt.delivery === 'outlook-desktop-eml'
-                  ? 'Opened in Outlook with log file attached'
-                  : 'Prefilled in Outlook Web & log file revealed in Downloads'}
+              {receipt.delivery && receipt.delivery !== 'operator'
+                ? DRAFT_CARD[receipt.delivery]
+                : receipt.queued
+                  ? 'Waiting to go to Operator & local log bundle saved'
+                  : 'Sent to Operator & local log bundle saved'}
             </span>
           </div>
-          <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-            To: {DEFAULT_FEEDBACK_RECIPIENTS.join(', ')}
-          </p>
+          {receipt.delivery !== 'operator' ? (
+            <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+              To: {DEFAULT_FEEDBACK_RECIPIENTS.join(', ')}
+            </p>
+          ) : null}
           {receipt.attachedLogName ? (
             <p className="m-0 text-[11px] font-medium text-[color:var(--cl-foreground)]" data-reporter="attached-log">
               Attached log file: {receipt.attachedLogName}

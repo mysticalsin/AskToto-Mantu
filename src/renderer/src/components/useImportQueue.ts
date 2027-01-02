@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import type { ImportAssetsProgress, ImportJobView, ImportAudioPickResult } from '@shared/ipc'
 import {
+  DROP_CHECK_NOTICE,
   PICKER_CANCELLED_NOTICE,
   PICKER_OPEN_NOTICE,
   isImportDropFile,
@@ -8,6 +9,8 @@ import {
   skippedImportMessage,
   unstartedImportMessage
 } from './import-queue'
+import { onImportCommandError } from './import-command-error'
+import { ipcErrorMessage } from '../lib/save-failure'
 
 const SUMMARY_ONLY_IMPORT_NOTICE =
   'Recording import currently requires retaining a full transcript. Your organization’s summary-only policy prevents import. Your original recording is unchanged.'
@@ -22,10 +25,14 @@ export function useImportQueue(refreshList: () => void) {
   const [notice, setNotice] = useState<string | null>(null)
   const [assets, setAssets] = useState<ImportAssetsProgress | null>(null)
   const [dragOver, setDragOver] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const picking = useRef(false)
 
   const upsertJob = useCallback((job: ImportJobView): void => {
     setJobs((current) => [job, ...current.filter((existing) => existing.jobId !== job.jobId)])
   }, [])
+
+  useEffect(() => onImportCommandError(setError), [])
 
   useEffect(() => {
     let stale = false
@@ -40,6 +47,8 @@ export function useImportQueue(refreshList: () => void) {
             jobId,
             title: 'Saved import',
             state: 'policy-held',
+            // While the policy blocks imports Resume is off, so no row asks for it.
+            restartHeld: !snapshot.policyBlocked && !snapshot.policyHeldJobIds.includes(jobId),
             cursor: 0,
             totalChunks: 0,
             pct: null,
@@ -95,33 +104,37 @@ export function useImportQueue(refreshList: () => void) {
         const dropped = unstartedImportMessage(files.length, started.length)
         if (dropped) setError(dropped)
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : 'Could not start the imports.')
+        setError(ipcErrorMessage(caught, 'Could not start the imports.'))
       }
     },
     [policyBlocked, upsertJob]
   )
 
   const importAudio = useCallback(async (): Promise<void> => {
+    if (picking.current) return
     setError(null)
     if (policyBlocked) {
       setError(SUMMARY_ONLY_IMPORT_NOTICE)
       return
     }
+    picking.current = true
+    setBusy(true)
     setNotice(PICKER_OPEN_NOTICE)
-    let picked: ImportAudioPickResult
     try {
-      picked = await window.toto.importAudioPick()
+      const picked = await window.toto.importAudioPick()
+      if (picked.cancelled) {
+        setNotice(PICKER_CANCELLED_NOTICE)
+        return
+      }
+      setNotice(null)
+      await startPickedImports(picked)
     } catch (caught) {
       setNotice(null)
-      setError(caught instanceof Error ? caught.message : 'Could not open the file picker.')
-      return
+      setError(ipcErrorMessage(caught, 'Could not open the file picker.'))
+    } finally {
+      picking.current = false
+      setBusy(false)
     }
-    if (picked.cancelled) {
-      setNotice(PICKER_CANCELLED_NOTICE)
-      return
-    }
-    setNotice(null)
-    await startPickedImports(picked)
   }, [policyBlocked, startPickedImports])
 
   const onDragOver = useCallback((event: DragEvent): void => {
@@ -150,10 +163,14 @@ export function useImportQueue(refreshList: () => void) {
         return
       }
       setError(null)
+      setNotice(DROP_CHECK_NOTICE)
       try {
-        await startPickedImports(await window.toto.importAudioDrop(files))
+        const picked = await window.toto.importAudioDrop(files)
+        setNotice(null)
+        await startPickedImports(picked)
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : 'Could not import the dropped recordings.')
+        setNotice(null)
+        setError(ipcErrorMessage(caught, 'Could not import the dropped recordings.'))
       }
     },
     [policyBlocked, startPickedImports]
@@ -161,7 +178,7 @@ export function useImportQueue(refreshList: () => void) {
 
   const cancel = useCallback((jobId: string): void => {
     void window.toto.importJobCancel(jobId).catch((caught) => {
-      setError(caught instanceof Error ? caught.message : 'Could not cancel the import.')
+      setError(ipcErrorMessage(caught, 'Could not cancel the import.'))
     })
   }, [])
 
@@ -171,7 +188,7 @@ export function useImportQueue(refreshList: () => void) {
         .importJobResume(jobId)
         .then(upsertJob)
         .catch((caught) => {
-          setError(caught instanceof Error ? caught.message : 'Could not resume the import.')
+          setError(ipcErrorMessage(caught, 'Could not resume the import.'))
         })
     },
     [upsertJob]
@@ -182,7 +199,7 @@ export function useImportQueue(refreshList: () => void) {
       .importJobRemove(jobId)
       .then(() => setJobs((current) => current.filter((job) => job.jobId !== jobId)))
       .catch((caught) => {
-        setError(caught instanceof Error ? caught.message : 'Could not dismiss the import.')
+        setError(ipcErrorMessage(caught, 'Could not dismiss the import.'))
       })
   }, [])
 
@@ -196,6 +213,7 @@ export function useImportQueue(refreshList: () => void) {
     notice,
     assets,
     dragOver,
+    busy,
     importAudio,
     onDragOver,
     onDragLeave,

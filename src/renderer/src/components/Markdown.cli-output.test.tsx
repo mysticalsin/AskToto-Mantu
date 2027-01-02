@@ -12,6 +12,13 @@ const TABLE = '| Fruit | Color |\n|---|---|\n| Apple | Red |\n| Banana | Yellow 
 const LIST = '- Confirm the decision-maker.\n- Send the agenda a day ahead.\n- Review open items.'
 
 describe('CLI answers render as markdown', () => {
+  it('lets a paragraph take its direction from its own text', () => {
+    expect(renderToStaticMarkup(<Markdown>{'שלום, זה משפט בעברית!'}</Markdown>)).toMatch(
+      /<p[^>]*dir="rtl"|dir="rtl"[^>]*><p/
+    )
+    expect(renderToStaticMarkup(<Markdown>{'A sentence in English!'}</Markdown>)).not.toContain('dir="rtl"')
+  })
+
   it('a pipe table becomes a real table with a header row', () => {
     const html = renderToStaticMarkup(<Markdown>{TABLE}</Markdown>)
     expect(html).toContain('<table')

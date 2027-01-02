@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   clickupPayloadKey,
   clickupPushDone,
+  crmPushDone,
+  crmPushKey,
   markClickupPushed,
+  markCrmPushed,
   markNextStepPushed,
   nextStepPushKey,
   nextStepPushed,
@@ -69,5 +72,36 @@ describe('next-steps push memory seeded from the durable marker', () => {
     markNextStepPushed('plane', other)
     seedNextStepsPushed([nextStepPushKey('plane', other)])
     expect(nextStepPushed('idle', 'plane', other)).toBe(true)
+  })
+})
+
+describe('a push is remembered by what the saved meeting keeps', () => {
+  const startedAt = 1_735_689_600_000
+  const sent = '## Overview\r\nPrice the pilot.\r\n\r\n## Action items\r\n- Send the deck\r\n'
+  const read = '## Overview\nPrice the pilot.\n\n## Action items\n- Send the deck'
+
+  it('knows a CRM push when the summary comes back without its ends, CRLF, and with marked moments', () => {
+    markCrmPushed({ summary: sent, startedAt }, 'crm')
+    const marked = `${read}\n\n## Marked moments\n\n- 10:00:05: budget`
+    expect(crmPushDone('idle', { summary: marked, startedAt }, 'crm')).toBe(true)
+  })
+
+  it('offers it again for an edited summary and for another meeting', () => {
+    expect(crmPushKey({ summary: `${read}\n- Book the room`, startedAt }, 'crm')).not.toBe(
+      crmPushKey({ summary: read, startedAt }, 'crm')
+    )
+    expect(crmPushKey({ summary: read, startedAt: startedAt + 1 }, 'crm')).not.toBe(
+      crmPushKey({ summary: read, startedAt }, 'crm')
+    )
+  })
+
+  it('knows a next step under a new title and date of the same meeting', () => {
+    const step = (from: string): NextStepArgs => ({
+      title: 'Send the deck',
+      description: `Send the deck\n\nFrom meeting: ${from}\nOwner: Dana`
+    })
+    markNextStepPushed('plane', step('Untitled meeting (2025-01-01T00:00:00.000Z)'), startedAt)
+    expect(nextStepPushed('idle', 'plane', step('Pilot plan (1/1/2025)'), startedAt)).toBe(true)
+    expect(nextStepPushed('idle', 'plane', step('Pilot plan (1/1/2025)'), startedAt + 1)).toBe(false)
   })
 })

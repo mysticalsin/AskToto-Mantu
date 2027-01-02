@@ -30,13 +30,17 @@ export function screenPermission(): ScreenPermission {
     execPath: process.execPath,
     bundleId: APP_BUNDLE_ID,
     launchedAt: Math.round(Date.now() - process.uptime() * 1000),
-    readStatus: () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus()),
+    readStatus: () =>
+      process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus(),
     getState: () => getSettings().permissionState,
     setState: (next) => {
       try {
         setSettings({ permissionState: next })
       } catch (e) {
-        mainLog.warn('[permissions] could not persist Screen Recording history:', e instanceof Error ? e.message : String(e))
+        mainLog.warn(
+          '[permissions] could not persist Screen Recording history:',
+          e instanceof Error ? e.message : String(e)
+        )
       }
     },
     loadIdentity: getCodeIdentity,
@@ -54,7 +58,9 @@ export function initScreenPermission(): void {
     identity: sp.identity(),
     appBundlePath: appBundlePathFromExec(process.execPath)
   }))
-  void sp.loadInstallFacts().catch((e) => mainLog.warn('[permissions] install facts unavailable:', e instanceof Error ? e.message : String(e)))
+  void sp
+    .loadInstallFacts()
+    .catch((e) => mainLog.warn('[permissions] install facts unavailable:', e instanceof Error ? e.message : String(e)))
 }
 
 /** A deliberate ask (onboarding, the post-Repair boot, the Settings check): on macOS this capture is what
@@ -87,11 +93,12 @@ export function acquireListenScreenSource(): Promise<Electron.DesktopCapturerSou
 
 /** The boot half of a Repair the user just ran: re-probe once so this build is the one macOS lists, then
  *  open the Screen Recording pane. A no-op on every launch that does not follow a Repair, and off macOS. */
-export function resumeScreenRepairOnBoot(): void {
+export function resumeScreenRepairOnBoot(beforePrompt?: () => void): void {
   if (process.platform !== 'darwin') return
   void resumeScreenRepair({
     takePending: () => screenPermission().takePendingRepair(),
     probe: probeScreenWithHistory,
+    beforePrompt,
     openScreenRecordingPane: () => void shell.openExternal(SCREEN_RECORDING_PANE).catch(() => undefined)
   })
 }

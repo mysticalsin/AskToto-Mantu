@@ -4,21 +4,12 @@
  * Ledger refs (docs/qa/BUG-LEDGER.md):
  *   - MQA-175: truncated/mutated/corrupted envelopes never throw uncaught and never pass truncated
  *              OSCrypt v10 blobs across the native safeStorage boundary.
- *   - MQA-226: every Cloudflare model ID uses the bare @cf/... form accepted by the live endpoint,
- *              never the rejected workers-ai/ prefix.
  *   - MQA-227: provider registry vision capability invariants stay fail-closed and consistent.
  */
 import { safeStorage } from 'electron'
 import fc from 'fast-check'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  filterAllowedProviders,
-  MODEL_TIERS,
-  PROVIDER_IDS,
-  PROVIDERS,
-  resolveModel,
-  resolveModelTier
-} from '@shared/providers'
+import { filterAllowedProviders, PROVIDER_IDS, PROVIDERS } from '@shared/providers'
 import { modelSupportsVision } from '../features/screen-ocr/visual-escalation'
 import { unwrapContentKey, unwrapWithKeychain } from '../infra/security/content-key-wrap'
 import { decodeSavedResult, envelopeKeyKind } from '../transcripts'
@@ -155,40 +146,7 @@ describe('MQA-175: corrupted, truncated, and mutated envelopes degrade without t
   })
 })
 
-describe('MQA-226 / MQA-227: provider registry ID, tier, allowlist, and vision invariants', () => {
-  it('MQA-226: every Cloudflare model ID and resolved tier uses bare @cf/<org>/<model> and never workers-ai/', () => {
-    const cf = PROVIDERS.cloudflare
-    const allDeclared = [
-      ...cf.models,
-      cf.defaultModel,
-      cf.fastModel,
-      cf.thinkModel ?? cf.defaultModel,
-      cf.deepModel ?? cf.defaultModel
-    ]
-
-    fc.assert(
-      fc.property(
-        fc.constantFrom(...MODEL_TIERS),
-        fc.constantFrom(...allDeclared),
-        fc.boolean(),
-        (tier, declaredId, fast) => {
-          expect(declaredId).toMatch(/^@cf\/[^/\s]+\/[^/\s]+$/)
-          expect(declaredId.startsWith('workers-ai/')).toBe(false)
-
-          const resolvedTier = resolveModelTier('cloudflare', {}, {}, tier)
-          expect(resolvedTier).toMatch(/^@cf\/[^/\s]+\/[^/\s]+$/)
-          expect(resolvedTier.startsWith('workers-ai/')).toBe(false)
-          expect(cf.models).toContain(resolvedTier)
-
-          const resolvedBase = resolveModel('cloudflare', {}, fast)
-          expect(resolvedBase).toMatch(/^@cf\/[^/\s]+\/[^/\s]+$/)
-          expect(cf.models).toContain(resolvedBase)
-        }
-      ),
-      { seed: SEED + 3, numRuns: RUNS }
-    )
-  })
-
+describe('MQA-226 / MQA-227: provider registry ID, allowlist, and vision invariants', () => {
   it('MQA-226: filterAllowedProviders preserves order, never invents IDs, and every provider entry is self-consistent', () => {
     const extraStringArb = fc.string({ minLength: 1, maxLength: 16 })
 
@@ -232,36 +190,16 @@ describe('MQA-226 / MQA-227: provider registry ID, tier, allowlist, and vision i
   })
 
   it('MQA-227: every registered provider keeps vision false and non-vision routes stay off visual escalation', () => {
-    const slugSegmentArb = fc.stringOf(fc.constantFrom(...'abcdefghijklmnopqrstuvwxyz0123456789-'.split('')), {
-      minLength: 2,
-      maxLength: 12
-    })
-    const nonVisionModelArb = fc
-      .tuple(slugSegmentArb, slugSegmentArb)
-      .map(([org, name]) => `@cf/${org}/${name}`)
-      .filter(
-        (m) =>
-          !/gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gemini|claude|grok-2-vision|grok-4|kimi-k2\.5|pixtral|llava|vision|(^|\/)o[134](-|$)/i.test(
-            m
-          )
-      )
-
     fc.assert(
       fc.property(
         fc.constantFrom(...PROVIDER_IDS),
         fc.constantFrom('local', 'cli', 'deepseek'),
-        fc.constantFrom(...PROVIDERS.cloudflare.models),
-        nonVisionModelArb,
         fc.string({ minLength: 0, maxLength: 30 }),
-        (providerId, closedProvider, cfModel, generatedCfModel, arbitraryModel) => {
+        (providerId, closedProvider, arbitraryModel) => {
           expect(PROVIDERS[providerId].vision).toBe(false)
           for (const m of PROVIDERS[providerId].models) {
             expect(m).not.toMatch(/qwen-vl|pixtral/i)
           }
-
-          // Cloudflare listed models and generic non-vision @cf/ models must never escalate to image payloads
-          expect(modelSupportsVision('cloudflare', cfModel)).toBe(false)
-          expect(modelSupportsVision('cloudflare', generatedCfModel)).toBe(false)
 
           // Closed providers never accept image payloads regardless of model name
           expect(modelSupportsVision(closedProvider, arbitraryModel)).toBe(false)

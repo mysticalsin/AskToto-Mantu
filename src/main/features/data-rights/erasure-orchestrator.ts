@@ -26,6 +26,7 @@ import {
   type DataStoreId,
   type ErasurePhase
 } from '@shared/data-store-inventory'
+import { resolveOperatorTelemetryCredential, type OperatorTransportSettings } from '@shared/operator'
 
 export type EraserOutcome = Extract<ErasureOutcome, 'erased' | 'nothing' | 'failed' | 'not-configured'>
 
@@ -35,7 +36,39 @@ export interface StoreEraser {
   present?(): Promise<boolean>
 }
 
+/** What could hold data of this computer outside it. A receipt names a place only when it can exist. */
+export interface OutsideDevice {
+  memoryServer(): boolean
+  organisation(): boolean
+}
+
+/** True once this computer is enrolled with an organisation (also after removal), or holds a credential to report. */
+export function reportsToOrganisation(
+  settings: OperatorTransportSettings & { operatorEnrollState?: 'unenrolled' | 'enrolled' | 'revoked' },
+  env?: Record<string, string | undefined>
+): boolean {
+  if ((settings.operatorEnrollState ?? 'unenrolled') !== 'unenrolled') return true
+  return resolveOperatorTelemetryCredential(settings, env) !== ''
+}
+
+/** Only a clear no leaves a line out: when the app cannot tell, the receipt keeps it. */
+function neverHeld(outside: OutsideDevice | undefined): ReadonlySet<DataStoreId> {
+  const none = new Set<DataStoreId>()
+  const clearNo = (ask: () => boolean | undefined): boolean => {
+    try {
+      return ask() === false
+    } catch {
+      return false
+    }
+  }
+  if (clearNo(() => outside?.memoryServer())) none.add('memory-server')
+  if (clearNo(() => outside?.organisation())) none.add('operator-records')
+  return none
+}
+
 export interface ErasureDeps {
+  /** Absent keeps every line. */
+  readonly outside?: OutsideDevice
   readonly erasers: Readonly<Partial<Record<DataStoreId, StoreEraser>>>
   /** Writes the erasure fence for this owner's partition (erased at `erasedAt`). False means it could not be written. */
   writeFence(receiptId: string, erasedAt: number): Promise<boolean>
@@ -94,6 +127,9 @@ export async function runErasure(deps: ErasureDeps): Promise<ErasureReceipt> {
     stores.push({ store, outcome: 'failed' })
     exceptions.push({ store, code: 'owner-changed' })
   }
+
+  // Asked before anything is erased: the erasure removes the credentials and the enrolment these answers come from.
+  const absent = neverHeld(deps.outside)
 
   let fenced = false
   try {
@@ -158,7 +194,7 @@ export async function runErasure(deps: ErasureDeps): Promise<ErasureReceipt> {
   }
 
   for (const entry of DATA_STORES) {
-    if (entry.erase === 'delete') continue
+    if (entry.erase === 'delete' || absent.has(entry.id)) continue
     stores.push({ store: entry.id, outcome: entry.erase === 'retain' ? 'retained' : 'external-pending' })
     exceptions.push({ store: entry.id, code: entry.reason ?? 'retained' })
   }

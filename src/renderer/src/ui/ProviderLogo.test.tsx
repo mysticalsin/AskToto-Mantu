@@ -17,7 +17,6 @@ const ALL_IDS: BrandLogoId[] = [
   'grok',
   'grok-cli',
   'cursor-cli',
-  'cloudflare',
   'nvidia',
   'groq',
   'openrouter',

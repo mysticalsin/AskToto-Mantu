@@ -52,6 +52,8 @@ export type CloudSpeechIpcRegistration = {
   closeInput: () => void
   invalidateCurrent: () => void
   ownerCount: () => number
+  /** A brokered cloud session is starting or running: this meeting is not decoded on this machine. */
+  live: () => boolean
   shutdown: (timeoutMs?: number) => Promise<void>
   dispose: () => Promise<void>
 }
@@ -685,5 +687,6 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
       }
     }
   }
-  return { closeInput, invalidateCurrent, ownerCount: () => state.owners.size, shutdown, dispose }
+  const live = (): boolean => state.current?.phase === 'starting' || state.current?.phase === 'active'
+  return { closeInput, invalidateCurrent, ownerCount: () => state.owners.size, live, shutdown, dispose }
 }

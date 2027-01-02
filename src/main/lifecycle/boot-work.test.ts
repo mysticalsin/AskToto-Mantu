@@ -250,13 +250,16 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     'startAvailableMemorySampler',
     'prewarmCli',
     'verifyCliSessions',
-    'importEmbeddedCloudflareKey',
+    'retireCloudflareAiKey',
+    'hashLoggedNames',
     'reconcileLaunchAtLogin',
     'sweepStaleTempFiles',
     'recoverOrphanDrafts',
     'runRetentionSweep',
     'endBootWatch',
-    'probeScreenCapture'
+    'probeScreenCapture',
+    // The small installer lists about 2,000 files; read one by one before the window they cost seconds.
+    'checkPackageFiles'
   ])('starts %s at launch only through the boot-work queue', (name) => {
     expect(whenReady).toHaveLength(1)
     expect(bootCallback).toBeDefined()
@@ -289,6 +292,34 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     }
   })
 
+  // MF-100: launch work nothing needs before the first paint.
+  it.each([
+    'pruneCrashLogs',
+    "runStep('initializeImportJobs'",
+    'refreshAndPersistDust',
+    'startOperatorEnrollment',
+    'startOperatorRuntime',
+    'startOperatorOverlayPoll',
+    "runStep('startMeetingNotifier'",
+    "runStep('initAutoUpdate'"
+  ])('defers the %s call until the boot window has shown', (name) => {
+    const calls = [
+      { sourceFile: indexSource, stopAt: bootCallback! },
+      { sourceFile: postWindowSource, stopAt: postWindowSource as ts.Node }
+    ].flatMap(({ sourceFile, stopAt }) =>
+      findAll(
+        stopAt,
+        (node) =>
+          ts.isCallExpression(node) &&
+          (node.expression.getText(sourceFile) === name || node.getText(sourceFile).startsWith(`${name},`))
+      ).map((node) => ({ sourceFile, stopAt, node }))
+    )
+    expect(calls.length, `${name} is never called at launch`).toBeGreaterThan(0)
+    for (const call of calls) {
+      expect(insideBootJob(call.sourceFile, call.stopAt, call.node), `${name} runs outside bootWork.run`).toBe(true)
+    }
+  })
+
   it('primes the ASR bundled-status probe only through the boot-work queue', () => {
     expect(bootCallback).toBeDefined()
     const bootText = bootCallback!.getText(indexSource)
@@ -296,6 +327,18 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     const asrIpcBeforePrime = bootText.slice(0, bootText.indexOf("bootWork.run('primeAsrBundledStatus'"))
     expect(asrIpcBeforePrime).toMatch(/registerAsrAssetsIpc/)
     expect(asrIpcBeforePrime).not.toMatch(/\.primeBundledStatus\(/)
+  })
+
+  it('has the answer about the company policy before it makes the first thing that reads a setting', () => {
+    expect(bootCallback).toBeDefined()
+    const waits = findAll(
+      bootCallback!,
+      (node) => ts.isAwaitExpression(node) && node.getText(indexSource).includes('machinePolicyAsked')
+    )
+    expect(waits).toHaveLength(1)
+    const voice = findAll(indexSource, (node) => isCallTo(node, 'createVoiceActionsRuntime'))
+    expect(voice).toHaveLength(1)
+    expect(voice[0].getStart(indexSource)).toBeGreaterThan(waits[0].getEnd())
   })
 
   it('opens the gate on the boot window, and binds shown state and visibility for every overlay', () => {
@@ -309,5 +352,12 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     expect(holds).toHaveLength(1)
     expect(holds[0].arguments[0].getText(indexSource)).toBe('self')
     expect(holds[0].arguments[1].getText(indexSource)).toBe('powerSaveBlocker')
+  })
+
+  it('sweeps at once when a settings change moves the retention window, not only at launch and on the interval', () => {
+    // The stored window, read when the sweep starts: a sweep that waits for another must not keep an old choice.
+    expect(indexSource.text).toMatch(
+      /transcriptRetentionDays !== cur\.transcriptRetentionDays\)\s+void sweepPastRetention\(\(\) => getSettings\(\)\.transcriptRetentionDays\)/
+    )
   })
 })

@@ -10,6 +10,9 @@ const graphToken = vi.hoisted(() => ({
 }))
 
 vi.mock('electron')
+vi.mock('./open-window-titles', () => ({
+  openWindowTitles: async () => ['Weekly review | Microsoft Teams']
+}))
 vi.mock('./auth', () => ({
   getGraphToken: (scopes: string[]) => graphToken.impl(scopes)
 }))
@@ -59,6 +62,7 @@ const event = (start: string, end: string, joinUrl?: string, extra: Record<strin
   start: { dateTime: naive(start) },
   end: { dateTime: naive(end) },
   onlineMeeting: joinUrl ? { joinUrl } : null,
+  subject: 'Weekly review',
   ...extra
 })
 // The notice only posts for a meeting that is happening at `now`. A TTL check that moves the clock
@@ -103,6 +107,7 @@ function deps(
   const d = {
     now: opts.now ?? (() => NOW),
     toldDir,
+    callTitles: async () => ['Weekly review | Microsoft Teams'],
     getToken: vi.fn(async (scopes: string[]) => {
       if (opts.postToken !== undefined && scopes.includes('ChatMessage.Send')) return opts.postToken
       return opts.token === undefined ? 'tok' : opts.token
@@ -245,7 +250,7 @@ describe('the person is told what happened, in one line', () => {
     expect(lines).toEqual([TEAMS_NOTICE_LINES.posted, TEAMS_NOTICE_LINES['already-told']])
     resetTeamsNoticeMemory()
     expect(await lineFor([NOW_EVENT], { postToken: null })).toEqual([TEAMS_NOTICE_LINES['no-token']])
-    expect(await lineFor([])).toEqual([])
+    expect(await lineFor([])).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
     expect(await lineFor([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', SHORT_JOIN)])).toEqual([
       TEAMS_NOTICE_LINES['no-chat']
     ])
@@ -337,10 +342,10 @@ describe('Teams notice audit, overlap and failure lines [SEC-05]', () => {
     ])
     const lines: string[] = []
     d.notify = (line) => lines.push(line)
-    expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
+    expect(await tellTeamsMeetingChat(true, d)).toBe('two-meetings')
     expect(calls.some((c) => c.url.includes('/messages'))).toBe(false)
     expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
-    expect(lines).toEqual([])
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['two-meetings']])
     expect(vi.mocked(d.getToken).mock.calls.some((call) => call[0].includes('ChatMessage.Send'))).toBe(false)
   })
 
@@ -369,32 +374,24 @@ describe('told chats survive a restart for 7 days [MF-42]', () => {
     return next
   }
 
-  it('does not post again after a restart while the same chat is inside the 7-day window', async () => {
-    const first = deps([NOW_EVENT])
-    expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
-    expect(posts(first.calls)).toBe(1)
-    const next = await freshModule()
-    const later = NOW + 6 * DAY_MS
-    const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
-    expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('already-told')
-    expect(posts(second.calls)).toBe(0)
-  })
+  const HOUR_MS = 60 * 60 * 1000
 
-  it('still counts the chat as told at exactly 7 days, including after a restart', async () => {
-    const first = deps([NOW_EVENT])
+  it('posts nothing twice in the same occurrence, including after a restart', async () => {
+    const long = event('2026-11-24T10:00:00Z', '2026-11-24T23:30:00Z', CLASSIC_JOIN)
+    const first = deps([long])
     expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
-    const later = NOW + TOLD_TTL_MS
-    const same = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    const later = NOW + 13 * HOUR_MS
+    const same = deps([long], { toldDir: first.toldDir, now: () => later })
     expect(await tellTeamsMeetingChat(true, same.d)).toBe('already-told')
     const next = await freshModule()
-    const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    const second = deps([long], { toldDir: first.toldDir, now: () => later })
     expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('already-told')
     expect(posts(second.calls)).toBe(0)
   })
 
-  it('posts once more in this process after the 7-day window', async () => {
+  it('tells the next occurrence of a daily series', async () => {
     let now = NOW
-    const later = NOW + TOLD_TTL_MS + 1
+    const later = NOW + DAY_MS
     const { d, calls } = deps([NOW_EVENT, meetingCovering(later)], { now: () => now })
     expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
     now = later
@@ -402,11 +399,11 @@ describe('told chats survive a restart for 7 days [MF-42]', () => {
     expect(posts(calls)).toBe(2)
   })
 
-  it('posts once after a restart once the 7-day window has passed', async () => {
+  it('tells the next occurrence after a restart and keeps one row for the chat', async () => {
     const first = deps([NOW_EVENT])
     expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
     const next = await freshModule()
-    const later = NOW + TOLD_TTL_MS + 1
+    const later = NOW + 7 * DAY_MS
     const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
     expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('posted')
     expect(posts(second.calls)).toBe(1)
@@ -532,12 +529,12 @@ describe('told chats survive a restart for 7 days [MF-42]', () => {
       JSON.stringify([
         { id: threadHash('old-chat'), at: NOW - TOLD_TTL_MS - 1 },
         { id, at: NOW + DAY_MS },
-        { id, at: NOW - DAY_MS }
+        { id, at: NOW - 60_000 }
       ])
     )
     expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
     expect(posts(calls)).toBe(0)
-    expect(JSON.parse(toldText(toldDir))).toEqual([{ id, at: NOW - DAY_MS }])
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id, at: NOW - 60_000 }])
     expect(toldText(toldDir)).not.toContain(THREAD)
   })
 
@@ -624,6 +621,23 @@ describe('told chats survive a restart for 7 days [MF-42]', () => {
     expect(JSON.parse(toldText(toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
   })
 
+  it('a Listen still waiting for its sign-in does not post again once another one has posted', async () => {
+    const { d, calls } = deps([NOW_EVENT])
+    let signIn: (token: string) => void = () => undefined
+    const slow = {
+      ...d,
+      getToken: vi.fn(async (scopes: string[]) =>
+        scopes.includes('ChatMessage.Send') ? new Promise<string>((resolve) => (signIn = resolve)) : 'tok'
+      )
+    } as TeamsNoticeDeps
+    const second = tellTeamsMeetingChat(true, slow)
+    await vi.waitFor(() => expect(slow.getToken).toHaveBeenCalledWith(['ChatMessage.Send']))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    signIn('tok')
+    expect(await second).toBe('already-told')
+    expect(posts(calls)).toBe(1)
+  })
+
   it('names the store in the disclosure with a 7-day retention and the erase route', () => {
     const row = DATA_DISCLOSURES.find((item) => item.userDataEntries.includes(TOLD_FILE))
     expect(row?.retention).toMatch(/7 days/)
@@ -656,6 +670,7 @@ function armLiveMeetingWithoutPostToken(): void {
   graphToken.impl = async (scopes) => (scopes.includes('ChatMessage.Send') ? null : 'tok')
   const at = Date.now()
   const row = {
+    subject: 'Weekly review',
     start: { dateTime: new Date(at - 60_000).toISOString() },
     end: { dateTime: new Date(at + 30 * 60_000).toISOString() },
     onlineMeeting: {
@@ -668,10 +683,47 @@ function armLiveMeetingWithoutPostToken(): void {
   })
 }
 
+it('waits to be dismissed, and only passes by once the listening reminder is turned off', async () => {
+  const seen: unknown[] = []
+  for (const off of [false, true]) {
+    const { d } = deps([])
+    await tellTeamsMeetingChat(true, {
+      ...d,
+      reminderOff: () => off,
+      notify: (line, extra) => void seen.push([line, extra?.sticky])
+    })
+  }
+  const line = TEAMS_NOTICE_LINES['no-teams-meeting']
+  expect(seen).toEqual([
+    [line, true],
+    [line, undefined]
+  ])
+})
+
+it('waits to be dismissed even so when the calendar could not be read, for a meeting may be running', async () => {
+  const waits = async (over: Partial<TeamsNoticeDeps>, token: string | null = 'tok'): Promise<boolean> => {
+    let sticky = false
+    const { d } = deps([], { token })
+    const notify: TeamsNoticeDeps['notify'] = (_line, extra) => void (sticky = extra?.sticky === true)
+    await tellTeamsMeetingChat(true, { ...d, reminderOff: () => true, notify, ...over })
+    return sticky
+  }
+  const gone = (): never => {
+    throw new Error('offline')
+  }
+  expect(await waits({ fetch: async () => new Response('', { status: 503 }) })).toBe(true)
+  expect(await waits({ fetch: gone })).toBe(true)
+  expect(await waits({ knownEvents: gone })).toBe(true)
+  expect(await waits({ signedIn: () => true }, null)).toBe(true)
+  // No Microsoft account: there is no calendar that could be read at the next start either.
+  expect(await waits({ signedIn: () => false }, null)).toBe(false)
+})
+
 describe('the notice line reaches open windows synchronously', () => {
   const payload = {
     code: 'teams_notice',
-    copy: TEAMS_NOTICE_LINES['no-token']
+    copy: TEAMS_NOTICE_LINES['no-token'],
+    sticky: true
   }
   const live = (send: ReturnType<typeof vi.fn>): NoticeWindow => noticeWindow(send, false)
   const dead = (send: ReturnType<typeof vi.fn>): NoticeWindow => noticeWindow(send, true)
@@ -684,7 +736,7 @@ describe('the notice line reaches open windows synchronously', () => {
     const { d } = deps([], { token: null })
     d.notify = (line) => lines.push(line)
     expect(await notice.tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
-    expect(lines).toEqual([])
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
     expect(getAllWindows).not.toHaveBeenCalled()
     expect(await notice.tellTeamsMeetingChat(false)).toBe('off')
     expect(getAllWindows).not.toHaveBeenCalled()
@@ -747,7 +799,7 @@ describe('the notice line reaches open windows synchronously', () => {
 
   it('imports BrowserWindow statically and does not dynamically import electron', () => {
     const { text } = readModuleSource(__dirname, './teams-meeting-notice')
-    expect(text).toContain("import { BrowserWindow } from 'electron'")
+    expect(text).toMatch(/^import \{[^}]*\bBrowserWindow\b[^}]*\} from 'electron'$/m)
     expect(text).toContain('BrowserWindow.getAllWindows()')
     expect(text).toContain('isDestroyed()')
     expect(text).not.toContain("import('electron').then")
@@ -859,7 +911,9 @@ describe('Teams meeting lookup diagnostics', () => {
     const { d, calls } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)])
     await tellTeamsMeetingChat(true, d)
     const url = decodeURIComponent(calls.find((c) => c.url.includes('/calendarView'))?.url ?? '')
-    expect(url).toContain('$select=subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled')
+    expect(url).toContain(
+      '$select=subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled,responseStatus'
+    )
     expect(url).toContain('$orderby=start/dateTime')
   })
 

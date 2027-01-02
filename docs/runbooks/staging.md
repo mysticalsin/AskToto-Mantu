@@ -3,8 +3,9 @@
 Staging is the Operator Worker's second environment (`metis-operator-staging`, its own D1 database and secrets). It exists so a
 change to D1 schema, HMAC verification or Access identity resolution is seen working before production. The full
 procedures, including secrets, Access policy and rollback, are in [operator setup](operator-setup.md);
-this page is the order of operations. The Operator source and its scripts are not in this repository; they live in the Azure
-DevOps repo `metis` under `resources/metis/operator/`, and the commands below run from the app folder there.
+this page is the order of operations. The Operator source and its scripts are not in this repository;
+[operator setup](operator-setup.md#0-where-the-source-lives) says where they are, and the commands below run from the app
+folder there.
 
 Nothing here runs on a developer Mac against a real account without the owner: every real command needs a
 `wrangler login` the owner performs. The dry-run forms print the full plan and touch nothing, and CI runs the staging dry-run

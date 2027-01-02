@@ -6,7 +6,7 @@ approval records outside the public repository. No tenant controls or agreements
 - [ ] Identify storage roots and sync behavior; verify user, service identity and group ACLs.
 - [ ] Verify sharing, labels, DLP and connector scope against actual files and plaintext publication paths.
 - [ ] Inventory configured API, CLI, custom and proxy recipients from [providers.ts](../../src/shared/providers.ts).
-      For Cloudflare record Worker ownership, upstream model route and prompt logging.
+      For Cloudflare cloud speech record the transport, account or Operator ownership and audio logging.
 - [ ] Review processor terms, subprocessors, regions, transfer mechanisms, retention and training settings
       per actual service configuration; do not infer these from an EU workspace option or provider name.
 - [ ] Verify encryption/key custody, endpoint security, recovery/rollback and incident responsibilities.

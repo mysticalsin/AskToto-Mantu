@@ -359,7 +359,7 @@ export function PipedreamConnectionCard({
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-            <PlugZap size={13} aria-hidden className="shrink-0 text-[color:var(--cl-primary)]" />
+            <PlugZap size={13} aria-hidden className="shrink-0 text-[color:var(--color-accent-text)]" />
             <span>Pipedream</span>
           </div>
           <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">

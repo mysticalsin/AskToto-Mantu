@@ -13,6 +13,7 @@
  * The child exits when stdin closes (Metis is gone). A timeout, an oversize reply or an exit ends the child and the next
  * request starts a fresh one. An insert is NEVER replayed: after a timeout or exit the answer is null, which the adapter
  * settles as "uncertain". Only the read-only snapshot is retried once, after a child that died between requests.
+ * `release` ends the child between two requests, and createWinAxRest uses it to rest the helper during a meeting.
  *
  * NEEDS A REAL WINDOWS RUN: nothing here has been executed against powershell.exe. Run scripts/qa/win-keywatch-check.ps1
  * and the win-ax serve check on a Windows host before trusting it.
@@ -23,6 +24,7 @@ import {
   type JsonLineHelperHostOptions,
   type JsonLineSendResult
 } from './infra/process/json-line-helper-host'
+import { scheduleTimeout, type TimerDisposer } from './infra/scheduler/timers'
 import {
   axInsertRequestBody,
   parseAxFocusSnapshot,
@@ -45,6 +47,11 @@ export interface WinAxServer extends AxHelperClient {
   warm(): Promise<boolean>
   /** Ends the child. A later request starts a new one. */
   stop(): void
+  /**
+   * Ends the child once the requests already queued are answered, never during one: between a paste and its restore
+   * the person's clipboard is only in the child's memory. A later request starts a new child.
+   */
+  release(): void
 }
 
 export interface WinAxServerOptions {
@@ -77,7 +84,8 @@ export function createWinAxServer(options: WinAxServerOptions): WinAxServer {
     snapshot: (): Promise<AxFocusSnapshot | null> =>
       queued(async () => {
         let result = await host.send(winAxServeLine('ax-focus-snapshot'), options.snapshotTimeoutMs)
-        if (result.kind === 'exited') result = await host.send(winAxServeLine('ax-focus-snapshot'), options.snapshotTimeoutMs)
+        if (result.kind === 'exited')
+          result = await host.send(winAxServeLine('ax-focus-snapshot'), options.snapshotTimeoutMs)
         const line = reply(result)
         return line === null ? null : parseAxFocusSnapshot(line)
       }),
@@ -88,6 +96,58 @@ export function createWinAxServer(options: WinAxServerOptions): WinAxServer {
         )
         return line === null ? null : parseAxInsert(line)
       }),
-    stop: () => host.stop()
+    stop: () => host.stop(),
+    release: () => void queued(async () => host.stop())
+  }
+}
+
+/** The wait after a meeting: its last words and its save come first. */
+export const WIN_AX_REWARM_MS = 8_000
+
+export interface WinAxRestDeps {
+  /** Dictation is on. */
+  wanted(): boolean
+  meetingReserved(): boolean
+  warm(): void
+  release(): void
+  stop(): void
+}
+
+/** When the owner's helper runs. It holds about 100 MB and dictation is refused during a meeting, so it rests then. */
+export function createWinAxRest(deps: WinAxRestDeps) {
+  let cancelRewarm: TimerDisposer | null = null
+  let closing = false
+  const clearRewarm = (): void => {
+    cancelRewarm?.()
+    cancelRewarm = null
+  }
+  // A pending rewarm also holds this back: a settings refresh must not cut the wait after a meeting short.
+  const warm = (): void => {
+    if (!closing && !cancelRewarm && !deps.meetingReserved() && deps.wanted()) deps.warm()
+  }
+  return {
+    warm,
+    reserved(): void {
+      clearRewarm()
+      deps.release()
+    },
+    released(): void {
+      clearRewarm()
+      if (closing) return
+      cancelRewarm = scheduleTimeout(() => {
+        cancelRewarm = null
+        warm()
+      }, WIN_AX_REWARM_MS)
+    },
+    /** The app is quitting: no warm-up any more. The child is not touched, it may be inserting. */
+    quitting(): void {
+      closing = true
+      clearRewarm()
+    },
+    dispose(): void {
+      closing = true
+      clearRewarm()
+      deps.stop()
+    }
   }
 }

@@ -134,6 +134,9 @@ export function cancelDustDeviceLogin(): void {
   beginEpoch++
 }
 
+/** A token request that has not answered by now is given up on. Every ask waits on the one shared refresh. */
+const TOKEN_REQUEST_TIMEOUT_MS = 15_000
+
 /** Step 1: ask WorkOS for a device code and open the consent page in the user's default browser. */
 export async function beginDustDeviceLogin(opts?: { beforeOpenExternal?: () => void }): Promise<DustDeviceLoginStart> {
   try {
@@ -183,6 +186,8 @@ export type DustDevicePollResult =
  * IPC round trip fast rather than parking a long-lived setTimeout chain inside a main-process handler.
  */
 export async function pollDustDeviceLoginOnce(deviceCode: string): Promise<DustDevicePollResult> {
+  // The person is still approving in the browser: a lost request or a gateway page is not an answer. Keep waiting,
+  // the sign-in's own expiry ends the loop.
   try {
     const res = await fetch(`https://${WORKOS_DOMAIN}/user_management/authenticate`, {
       method: 'POST',
@@ -191,8 +196,10 @@ export async function pollDustDeviceLoginOnce(deviceCode: string): Promise<DustD
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
         device_code: deviceCode,
         client_id: DUST_WORKOS_CLIENT_ID
-      })
+      }),
+      signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS)
     })
+    if (res.status >= 500) return { status: 'pending' }
     const data = (await res.json()) as TokenSuccess | TokenError
     if (isTokenError(data)) {
       if (data.error === 'authorization_pending') return { status: 'pending' }
@@ -209,8 +216,8 @@ export async function pollDustDeviceLoginOnce(deviceCode: string): Promise<DustD
       refreshToken: data.refresh_token,
       region: regionFromAccessToken(data.access_token)
     }
-  } catch (e) {
-    return { status: 'error', error: e instanceof Error ? e.message : String(e) }
+  } catch {
+    return { status: 'pending' }
   }
 }
 
@@ -333,7 +340,8 @@ export async function refreshDustOAuthSession(): Promise<DustOAuthRefreshResult>
           grant_type: 'refresh_token',
           client_id: DUST_WORKOS_CLIENT_ID,
           refresh_token: refreshToken
-        })
+        }),
+        signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS)
       })
       const data = (await res.json()) as TokenSuccess | TokenError
       // The session changed while the request was in flight: nothing below may touch the pair now on disk, and the

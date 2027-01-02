@@ -38,7 +38,10 @@ const CustomPayload = z.object({
   commandArgv: z.array(z.string().max(200)).max(32).default([]),
   commandConfirmed: z.boolean().default(false),
   /** Reconnect a saved local row. Main uses the saved label and argument list, not the payload's. */
-  connectionId: z.string().regex(/^c-[a-f0-9]{16}$/).optional()
+  connectionId: z
+    .string()
+    .regex(/^c-[a-f0-9]{16}$/)
+    .optional()
 })
 
 type Probe = (
@@ -57,10 +60,17 @@ export interface BrainConnectorIpcDeps {
   setMcpApiKey: (id: string, key: string) => void
   connectMcp: Probe
   auditLog: (event: 'mcp.connected', meta: Record<string, string | number | boolean>) => void
+  /** The company's rule against servers of a person's own, or null. */
+  ownServersRule: () => Promise<string | null>
   /** Test seams. Production uses the global fetch, the real spawn, and a random id. */
   fetch?: typeof fetch
   spawn?: StdioSpawn
   newId?: () => string
+}
+
+async function refusedByCompany(deps: BrainConnectorIpcDeps): Promise<{ ok: false; error: string } | null> {
+  const rule = await deps.ownServersRule()
+  return rule ? { ok: false, error: `Blocked by your organisation. (rule: ${rule})` } : null
 }
 
 export function releaseBrainConnection(connectionId: string): boolean {
@@ -80,10 +90,13 @@ function idleRow(deps: BrainConnectorIpcDeps, id: string): void {
 function remember(
   deps: BrainConnectorIpcDeps,
   entry: McpConnection,
-  apiKey: string
+  apiKey: string,
+  reconnected = false
 ): { ok: true } | { ok: false; error: string } {
   const current = deps.getSettings().mcpConnections
   const known = current.some((row) => row.id === entry.id)
+  // A row that was removed while it connected stays away.
+  if (reconnected && !known) return { ok: false, error: LOST_ROW }
   const next = known ? current.map((row) => (row.id === entry.id ? entry : row)) : [...current, entry]
   if (next.length > 10) return { ok: false, error: 'You have reached the maximum number of connections.' }
   if (apiKey.trim()) deps.setMcpApiKey(entry.id, apiKey)
@@ -125,6 +138,8 @@ export function registerBrainConnectorIpc(deps: BrainConnectorIpcDeps): void {
     if (!deps.requireAuth()) return { ok: false, error: SIGN_IN }
     const parsed = CustomPayload.safeParse(payload)
     if (!parsed.success) return { ok: false, error: 'Enter a name and an https server URL.' }
+    const refused = await refusedByCompany(deps)
+    if (refused) return refused
     let input: CustomConnectInput = parsed.data
     if (parsed.data.connectionId) {
       const saved = deps.getSettings().mcpConnections.find((row) => row.id === parsed.data.connectionId)
@@ -150,12 +165,15 @@ export function registerBrainConnectorIpc(deps: BrainConnectorIpcDeps): void {
       ...(deps.spawn ? { spawn: deps.spawn } : {})
     })
     if (!result.ok) return result
+    // Connecting takes seconds. A rule that arrived meanwhile counts, and asking for it has stopped the program.
+    const refusedMeanwhile = await refusedByCompany(deps)
+    if (refusedMeanwhile) return refusedMeanwhile
     const local = (result.entry.commandArgv?.length ?? 0) > 0
     // The row says Connected only while its own program is alive. A save that does not happen
     // stops that program, and no other row's program is touched.
     if (local && !isLocalProgramRunning(result.entry.id)) return { ok: false, error: LOST }
     try {
-      const saved = remember(deps, result.entry, input.apiKey)
+      const saved = remember(deps, result.entry, input.apiKey, parsed.data.connectionId !== undefined)
       if (!saved.ok) {
         if (local) stopLocalProgram(result.entry.id)
         return saved

@@ -3,14 +3,22 @@ import { PROVIDERS, filterAllowedProviders, type ProviderId } from '@shared/prov
 /** Setup can finish for transcription alone; AI-dependent features must be described separately. */
 export function onboardingReadinessCopy(
   asrReady: boolean,
-  aiReady: boolean
+  aiReady: boolean,
+  // Transcription failed and nothing is in progress: the hint below the headline says why and what to do.
+  asrStopped = false
 ): {
   title: string
   aiHint: string
   aiAction: string
 } {
   return {
-    title: !asrReady ? 'Finishing your setup…' : aiReady ? 'You’re all set.' : 'Transcription is ready.',
+    title: !asrReady
+      ? asrStopped
+        ? 'Transcription is not ready yet.'
+        : 'Finishing your setup…'
+      : aiReady
+        ? 'You’re all set.'
+        : 'Transcription is ready.',
     aiHint: aiReady
       ? 'Your AI connection is configured. You can change it anytime in Settings.'
       : 'For automatic summaries and answers, connect AI in Settings. You can start with transcription only.',
@@ -57,9 +65,8 @@ export function apiPickerFallbackProvider(allowed: string[] | null | undefined):
  *  path never asks for. */
 export function providerReadyCopy(
   provider: ProviderId,
-  /** MQA-263: true when this install already holds a working key it never asked the user for — the
-   *  installer-embedded Cloudflare key. Without it the generic branch below tells someone to "add your
-   *  key" for a key that shipped with the app and that they were never given a copy of. */
+  /** MQA-263: true when this install already holds a working key it never asked the user for, so the
+   *  generic branch below must not tell them to "add your key". */
   opts?: { alreadyConnected?: boolean }
 ): { label: string; hint: string } {
   const p = PROVIDERS[provider]

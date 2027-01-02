@@ -100,12 +100,10 @@ export function DustSetup({
   // activate a provider every ask would then reject.
   const orgAllowed = settings.allowedProviders
   const dustAllowed = !orgAllowed || orgAllowed.includes('dust')
-  // Base agent is user-editable (picker below, defaults to the Métis agent, one-click reset) —
-  // gated by the same 'providerModels' managed-key as the Advanced base-model field in AiSection, not
-  // by the CLI-connection lock above. Spotlight Ref stays hard-locked (DUST_SPOTLIGHT_REF_AGENT_ID in
-  // ipc.ts) — read-only display. The base agent also drafts meeting follow-ups directly — there is no
-  // separate follow-up agent.
+  // Each agent picker follows the managed key of its model field, not the CLI-connection lock above.
+  // Spotlight Ref stays hard-locked (DUST_SPOTLIGHT_REF_AGENT_ID in ipc.ts), a read-only display.
   const agentsLocked = settings.managedKeys.includes('providerModels')
+  const thinkLocked = settings.managedKeys.includes('providerModelsThinking')
   const agent = settings.providerModels['dust'] ?? ''
   const thinkAgent = settings.providerModelsThinking['dust'] ?? ''
   const spotlightAgent = settings.providerModelsSpotlightRef['dust'] ?? ''
@@ -402,7 +400,7 @@ export function DustSetup({
                   href={oauth.verificationUri}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-[11px] text-[color:var(--cl-primary)] underline"
+                  className="text-[11px] text-[color:var(--color-accent-text)] underline"
                 >
                   Browser didn&apos;t open? Click here
                 </a>
@@ -535,7 +533,7 @@ export function DustSetup({
         {recoveryAvailable && !keySaved && (
           <div className="flex flex-col gap-2 rounded-[10px] border border-[var(--cl-primary)]/35 bg-[var(--cl-primary-soft)]/40 p-3 text-[12px]">
             <div className="flex items-start gap-1.5 text-[color:var(--cl-foreground)]">
-              <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
+              <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--color-accent-text)]" />
               <span>
                 Métis cannot unlock the existing encrypted profile. Restore {PROFILE_CREDENTIAL_STORE} access and retry,
                 or create a fresh local profile while the old encrypted data is preserved.
@@ -750,7 +748,7 @@ export function DustSetup({
                   type="button"
                   onClick={() => setBaseAgent(DUST_BASE_AGENT_ID)}
                   disabled={agentsLocked}
-                  className="no-drag cl-focus rounded px-1 text-[11px] text-[color:var(--cl-primary)] hover:underline disabled:opacity-50"
+                  className="no-drag cl-focus rounded px-1 text-[11px] text-[color:var(--color-accent-text)] hover:underline disabled:opacity-50"
                 >
                   Reset to Métis default
                 </button>
@@ -794,7 +792,8 @@ export function DustSetup({
 
           {/* Thinking agent — used for hard/coding questions & Think mode. Still yours to pick. */}
           <label htmlFor={thinkSel} className="mt-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-            Thinking agent · hard, coding questions · optional
+            Thinking agent · hard, coding questions · optional{' '}
+            <ManagedChip keys={settings.managedKeys} k="providerModelsThinking" />
           </label>
           <AgentPicker
             id={thinkSel}
@@ -806,6 +805,7 @@ export function DustSetup({
             onSelect={setThinkAgent}
             placeholder="Thinking agent id (optional, defaults to base)"
             emptyOption="Same as base agent"
+            disabled={thinkLocked}
           />
 
           {/* The past deals agent is also hard-locked, not a picker. Same read-only pattern as base. */}
@@ -860,7 +860,7 @@ export function DustSetup({
                     : 'Not connected yet. Select Set up Dust automatically above.'}
           </span>
           {storedAgentMissing ? null : active ? (
-            <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
+            <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]">
               <CircleCheck size={12} /> Ready
             </span>
           ) : locked ? (

@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto'
 import Anthropic from '@anthropic-ai/sdk'
 import type { AskStart } from '@shared/ipc'
 import { mapAnthropicUsage, type CacheTtl } from '@shared/operator'
+import { claudeParams, isModelUnavailable, withModelFallback } from '@shared/model-ladder'
 import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
+
+/** Naming the library is what loads it: see LAZY_SDK_IMPORTS in electron.vite.config.ts. */
+export const loadAnthropicLibrary = (): unknown => 'mock' in Anthropic
 
 const MAX_CACHED_CLIENTS = 16
 const anthropicClientCache = new Map<string, Anthropic>()
@@ -45,7 +49,8 @@ function anthropicMessages(req: AskStart, includeVisionImage = true): Anthropic.
 }
 
 function isTtlRejection(e: unknown): boolean {
-  const blob = `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
+  const blob =
+    `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
   return (
     (blob.includes('400') || blob.includes('invalid')) &&
     (blob.includes('ttl') || blob.includes('cache_control') || blob.includes('1h'))
@@ -54,7 +59,10 @@ function isTtlRejection(e: unknown): boolean {
 
 function isVisionRejection(e: unknown): boolean {
   const status = (e as { status?: number })?.status
-  const blob = `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
+  const blob =
+    `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
+  // A refused model is not a refused picture: it goes to the next candidate instead.
+  if (isModelUnavailable(errMsg(e))) return false
   return status === 400 || blob.includes('400') || blob.includes('image') || blob.includes('invalid_request_error')
 }
 
@@ -65,14 +73,16 @@ function systemBlocks(opts: StreamOptions, ttl: CacheTtl): Anthropic.TextBlockPa
     ttl === '1h'
       ? ({ type: 'ephemeral', ttl: '1h' } as Anthropic.TextBlockParam['cache_control'] & { ttl: '1h' })
       : ({ type: 'ephemeral' } as Anthropic.TextBlockParam['cache_control'])
-  const blocks: Anthropic.TextBlockParam[] = [
-    { type: 'text', text: cached, cache_control: cacheControl }
-  ]
+  const blocks: Anthropic.TextBlockParam[] = [{ type: 'text', text: cached, cache_control: cacheControl }]
   if (volatile) blocks.push({ type: 'text', text: volatile })
   return blocks
 }
 
 export function streamAnthropic(opts: StreamOptions): StreamHandle {
+  return withModelFallback(opts, streamClaudeModel)
+}
+
+function streamClaudeModel(opts: StreamOptions): StreamHandle {
   let settled = false
   let aborted = false
   let wd: { ping: () => void; clear: () => void }
@@ -88,18 +98,21 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
     opts.handlers.onError(errMsg(e))
   }
   const client = getAnthropicClient(opts.apiKey)
-  // Claude Opus 4.7+, Sonnet 5+, and Fable/Mythos-class models removed sampling parameters — sending
-  // `temperature` returns a 400 on every request (the default model claude-opus-4-8 is one of them).
-  // Omit it there; older models keep honoring the user's temperature setting.
-  const noTemperature = /claude-(opus-4-[789]|opus-[5-9]|sonnet-[5-9]|fable|mythos)/i.test(opts.model)
+  // Sampling, effort, thinking and the output ceiling depend on the model: see claudeParams.
+  const params = claudeParams(opts.model, {
+    mode: opts.req.mode,
+    effort: opts.reasoningEffort,
+    maxOutputTokens: opts.maxOutputTokens
+  })
 
   const start = (ttl: CacheTtl): ReturnType<Anthropic['messages']['stream']> => {
     usedTtl = ttl
     usedVision = includeVision && Boolean(opts.req.visionImage)
     const stream = client.messages.stream({
       model: opts.model,
-      max_tokens: opts.maxOutputTokens ?? (opts.req.mode === 'recap' ? 8192 : 4096), // recaps run long — give them headroom
-      ...(noTemperature ? {} : { temperature: opts.temperature }),
+      max_tokens: params.maxTokens,
+      ...(params.sampling ? { temperature: opts.temperature } : {}),
+      ...params.body,
       // Breakpoint on the last STABLE system block. 1h TTL: meetings have coffee-break gaps.
       system: systemBlocks(opts, ttl),
       messages: anthropicMessages(opts.req, usedVision)
@@ -149,6 +162,12 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
         settled = true
         wd.clear()
         const stopReason = typeof m.stop_reason === 'string' && m.stop_reason ? m.stop_reason : 'unexpected_eof'
+        if (stopReason === 'refusal' && !emittedText) {
+          opts.handlers.onError(
+            'Claude declined to answer this request. Reword it, or pick another provider in Settings.'
+          )
+          return
+        }
         const completion: StreamCompletion = {
           status: stopReason === 'end_turn' || stopReason === 'stop_sequence' ? 'complete' : 'incomplete',
           reason: stopReason

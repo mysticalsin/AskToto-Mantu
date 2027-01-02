@@ -29,7 +29,7 @@ vi.mock('./transcripts', () => ({
   saveMeeting: vi.fn(async () => {
     throw new Error('EACCES: meetings folder unwritable')
   }),
-  ensureMeetingsFolder: vi.fn(),
+  ensureMeetingsFolder: vi.fn(async () => String(settingsState.meetingsFolder ?? '')),
   detectOneDrive: vi.fn(() => '')
 }))
 

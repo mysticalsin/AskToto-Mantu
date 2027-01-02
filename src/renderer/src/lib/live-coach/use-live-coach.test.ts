@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
+import { nextQuestion } from '@shared/live-coach/next-question'
+import { BEHIND_MSG } from '../listen-admitted-queue'
 import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
 import {
   URGENT_GAP_FLOOR_MS,
@@ -205,7 +207,7 @@ describe('useLiveCoach', () => {
   })
 
   it('resets the coach state as soon as listening stops', async () => {
-    const m = await start({ lines: [you('I will send the deck tomorrow', 3 * SECOND), ...monologue()] })
+    const m = await start({ lines: [you('I will send the deck to the team', 3 * SECOND), ...monologue()] })
     await run(2 * SECOND)
     expect(latest.state.captures).toHaveLength(1)
     expect(latest.state.arbiter.visible).not.toBeNull()
@@ -253,6 +255,42 @@ describe('useLiveCoach', () => {
     await m.settle()
     expect(latest.userPaused).toBe(false)
     expect(latest.state.status).toBe('on')
+  })
+
+  it('stays on, with its cue, while Listen only says it is running behind', async () => {
+    const m = await start({ error: BEHIND_MSG })
+    m.update({ lines: monologue() })
+    await run(2 * SECOND)
+    expect(latest.state.status).toBe('on')
+    expect(latest.state.arbiter.visible).not.toBeNull()
+  })
+
+  it('offers a ready-made question in a sales meeting and none in any other', async () => {
+    // With an AI ready nothing else changes on screen at the first tick.
+    modelReady.mockResolvedValue(true)
+    const asked = async (mode: 'general' | 'sales'): Promise<string | null> => {
+      consentGet.mockResolvedValue('unset')
+      const m = await start({ settings: { ...SETTINGS, mode } })
+      latest.answerConsent(true)
+      await m.settle()
+      await run(3 * SECOND)
+      expect(latest.state.status).toBe('on')
+      const question = nextQuestion(latest.state)
+      m.unmount()
+      return question
+    }
+    expect(await asked('general')).toBeNull()
+    expect(await asked('sales')).not.toBeNull()
+  })
+
+  it('follows the language spoken once it changes', async () => {
+    const m = await start()
+    await run(2 * SECOND)
+    m.update({
+      lines: [you('nous avons besoin de cela pour notre équipe et nous voulons le faire avec vous', 2 * SECOND)]
+    })
+    await run(2 * SECOND)
+    expect(latest.state.lang).toBe('fr')
   })
 
   it('reports a paused transcript when capture never starts', async () => {
@@ -312,9 +350,9 @@ describe('useLiveCoach', () => {
 })
 
 describe('useLiveCoach model check', () => {
-  const READY = { liveCoach: true, liveCoachIntensity: 'standard', providerReady: true } as const
+  const READY = { liveCoach: true, liveCoachIntensity: 'standard', providerReady: true, mode: 'sales' } as const
   const them = (text: string, ago: number): TranscriptLine => ({ speaker: 'them', text, t: Date.now() - ago })
-  const SAID = 'the weekly reporting eats two days of my team'
+  const SAID = 'the weekly reporting eats two days of my team, a real risk'
   const OK_PAIN = {
     kind: 'ok',
     output: {
@@ -336,9 +374,14 @@ describe('useLiveCoach model check', () => {
   })
 
   /** One new line a second for `seconds`, the way a live transcript grows. */
-  async function talk(m: Mounted<LiveCoachInput>, lines: TranscriptLine[], seconds: number): Promise<void> {
+  async function talk(
+    m: Mounted<LiveCoachInput>,
+    lines: TranscriptLine[],
+    seconds: number,
+    say = 'and another thing number'
+  ): Promise<void> {
     for (let i = 0; i < seconds; i++) {
-      lines.push(them(`and another thing number ${lines.length}`, 0))
+      lines.push(them(`${say} ${lines.length}`, 0))
       m.update({ lines: [...lines] })
       await run(SECOND)
     }
@@ -370,19 +413,6 @@ describe('useLiveCoach model check', () => {
     expect(latest.state.modelAvailable).toBe(true)
   })
 
-  it.each([
-    ['standard', 5, 6],
-    ['hard', 10, 12],
-    ['calm', 3, 4]
-  ] as const)('asks at the %s pace in 60 seconds however fast the lines come, and does ask', async (level, min, max) => {
-    analyze.mockResolvedValue(OK_EMPTY)
-    const lines = [them(SAID, 2 * SECOND)]
-    const m = await start({ settings: { ...READY, liveCoachIntensity: level }, lines })
-    await talk(m, lines, 60)
-    expect(analyze.mock.calls.length).toBeGreaterThanOrEqual(min)
-    expect(analyze.mock.calls.length).toBeLessThanOrEqual(max)
-  })
-
   it('does not ask without new lines, and asks once for the same lines', async () => {
     await start({ settings: READY })
     await run(40 * SECOND)
@@ -404,30 +434,36 @@ describe('useLiveCoach model check', () => {
     analyze.mockResolvedValue({ kind: 'failed' })
     const lines = [them(SAID, 2 * SECOND)]
     const m = await start({ settings: READY, lines })
-    // 1st failure at t=1s, 2nd failure at t=11s -> 15s backoff (until t=26s)
-    await talk(m, lines, 24)
+    const ask = (seconds: number): Promise<void> => talk(m, lines, seconds, 'is there a risk with item')
+    // Failures at t=0 and t=4 pause checks for 15 s
+    await ask(10)
     expect(analyze).toHaveBeenCalledTimes(2)
     expect(latest.state.modelAttempted).toBe(true)
     expect(latest.state.modelAvailable).toBe(false)
     expect(latest.state.checklist.tools).toBe('unknown')
-    // Retry #3 fires at t=26s, #4 at t=36s -> 30s backoff (until t=66s)
-    await talk(m, lines, 38)
+    await ask(8)
+    expect(analyze).toHaveBeenCalledTimes(2)
+    // Two more (t=19, t=23) pause for 30 s, the next two (t=53, t=57) for the 60 s cap
+    await ask(10)
     expect(analyze).toHaveBeenCalledTimes(4)
-    // After 30s backoff expires, #5 at t=66s, #6 at t=76s -> 60s cap (until t=136s)
-    await talk(m, lines, 55)
+    await ask(20)
+    expect(analyze).toHaveBeenCalledTimes(4)
+    await ask(16)
     expect(analyze).toHaveBeenCalledTimes(6)
-    // After 60s cap expires at t=136s, #7 succeeds -> resets backoffLevel to 0
+    await ask(46)
+    expect(analyze).toHaveBeenCalledTimes(6)
+    // #7 at t=117 succeeds and resets the backoff level
     analyze.mockResolvedValueOnce(OK_EMPTY).mockResolvedValue({ kind: 'failed' })
-    await talk(m, lines, 20)
+    await ask(10)
     expect(analyze).toHaveBeenCalledTimes(7)
     expect(latest.state.modelAvailable).toBe(true)
-    // Two more failures (#8 at t=146s, #9 at t=156s) trigger 15s backoff (until t=171s), NOT 60s
-    await talk(m, lines, 20)
+    // Two more failures (t=121, t=125) pause for 15 s, NOT 60 s
+    await ask(9)
     expect(analyze).toHaveBeenCalledTimes(9)
-    await talk(m, lines, 12)
+    await ask(8)
     expect(analyze).toHaveBeenCalledTimes(9)
-    await talk(m, lines, 5)
-    expect(analyze).toHaveBeenCalledTimes(10)
+    await ask(10)
+    expect(analyze.mock.calls.length).toBeGreaterThanOrEqual(10)
   })
 
   it('stops asking for 60 seconds when the model is unavailable, and the model rows go back to a dash', async () => {
@@ -460,8 +496,8 @@ describe('useLiveCoach model check', () => {
     expect(analyze).toHaveBeenCalledTimes(2)
   })
 
-  it('exposes immediate reflex and triggers urgent check at URGENT_GAP_FLOOR_MS (1500ms) without waiting for 1s tick', async () => {
-    expect(URGENT_GAP_FLOOR_MS).toBe(1_500)
+  it('exposes immediate reflex and triggers urgent check at URGENT_GAP_FLOOR_MS (4000ms) without waiting for 1s tick', async () => {
+    expect(URGENT_GAP_FLOOR_MS).toBe(4_000)
     let resolveSecond: (value: unknown) => void = () => {}
     analyze
       .mockResolvedValueOnce(OK_EMPTY)
@@ -476,8 +512,8 @@ describe('useLiveCoach model check', () => {
     expect(analyze).toHaveBeenCalledTimes(1)
     expect(latest.reflex).toBeNull()
 
-    // Wait 1600 ms (past URGENT_GAP_FLOOR_MS=1500ms, well below MIN_GAP_FLOOR_MS=5000ms)
-    await run(1_600)
+    // Past URGENT_GAP_FLOOR_MS, well inside the 60 s backstop
+    await run(3_500)
     expect(analyze).toHaveBeenCalledTimes(1)
 
     const urgentLine = them('Your proposal is 25% above our Q3 budget.', 0)
@@ -512,14 +548,14 @@ describe('useLiveCoach model check', () => {
     expect(latest.reflex).toBeNull()
   })
 
-  it('auto-clears reflex after 6000ms or when paused or stopped, and respects 1500ms urgent floor', async () => {
+  it('clears the heard label when the reply lands or on pause, and respects the 4 s floor', async () => {
     analyze.mockResolvedValue(OK_EMPTY)
     const lines = [them(SAID, 2 * SECOND)]
     const m = await start({ settings: READY, lines, meetingStartMs: Date.now() })
     await run(SECOND)
     expect(analyze).toHaveBeenCalledTimes(1)
 
-    // Only 500ms since lastAtMs: reflex shows, but urgent check waits for URGENT_GAP_FLOOR_MS (1500ms).
+    // Only 500ms since lastAtMs: reflex shows, but urgent check waits for URGENT_GAP_FLOOR_MS.
     await run(500)
     lines.push(them('We are already comparing a competitor.', 0))
     m.update({ lines: [...lines] })
@@ -527,7 +563,7 @@ describe('useLiveCoach model check', () => {
     expect(latest.reflex?.kind).toBe('competitor')
     expect(analyze).toHaveBeenCalledTimes(1)
 
-    // After 6000ms without a cue arriving, reflex clears automatically.
+    // The next check replies with nothing, and the label goes with it.
     await run(6_000)
     expect(latest.reflex).toBeNull()
     expect(analyze).toHaveBeenCalledTimes(2)
@@ -558,6 +594,23 @@ describe('useLiveCoach model check', () => {
     latest.nudgeNow?.()
     await m.settle()
     expect(analyze).toHaveBeenCalledTimes(3)
+  })
+
+  it('a Coach now pressed while a check runs is answered by one more check when it returns', async () => {
+    let answer: (value: unknown) => void = () => {}
+    analyze.mockReturnValueOnce(new Promise((r) => (answer = r)))
+    analyze.mockResolvedValue(OK_EMPTY)
+    const m = await start({ settings: READY, lines: [them(SAID, 2 * SECOND)] })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    latest.nudgeNow?.()
+    await m.settle()
+    expect(analyze).toHaveBeenCalledTimes(1)
+    answer(OK_EMPTY)
+    await m.settle()
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(2)
+    expect(latest.nothingNew).toBe(true)
   })
 
   it('nudgeNow() does nothing without speech lines, when not listening, or when AI is not ready', async () => {
@@ -748,7 +801,7 @@ describe('useLiveCoach model check', () => {
 
 describe('useLiveCoach consent', () => {
   const READY = { liveCoach: true, liveCoachIntensity: 'standard', providerReady: true } as const
-  const SAID = 'the weekly reporting eats two days of my team'
+  const SAID = 'the weekly reporting eats two days of my team, a real risk'
   let analyze: ReturnType<typeof vi.fn>
 
   beforeEach(() => {

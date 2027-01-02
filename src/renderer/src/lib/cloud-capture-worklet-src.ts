@@ -23,8 +23,15 @@ class CloudCaptureWorklet extends AudioWorkletProcessor {
     this.sequence = 0
     this.totalSamples = 0
     this.sealed = false
+    this.paused = false
     this.port.onmessage = (event) => {
       const message = event.data
+      // Same two orders as the window worklet: nothing is taken in between Pause and Resume.
+      if (message === 'pause' || message === 'resume') {
+        this.paused = message === 'pause'
+        if (this.paused && !this.sealed && this.fill > 0) this.emit(this.fill)
+        return
+      }
       if (this.sealed || message?.type !== 'seal-and-flush' || typeof message.requestId !== 'string') return
       this.sealed = true
       if (this.fill > 0) this.emit(this.fill)
@@ -50,7 +57,7 @@ class CloudCaptureWorklet extends AudioWorkletProcessor {
     this.fill = 0
   }
   process(inputs) {
-    if (this.sealed || !this.resampler.valid) return true
+    if (this.sealed || this.paused || !this.resampler.valid) return true
     const input = inputs[0]
     if (!input || input.length !== 1 || !input[0] || input[0].length === 0) return true
     const written = this.resampler.write(input[0], this.resampled)

@@ -2,11 +2,15 @@
  * Live Listen bridge for hardware-aware sherpa-onnx Whisper (main-process utilityProcess).
  * Keeps listen-worker-host.ts and listen-decode-pump.ts compact and preserves legacy WebWorker tests.
  */
+import { LANGUAGE_NAMES } from '@shared/lang-id'
+import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import type { WhisperDeviceTierState } from '@shared/whisper-device-tier'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
 import { rememberFeedVoice } from './speaker-voice-memory'
 
-const WHISPER_SHERPA_FEED_TIMEOUT_MS = 15_000
+// Above main's own 120 s request limit: the first window waits for the model to load, and giving up here does not stop
+// main's decode, it only throws its text away.
+const WHISPER_SHERPA_FEED_TIMEOUT_MS = 125_000
 const TIER_POLL_MS = 500
 const PERSISTENT_FAILURE_THRESHOLD = 3
 
@@ -36,7 +40,36 @@ interface WhisperSherpaTotoBridge {
     language?: string
   ) => Promise<string | WhisperSherpaFeedResult>
   whisperTierState?: () => Promise<WhisperDeviceTierState>
-  whisperTierInstall?: () => Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }>
+  whisperTierInstall?: (options?: {
+    automatic?: boolean
+  }) => Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }>
+  asrBundled?: () => Promise<boolean>
+}
+
+// Set for a whole capture session that runs on the Whisper shipped in the installer. Both checks below answer false
+// for it, so every window goes to the web worker and the session never changes model half way.
+let bundledSession = false
+
+export function releaseBundledWhisper(): void {
+  bundledSession = false
+}
+
+/**
+ * True when this session should start on the installer's own Whisper instead of waiting for the download. Only for a
+ * language the person chose: left to detect, that model writes English whatever is said.
+ */
+export async function claimBundledWhisper(language: string): Promise<boolean> {
+  bundledSession = false
+  const toto = getWhisperBridge()
+  // A lean package ships neither the model nor the worker that runs it.
+  if (METIS_PACKAGE_PROFILE === 'lean' || !(LANGUAGE_NAMES as readonly string[]).includes(language)) return false
+  if (!toto?.whisperTierState || !toto.asrBundled) return false
+  const tier = await toto.whisperTierState().catch(() => null)
+  if (!tier || tier.ready || !(await toto.asrBundled().catch(() => false))) return false
+  // The better model keeps downloading and is used from the next meeting.
+  void toto.whisperTierInstall?.({ automatic: true }).catch(() => undefined)
+  bundledSession = true
+  return true
 }
 
 function getWhisperBridge(): WhisperSherpaTotoBridge | undefined {
@@ -44,16 +77,28 @@ function getWhisperBridge(): WhisperSherpaTotoBridge | undefined {
 }
 
 export function hasWhisperSherpaFeed(): boolean {
-  return typeof getWhisperBridge()?.whisperSherpaFeed === 'function'
+  return !bundledSession && typeof getWhisperBridge()?.whisperSherpaFeed === 'function'
 }
 
 export function hasWhisperSherpaBoot(): boolean {
   const toto = getWhisperBridge()
   return (
+    !bundledSession &&
     typeof toto?.whisperSherpaFeed === 'function' &&
     typeof toto?.whisperTierState === 'function' &&
     typeof toto?.whisperTierInstall === 'function'
   )
+}
+
+/** An empty preview window asks main to load the model and decodes nothing. */
+async function warmWhisperSherpa(language: string, isOpen: () => boolean): Promise<void> {
+  const load = getWhisperBridge()?.whisperSherpaFeed?.(new Float32Array(0), 'you', undefined, true, language)
+  let poll: ReturnType<typeof setInterval> | undefined
+  const closed = new Promise<void>((resolve) => {
+    poll = setInterval(() => !isOpen() && resolve(), TIER_POLL_MS)
+  })
+  await Promise.race([Promise.resolve(load).catch(() => undefined), closed])
+  clearInterval(poll)
 }
 
 export async function bootWhisperSherpaSession(opts: {
@@ -130,7 +175,8 @@ export async function bootWhisperSherpaSession(opts: {
       }, TIER_POLL_MS)
     })
 
-    const installPromise = whisperTierInstall()
+    // A start is not the person asking for a larger model, or taking back a removal: main fetches Base.
+    const installPromise = whisperTierInstall({ automatic: true })
     // Prevent an unhandled rejection if Stop Meeting aborts the race before install settles.
     void installPromise.catch(() => undefined)
 
@@ -168,6 +214,11 @@ export async function bootWhisperSherpaSession(opts: {
     opts.onFail(tier.error ?? 'Whisper model is not ready.')
     return
   }
+  // Load it into memory now: a weak PC can take over a minute. The status stays "loading" meanwhile and the words
+  // spoken are queued. A meeting that ends first lets go; a load that fails is retried by the first window.
+  opts.onLoading(null)
+  await warmWhisperSherpa(opts.language, opts.isOpen)
+  if (!opts.isOpen()) return
   settled = true
   opts.setReadyNow(true)
   const modelHint = tier.activeTierId === 'whisper-turbo' ? 'webgpu' : 'wasm'

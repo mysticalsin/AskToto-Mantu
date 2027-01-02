@@ -33,9 +33,7 @@ describe('speech slot', () => {
   it('shows the approved-route list only for a cloud-only profile', () => {
     expect(showApprovedSpeechRoutes(legacy.enterpriseLive)).toBe(false)
     expect(showApprovedSpeechRoutes(undefined)).toBe(false)
-    expect(
-      showApprovedSpeechRoutes({ managed: true, inferenceMode: 'cloud-only', summaryOnly: false })
-    ).toBe(true)
+    expect(showApprovedSpeechRoutes({ managed: true, inferenceMode: 'cloud-only', summaryOnly: false })).toBe(true)
   })
 
   it('treats a refused, empty, or half-configured broker as local', () => {
@@ -52,9 +50,10 @@ describe('speech slot', () => {
     expect(JSON.stringify(patch)).not.toMatch(/api[_-]?key|token|secret|authorization/i)
   })
 
-  it('local patch returns to Parakeet on the legacy transport', () => {
+  // Local used to write Parakeet over the stored engine: a person's choice was lost, and a weak computer that was
+  // given a small model ended up with one it does not have.
+  it('local patch keeps the on-device engine and returns to the legacy transport', () => {
     expect(speechSlotPatch('local')).toEqual({
-      asrEngine: 'parakeet',
       brokerSpeech: { transport: 'legacy', engine: 'unconfigured' }
     })
   })
@@ -63,11 +62,8 @@ describe('speech slot', () => {
     expect(() => speechSlotPatch('whisper' as 'local')).toThrow(/speech slot/)
   })
 
-  it('leaves a managed on-device engine in place and refuses a managed broker', () => {
-    expect(speechSlotPatch('local', { keepOnDeviceEngine: true })).toEqual({
-      brokerSpeech: { transport: 'legacy', engine: 'unconfigured' }
-    })
-    expect(speechSlotPatchForManaged('local', ['asrEngine'])).toEqual({
+  it('writes no engine from the control and refuses a managed broker', () => {
+    expect(speechSlotPatchForManaged('local', [])).toEqual({
       brokerSpeech: { transport: 'legacy', engine: 'unconfigured' }
     })
     expect(speechSlotPatchForManaged('cloud', ['asrEngine'])).toEqual({
@@ -78,11 +74,8 @@ describe('speech slot', () => {
     expect(speechSlotPatchForManaged('whisper', [])).toBeNull()
     expect(speechSlotPatchForManaged('', [])).toBeNull()
     expect(speechSlotPatchForManaged(' local', [])).toBeNull()
-    expect(speechSlotPatchForManaged('local', null)).toEqual({
-      asrEngine: 'parakeet',
-      brokerSpeech: { transport: 'legacy', engine: 'unconfigured' }
-    })
-    expect(speechSlotPatchForManaged('local', undefined)).toMatchObject({ asrEngine: 'parakeet' })
+    expect(speechSlotPatchForManaged('local', null)).not.toHaveProperty('asrEngine')
+    expect(speechSlotPatchForManaged('local', undefined)).not.toHaveProperty('asrEngine')
   })
 
   it('decides a thousand slots with no network and without a visible stall', () => {

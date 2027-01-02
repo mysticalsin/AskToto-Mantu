@@ -14,7 +14,6 @@ import { migrateBrain, planMigration, restoreBrain } from './migrate'
 import { checkBrainHealth } from './health'
 import { createCompanyBrain, previewCompanyShare, shareToCompanyBrain } from './company'
 import { runBrainStructureCli } from './cli'
-import { runListenFoundationHook, setListenFoundationHook } from './listen-hook'
 
 vi.mock('electron')
 
@@ -27,7 +26,6 @@ async function tempRoot(): Promise<string> {
 }
 
 afterEach(async () => {
-  setListenFoundationHook(null)
   await Promise.all(
     roots.splice(0).map(async (root) => {
       const base = basename(root)
@@ -209,7 +207,8 @@ describe('new writes', () => {
     expect(recent).not.toContain('2026-03-01T12:00:00.000Z')
     const meetings = await text(root, 'meetings/index.md')
     expect(meetings.indexOf('Sync 11')).toBeLessThan(meetings.indexOf('Sync 0'))
-  })
+    // Fourteen writes, each rebuilding every index: a loaded Windows disk passes the 30s default.
+  }, 120_000)
 
   it('writes two people at once without dropping either', async () => {
     const root = await tempRoot()
@@ -405,10 +404,7 @@ describe('brain health', () => {
       join(root, 'people/ada-q.md'),
       '---\ntype: "person"\ntitle: "Ada Q"\naliases: "Ada Quarry"\n---\n\nMaybe the same\n'
     )
-    await writeFile(
-      join(root, 'topics/placed-wrong.md'),
-      '---\ntype: "person"\ntitle: "Wrong folder"\n---\n\nNo\n'
-    )
+    await writeFile(join(root, 'topics/placed-wrong.md'), '---\ntype: "person"\ntitle: "Wrong folder"\n---\n\nNo\n')
     await writeFile(join(root, 'people/Bad Name.md'), '---\ntype: "person"\ntitle: "Bad Name"\n---\n\nNo\n')
     await writeFile(
       join(root, 'meetings/2026-04-02-orphan.md'),
@@ -569,23 +565,6 @@ describe('company brain slot', () => {
     const withCompany = await queryBrain(root, 'Ada', company)
     expect(withCompany.some((hit) => hit.origin === 'personal')).toBe(true)
     expect(withCompany.some((hit) => hit.origin === 'company')).toBe(false)
-  })
-})
-
-describe('listen hook', () => {
-  it('runs the registered hook and swallows a failure', async () => {
-    const seen: string[] = []
-    setListenFoundationHook(async (_settings, input) => {
-      seen.push(input.title)
-    })
-    await runListenFoundationHook({} as Settings, { title: 'Harbor sync', startedAt: 1, file: '2026-04-02-harbor.md' })
-    expect(seen).toEqual(['Harbor sync'])
-    setListenFoundationHook(async () => {
-      throw new Error('disk')
-    })
-    await expect(
-      runListenFoundationHook({} as Settings, { title: 'Harbor sync', startedAt: 1, file: 'x.md' })
-    ).resolves.toBeUndefined()
   })
 })
 

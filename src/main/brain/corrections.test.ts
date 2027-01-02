@@ -15,6 +15,8 @@ import {
   readPerson,
   readAccount,
   readDeal,
+  writeDeal,
+  writePerson,
   readMeetingExtraction,
   listEntities,
   purgeBrain,
@@ -230,7 +232,7 @@ describe('corrections engine', () => {
   it('rebuild converges when a post-rename meeting reuses the old account name for a NEW deal + person', async () => {
     const preRename = MeetingExtractionSchema.parse({
       account: { name: 'Acme Corp', sector: 'banking', confidence: 'EXTRACTED' },
-      people: [{ name: 'Priya Patel', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Priya Patel', role: null, org: 'Acme Corp', confidence: 'EXTRACTED' }],
       deal: { name: 'Acme Core Banking', stage: 'discovery' }
     })
     await ingestExtraction(s, preRename, transcriptMd('2026-06-01'), join(folder, 'g1.md'))
@@ -246,7 +248,7 @@ describe('corrections engine', () => {
     // POST-rename meeting REUSES the old name "Acme Corp", introducing a NEW deal + NEW person.
     const postRenameReuse = MeetingExtractionSchema.parse({
       account: { name: 'Acme Corp', sector: 'banking', confidence: 'EXTRACTED' },
-      people: [{ name: 'Noah Novak', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Noah Novak', role: null, org: 'Acme Corp', confidence: 'EXTRACTED' }],
       deal: { name: 'Acme Renewal', stage: 'discovery' }
     })
     await ingestExtraction(s, postRenameReuse, transcriptMd('2026-07-01'), join(folder, 'g2.md'))
@@ -283,7 +285,7 @@ describe('corrections engine', () => {
     const ID = slugify('Alpha Analytics')
     const m1 = MeetingExtractionSchema.parse({
       account: { name: 'Alpha Analytics', sector: 'other', confidence: 'EXTRACTED' },
-      people: [{ name: 'Dana Diaz', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Dana Diaz', role: null, org: 'Alpha Analytics', confidence: 'EXTRACTED' }],
       deal: { name: 'Alpha Rollout', stage: 'discovery' }
     })
     await ingestExtraction(s, m1, transcriptMd('2026-06-01'), join(folder, 'ch1.md'))
@@ -292,7 +294,7 @@ describe('corrections engine', () => {
     // Reuses the OLDEST name ("Alpha Analytics") post-first-rename, introducing a new deal + person.
     const m2 = MeetingExtractionSchema.parse({
       account: { name: 'Alpha Analytics', sector: 'other', confidence: 'EXTRACTED' },
-      people: [{ name: 'Evan Ellis', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Evan Ellis', role: null, org: 'Alpha Analytics', confidence: 'EXTRACTED' }],
       deal: { name: 'Alpha Expansion', stage: 'discovery' }
     })
     await ingestExtraction(s, m2, transcriptMd('2026-06-02'), join(folder, 'ch2.md'))
@@ -301,7 +303,7 @@ describe('corrections engine', () => {
     // Reuses the MIDDLE name ("Beta Analytics") post-second-rename, introducing another new deal+person.
     const m3 = MeetingExtractionSchema.parse({
       account: { name: 'Beta Analytics', sector: 'other', confidence: 'EXTRACTED' },
-      people: [{ name: 'Farah Faris', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Farah Faris', role: null, org: 'Beta Analytics', confidence: 'EXTRACTED' }],
       deal: { name: 'Beta Followup', stage: 'discovery' }
     })
     await ingestExtraction(s, m3, transcriptMd('2026-06-03'), join(folder, 'ch3.md'))
@@ -342,7 +344,7 @@ describe('corrections engine', () => {
   it('rebuild converges when an account merge follows a meeting naming the merged-away account (e1 probe)', async () => {
     const m1 = MeetingExtractionSchema.parse({
       account: { name: 'Acme Corp', sector: 'banking', confidence: 'EXTRACTED' },
-      people: [{ name: 'Rita Rossi', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Rita Rossi', role: null, org: 'Acme Corp', confidence: 'EXTRACTED' }],
       deal: { name: 'Acme Core Banking', stage: 'discovery' }
     })
     const m2 = MeetingExtractionSchema.parse({
@@ -706,6 +708,113 @@ describe('corrections engine', () => {
     expect(readAliasMap(s).get(M_SILVA_SLUG)).toEqual({ kind: 'person', id: M_SILVA_SLUG, displayName: 'M Silva' })
   })
 
+  it('promises name the kept person after a merge or a rename, and Undo puts the earlier name back', async () => {
+    const meeting = (name: string, promise: string): MeetingExtraction =>
+      MeetingExtractionSchema.parse({
+        account: { name: 'Acme Corp', sector: 'banking', confidence: 'EXTRACTED' },
+        people: [{ name, role: null, org: null, confidence: 'EXTRACTED' }],
+        deal: { name: 'Acme Core Banking', stage: 'discovery' },
+        commitments: [{ text: promise, by: name, quote: `"${promise}"`, confidence: 'EXTRACTED' }]
+      })
+    await ingestExtraction(
+      s,
+      meeting('Dana Whitfeld', 'send the deck'),
+      transcriptMd('2026-06-01'),
+      join(folder, 'a.md')
+    )
+    await ingestExtraction(
+      s,
+      meeting('Dana Whitfield', 'book a room'),
+      transcriptMd('2026-06-02'),
+      join(folder, 'b.md')
+    )
+    const KEPT = slugify('Dana Whitfield')
+    const names = (): string[] =>
+      [...readDeal(s, DEAL_SLUG)!.commitments, ...readPerson(s, KEPT)!.commitments]
+        .map((c) => `${c.text}: ${c.by}`)
+        .sort()
+    const before = names()
+
+    const merged = await mergeEntities(s, { kind: 'person', fromId: slugify('Dana Whitfeld'), intoId: KEPT })
+    expect(merged.ok).toBe(true)
+    expect(names()).toEqual([
+      'book a room: Dana Whitfield',
+      'book a room: Dana Whitfield',
+      'send the deck: Dana Whitfield',
+      'send the deck: Dana Whitfield'
+    ])
+
+    expect(await unmergeEntities(s, { targetSeq: merged.seq! })).toEqual({ ok: true })
+    expect(names()).toEqual(before)
+
+    expect((await renameEntity(s, { kind: 'person', id: KEPT, newName: 'Dana W. Field' })).ok).toBe(true)
+    expect(names()).toEqual([
+      'book a room: Dana W. Field',
+      'book a room: Dana W. Field',
+      'send the deck: Dana Whitfeld'
+    ])
+  })
+
+  it('leaves the promises of another person who has the same name when one of two is renamed or merged', async () => {
+    const meeting = (name: string, promise: string): MeetingExtraction =>
+      MeetingExtractionSchema.parse({
+        account: { name: 'Acme Corp', sector: 'banking', confidence: 'EXTRACTED' },
+        people: [{ name, role: null, org: null, confidence: 'EXTRACTED' }],
+        deal: { name: 'Acme Core Banking', stage: 'discovery' },
+        commitments: [{ text: promise, by: name, quote: `"${promise}"`, confidence: 'EXTRACTED' }]
+      })
+    const promises: Array<[string, string]> = [
+      ['Dana Whitfield', 'send the deck'],
+      ['Dana Second', 'book a room'],
+      ['Dana Third', 'share the notes'],
+      ['Robin Field', 'call the bank']
+    ]
+    for (const [i, [name, promise]] of promises.entries()) {
+      const day = `2026-06-0${i + 1}`
+      await ingestExtraction(s, meeting(name, promise), transcriptMd(day), join(folder, `${i}.md`))
+    }
+    // Two records of one name, as earlier renames could leave them.
+    for (const id of ['dana-second', 'dana-third']) {
+      await writePerson(s, id, { ...readPerson(s, id)!, name: 'Dana Whitfield', aliases: [] })
+      const deal = readDeal(s, DEAL_SLUG)!
+      const old = id === 'dana-second' ? 'Dana Second' : 'Dana Third'
+      await writeDeal(s, DEAL_SLUG, {
+        ...deal,
+        commitments: deal.commitments.map((c) => (c.by === old ? { ...c, by: 'Dana Whitfield' } : c))
+      })
+      const record = readPerson(s, id)!
+      await writePerson(s, id, {
+        ...record,
+        commitments: record.commitments.map((c) => ({ ...c, by: 'Dana Whitfield' }))
+      })
+    }
+    const by = (id: string): string[] => readPerson(s, id)!.commitments.map((c) => c.by)
+
+    expect((await renameEntity(s, { kind: 'person', id: 'dana-second', newName: 'Dana Whitford' })).ok).toBe(true)
+    expect(by('dana-second')).toEqual(['Dana Whitford'])
+    expect(by('dana-whitfield')).toEqual(['Dana Whitfield'])
+    expect(by('dana-third')).toEqual(['Dana Whitfield'])
+
+    const merged = await mergeEntities(s, { kind: 'person', fromId: 'dana-third', intoId: 'robin-field' })
+    expect(merged.ok).toBe(true)
+    expect(by('robin-field').sort()).toEqual(['Robin Field', 'Robin Field'])
+    expect(by('dana-whitfield')).toEqual(['Dana Whitfield'])
+    // On the deal, the one promise that is certainly the first Dana's keeps her name.
+    expect(readDeal(s, DEAL_SLUG)!.commitments.find((c) => c.text === 'send the deck')!.by).toBe('Dana Whitfield')
+  })
+
+  it('refuses to rename to a name another record of the same kind already has, and points to Merge', async () => {
+    await ingestThreeMeetings(s)
+    for (const newName of ['M Silva', 'm SILVA']) {
+      const refused = await renameEntity(s, { kind: 'person', id: MARIA_SLUG, newName })
+      expect(refused).toEqual({ ok: false, error: expect.stringContaining('Merge into another person') })
+    }
+    expect(readPerson(s, MARIA_SLUG)!.name).toBe('Maria Silva')
+    expect(readPerson(s, M_SILVA_SLUG)!.name).toBe('M Silva')
+    expect(readCorrectionsJournal(s)).toEqual([])
+    expect((await renameEntity(s, { kind: 'person', id: MARIA_SLUG, newName: 'MARIA SILVA' })).ok).toBe(true)
+  })
+
   it('refuses to unmerge a targetSeq that is not a merge entry, or one with no snapshot', async () => {
     await ingestThreeMeetings(s)
     const renamed = await renameEntity(s, { kind: 'account', id: ACCOUNT_SLUG, newName: 'Acme' })
@@ -996,7 +1105,10 @@ describe('corrections engine', () => {
 
       const merged = await mergeEntities(s, { kind: 'person', fromId: M_SILVA_SLUG, intoId: MARIA_SLUG })
       expect(merged.ok).toBe(false)
-      expect(merged.error).toMatch(/corrupt/i)
+      // A plain sentence that leads to the button, with no path and no file name.
+      expect(merged.error).toBe(
+        'Corrections are paused because the file that holds them is damaged. To resume, open the Intelligence overview and choose "Reset corrections lock".'
+      )
 
       // The original corrupt bytes are preserved verbatim under a corrections.corrupt-*.json sibling —
       // NEVER silently overwritten with a fresh single-entry journal.

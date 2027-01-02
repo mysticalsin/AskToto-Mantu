@@ -16,6 +16,7 @@ import type { RightEdgeDismissalLockState } from '../../lib/right-edge-dismissal
 import { advanceMeetingSession, stopInProgress } from '../../lib/meeting-session'
 import { reduceRightEdgeDismissalLock } from '../../lib/right-edge-dismissal-lock'
 import { runQuitFlush } from '../../lib/quit-flush'
+import { beginOwnedMeetingExit } from '../../lib/recap-write-coordinator'
 import { useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from '../../lib/overlay-window-effects'
 import { useUpdateReadySubscription } from '../../lib/update-ready'
 import { DEMO } from '../../lib/app-demo'
@@ -47,6 +48,10 @@ export interface GlobalHotkeyInput {
   ask: {
     answer: { streaming?: boolean } | null
     cancel: (by?: 'user') => AnswerState | null
+    clear: () => void
+  }
+  recap: {
+    cancel: (by?: 'user' | 'keep') => AnswerState | null
     clear: () => void
   }
   suggest: { answer: { streaming?: boolean } | null; clear: () => void }
@@ -97,6 +102,7 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
     spotlightRef,
     openSettingsDefault,
     ask,
+    recap,
     suggest,
     onStop,
     rightEdgeReaderShown,
@@ -266,9 +272,12 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
           // (pastMeeting set) are already on disk — only a LIVE session's review needs the rescue.
           advanceMeetingSession(meetingSessionRef, 'leave')
           if (!pastMeeting && listen.lines.length && !stopInProgress(meetingSessionRef.current)) {
-            const recapSnapshot = ask.cancel()
-            void persistAndRetireLiveMeeting(recapSnapshot)
+            // A summary still being written runs on and lands in this meeting's file.
+            beginOwnedMeetingExit(recap.cancel, (snapshot) => {
+              void persistAndRetireLiveMeeting(snapshot)
+            })
             liveRecapTargetRef.current = null
+            recap.clear()
           }
           ask.clear()
           suggest.clear()

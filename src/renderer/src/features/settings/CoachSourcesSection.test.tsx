@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
+import { TABS } from './settings-tabs'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachSourceStatus } from '@shared/live-coach/sources'
 import { deferred, mountComponent, textOf, type El } from '../../test-helpers/hook-runtime'
@@ -72,7 +73,7 @@ const mail = (over: Partial<CoachSourceStatus> = {}): CoachSourceStatus => ({
   connected: true,
   allowed: false,
   note: 'ready',
-  ...over,
+  ...over
 })
 
 describe('Coach tab connections', () => {
@@ -128,9 +129,9 @@ describe('Coach tab connections', () => {
   })
   it('points the empty state at where to connect', () => {
     expect(copy.none).toMatch(/Settings/)
-    // Connections are added under the Brain tab. There is no place called "Connections" in Settings.
-    expect(copy.none).toMatch(/Brain/)
-    expect(copy.none).not.toMatch(/Settings, Connections/)
+    // The words name a tab that Settings has.
+    const tab = /under (\w+),/.exec(copy.none)?.[1]
+    expect(TABS.map((t) => t.label)).toContain(tab)
     expect(setup([]).text).toContain(copy.none)
   })
   it('keeps a switch for every connection that exists beside the slot', () => {
@@ -164,7 +165,7 @@ describe('Coach tab connections', () => {
     mounted.update({ settings: { ...base, liveCoachSources: { [dealsId]: true } } as PublicSettings })
     click('ClickUp')
     expect(patch).toHaveBeenLastCalledWith({
-      liveCoachSources: { [dealsId]: true, [mailId]: true, clickup: true },
+      liveCoachSources: { [dealsId]: true, [mailId]: true, clickup: true }
     })
   })
   it('rejected save clears pending so the switch matches saved settings', async () => {
@@ -173,7 +174,7 @@ describe('Coach tab connections', () => {
     const settings = {
       liveCoach: true,
       liveCoachSources: { [dealsId]: true },
-      managedKeys: [],
+      managedKeys: []
     } as unknown as PublicSettings
     const list = [slot({ connected: true, note: 'ready' }), deals()]
     const mounted = mountComponent(CoachSourcesSection as never, { sources: list, settings, patch } as never)
@@ -200,7 +201,7 @@ describe('Coach tab connections', () => {
     flipDeals(false)
     flipDeals(true)
     mounted.update({
-      settings: { ...base, liveCoachSources: { [dealsId]: true } } as PublicSettings,
+      settings: { ...base, liveCoachSources: { [dealsId]: true } } as PublicSettings
     })
     saves[0]!.resolve()
     await mounted.settle()

@@ -86,6 +86,9 @@ export function startSingleFlightStatusPolling<T>({
   }
 }
 
+/** How long after a failed load the page asks again, while the status goes on answering. */
+export const READ_AGAIN_AFTER_FAILURE_MS = 10_000
+
 /** Full dashboard reads are needed for a persisted change, terminal ingest transition, or clock freshness. */
 export function shouldReloadForBrainStatus({
   status,

@@ -82,7 +82,7 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
   })
 
   it.each([401, 403])('MQA-294 clears managed readiness on authoritative denial (%s)', async (status) => {
-    setOperatorFundedProvidersForTests(['cloudflare'])
+    setOperatorFundedProvidersForTests(['deepseek'])
     metadata.setSettings.mockClear()
     setOperatorFetchForTests(
       async () =>
@@ -109,7 +109,7 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
             approved: true,
             tier: 'metis',
             entitlements: ['ask', 'operator_keys'],
-            fundedProviders: ['cloudflare']
+            fundedProviders: ['deepseek']
           }),
           { status: 200, headers: { 'content-type': 'application/json' } }
         )
@@ -125,8 +125,8 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
       })
       expect(beat.ok).toBe(true)
       const fundedProviders = operatorFundedProviders()
-      expect(fundedProviders).toEqual(['cloudflare'])
-      expect(nextAskRoute({ cliConnected: {}, fundedProviders })).toEqual({ provider: 'cloudflare', tier: 'operator' })
+      expect(fundedProviders).toEqual(['deepseek'])
+      expect(nextAskRoute({ cliConnected: {}, fundedProviders })).toEqual({ provider: 'deepseek', tier: 'operator' })
     } finally {
       for (const key of Object.keys(live)) delete live[key]
       Object.assign(live, before)
@@ -274,7 +274,7 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
           approved: true,
           tier: 'metis',
           entitlements: { operator_keys: true },
-          fundedProviders: ['cloudflare']
+          fundedProviders: ['deepseek']
         }),
         { headers: { 'content-type': 'application/json' } }
       )

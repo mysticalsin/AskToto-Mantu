@@ -215,7 +215,7 @@ describe('held pre-dispatch step', () => {
     const step = deferred<void>()
     const held = dispatch.held(step.promise)
     expect(streams.has('ask-1')).toBe(true)
-    abortAllAskStreams(streams)
+    abortAllAskStreams(streams, null)
     step.resolve()
     expect(await held).toBe(true)
     expect(streams.size).toBe(0)

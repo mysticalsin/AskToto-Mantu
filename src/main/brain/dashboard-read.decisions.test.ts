@@ -9,7 +9,10 @@ const m = vi.hoisted(() => ({
 }))
 vi.mock('./store', () => ({
   loadIndexForStatus: async () => ({ ingested: {}, revision: 1, warnings: [] }),
+  usableIndexAsync: async () => ({ index: { ingested: {} } }),
   loadGraph: async () => ({ nodes: [], edges: [] }),
+  // Answers nothing, so the dashboard asks the single loaders below.
+  loadJsonBatch: async (_s: unknown, rels: readonly string[]) => rels.map(() => null),
   loadPerson: async () => null,
   loadAccount: async () => null,
   loadDeal: async (_s: unknown, slug: string) => ({ id: slug, name: 'Acme Core', meetings: [] }),
@@ -17,6 +20,7 @@ vi.mock('./store', () => ({
   loadMeetingExtraction: async () => null,
   loadMeetingExtractionSlugs: async () => []
 }))
+vi.mock('./alias-map-load', () => ({ loadAliasMap: async () => m.aliases }))
 vi.mock('./corrections', () => ({
   readAliasMap: () => m.aliases,
   resolveEntitySlug: (map: typeof m.aliases, _kind: string, name: string) => map.get(name)?.id ?? name

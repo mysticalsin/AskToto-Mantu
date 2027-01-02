@@ -51,8 +51,9 @@ import {
   writeGraph,
   listEntities
 } from './store'
-import { cachedAliasMap } from './alias-map-cache'
+import { cachedAliasMap, entityAliasMap, type AliasEntry, type AliasMap } from './alias-map-cache'
 import { acceptIsStale, VALUE_CHANGED_ERROR } from './field-provenance'
+import { changedSinceMerge, renamedByMerge, restoreRenamed, sweepPersonNameDependents } from './merge-undo'
 import { laterEditTouchesMerge, UNMERGE_BLOCKED_ERROR } from './unmerge-guard'
 
 export { readFieldProvenance } from './field-provenance'
@@ -74,7 +75,6 @@ export { readFieldProvenance } from './field-provenance'
  * back in, so a rebuild reproduces byte-identical provenance dates instead of "now".
  */
 
-const ENTITY_KINDS = ['person', 'account', 'deal'] as const
 const CORRECTIONS_REL = 'corrections.json'
 // MI-2.5 review Fix 1: a durable sentinel written the moment a corrupt journal is detected+quarantined.
 // Its EXISTENCE is what keeps corrections "blocked" across process restarts and across the very next
@@ -86,7 +86,7 @@ const CORRECTIONS_REL = 'corrections.json'
 const CORRUPTION_LOCK_REL = 'corrections.corruption.lock'
 
 const BLOCKED_JOURNAL_ERROR =
-  'The correction journal is corrupt and corrections are paused. The prior journal was preserved as a corrections.corrupt-*.json copy; resolve the block (see corrections.corruption.lock) before making further corrections.'
+  'Corrections are paused because the file that holds them is damaged. To resume, open the Intelligence overview and choose "Reset corrections lock".'
 
 // MI-2.5 review round 3: a TRANSIENT refusal (never a durable lock) for a journal that is present but
 // not readable on this device yet — encrypted under another device's keychain, or a OneDrive dataless
@@ -148,7 +148,7 @@ export function clearJournalCorruptionLock(s: Settings): boolean {
  *  array position it was read at, and every rewrite of corrections.json puts it back exactly there. */
 type UnrecognizedEntry = { index: number; item: unknown }
 
-type ParsedJournalFile =
+export type ParsedJournalFile =
   | { status: 'absent' }
   | { status: 'unreadable' }
   | { status: 'corrupt' }
@@ -183,6 +183,10 @@ function parseJournalFile(path: string): ParsedJournalFile {
     // unreadable, NEVER corruption (which would arm the durable lock and permanently block corrections).
     return { status: 'unreadable' }
   }
+  return parseJournalBytes(buf, path)
+}
+
+export function parseJournalBytes(buf: Buffer, path: string): ParsedJournalFile {
   // 0 raw bytes on disk: a genuinely empty/torn file has no content to preserve — an empty journal, never
   // a corruption. (Deliberately distinct from a >0-byte file that merely DECODES to '' just below.)
   if (buf.length === 0) return { status: 'absent' }
@@ -230,7 +234,7 @@ export function journalToWrite(entries: CorrectionEntry[], unrecognized: Unrecog
  *  resolved copy is renamed to `<origname>.merged-<ts>.json`, a set-aside corrupt copy to
  *  `corrections.corrupt-conflict-<origname>-<ts>.json`; a prefix match would re-process both on every
  *  subsequent call. */
-function isConflictCopyName(f: string): boolean {
+export function isConflictCopyName(f: string): boolean {
   return (
     f !== CORRECTIONS_REL &&
     f.startsWith('corrections') &&
@@ -319,12 +323,20 @@ function mergeJournalSources(sources: Array<{ sourceId: string; entries: Correct
  *  the write-path gate that also persists the resolution. */
 export function readCorrectionsJournal(s: Settings): CorrectionEntry[] {
   const root = brainDir(s)
-  const primary = parseJournalFile(join(root, CORRECTIONS_REL))
-  const conflictNames = listConflictCopyNames(s)
-  if (conflictNames.length === 0) return primary.status === 'ok' ? primary.entries : []
+  return journalFrom(
+    parseJournalFile(join(root, CORRECTIONS_REL)),
+    listConflictCopyNames(s).map((name) => [name, parseJournalFile(join(root, name))])
+  )
+}
+
+/** The journal as read: the primary file with any conflict copies unioned into it. */
+export function journalFrom(
+  primary: ParsedJournalFile,
+  copies: ReadonlyArray<readonly [string, ParsedJournalFile]>
+): CorrectionEntry[] {
+  if (copies.length === 0) return primary.status === 'ok' ? primary.entries : []
   const sources = [{ sourceId: '__primary__', entries: primary.status === 'ok' ? primary.entries : [] }]
-  for (const name of conflictNames) {
-    const parsed = parseJournalFile(join(root, name))
+  for (const [name, parsed] of copies) {
     if (parsed.status === 'ok') sources.push({ sourceId: name, entries: unerasedEntries(parsed.entries) })
   }
   return mergeJournalSources(sources)
@@ -384,12 +396,9 @@ export async function readCorrectionsJournalSafe(
     try {
       renameSync(path, quarantinedTo)
     } catch (e) {
-      return {
-        ok: false,
-        entries: [],
-        unrecognized: [],
-        error: `Correction journal is corrupt and could not be preserved (${e instanceof Error ? e.message : String(e)}). Corrections are paused until this is resolved.`
-      }
+      mainLog.warn('[brain] could not set aside the damaged corrections journal:', e)
+      const error = 'Corrections are paused because the file that holds them is damaged and could not be set aside.'
+      return { ok: false, entries: [], unrecognized: [], error }
     }
     // Fix 1: drop the durable sentinel so EVERY subsequent call (this session or after a restart) stays
     // blocked until a human resolves it — not just the one call that happened to catch the corruption.
@@ -401,12 +410,7 @@ export async function readCorrectionsJournalSafe(
     mainLog.warn(
       `[brain] corrections journal was corrupt — preserved to ${quarantinedTo}, corrections BLOCKED until resolved`
     )
-    return {
-      ok: false,
-      entries: [],
-      unrecognized: [],
-      error: `The correction journal was corrupt and has been preserved at ${quarantinedTo} for inspection. ${BLOCKED_JOURNAL_ERROR}`
-    }
+    return { ok: false, entries: [], unrecognized: [], error: BLOCKED_JOURNAL_ERROR }
   }
 
   const conflictNames = listConflictCopyNames(s)
@@ -527,45 +531,10 @@ function readRawEntityFile(s: Settings, kind: EntityKind, slug: string): unknown
 /** Tombstone writes DO go through the shared writeJson (unlike the raw read above) — a write always
  *  invalidates store.ts's cache for this path, which is exactly what every later typed reader needs. */
 function writeRawEntityFile(s: Settings, kind: EntityKind, slug: string, value: unknown): Promise<void> {
-  ensureV1Backup(s)
-  return writeJson(s, join('entities', kind, `${slug}.json`), value)
+  return ensureV1Backup(s, () => writeJson(s, join('entities', kind, `${slug}.json`), value))
 }
 
-interface Tombstone {
-  schema_version: number
-  id: string
-  merged_into: string
-}
-
-function asTombstone(v: unknown): Tombstone | null {
-  if (
-    v &&
-    typeof v === 'object' &&
-    typeof (v as Record<string, unknown>).merged_into === 'string' &&
-    typeof (v as Record<string, unknown>).id === 'string'
-  ) {
-    return v as Tombstone
-  }
-  return null
-}
-
-/** Follow a chain of tombstones to the current live id, cycle-guarded. Merges only ever tombstone a
- *  LIVE entity (applyMerge refuses when either side is already merged away), so a chain longer than one
- *  hop only arises from a later, separate merge of the same target — still resolved iteratively here. */
-function resolveTombstone(s: Settings, kind: EntityKind, id: string): string {
-  const seen = new Set<string>([id])
-  let current = id
-  for (;;) {
-    const tomb = asTombstone(readRawEntityFile(s, kind, current))
-    if (!tomb) return current
-    if (seen.has(tomb.merged_into)) return current // cycle guard — bail at the last good id
-    seen.add(tomb.merged_into)
-    current = tomb.merged_into
-  }
-}
-
-export type AliasEntry = { kind: EntityKind; id: string; displayName: string }
-export type AliasMap = Map<string, AliasEntry>
+export type { AliasEntry, AliasMap }
 
 /**
  * Build the alias map from the ENTITY FILES on disk: every entity's `aliases[]` (which already includes
@@ -589,31 +558,10 @@ export type AliasMap = Map<string, AliasEntry>
  * alike, so the two paths converge regardless of which one baked a given string first.
  */
 export function readEntityAliasMap(s: Settings): AliasMap {
-  const map: AliasMap = new Map()
-  const set = (alias: string, entry: AliasEntry): void => {
-    const key = slugify(alias)
-    if (key) map.set(key, entry)
-  }
-  for (const kind of ENTITY_KINDS) {
-    for (const slug of listEntities(s, kind)) {
-      const raw = readRawEntityFile(s, kind, slug)
-      const tomb = asTombstone(raw)
-      if (tomb) {
-        const liveId = resolveTombstone(s, kind, slug)
-        const liveRaw = readRawEntityFile(s, kind, liveId) as { name?: unknown } | null
-        const liveName = liveRaw && typeof liveRaw.name === 'string' ? liveRaw.name : null
-        if (liveName) set(tomb.id, { kind, id: liveId, displayName: liveName })
-        continue
-      }
-      const obj = raw as { id?: unknown; name?: unknown; aliases?: unknown } | null
-      if (!obj || typeof obj.name !== 'string') continue
-      const id = typeof obj.id === 'string' && obj.id ? obj.id : slug
-      const aliases = Array.isArray(obj.aliases) ? obj.aliases.filter((a): a is string => typeof a === 'string') : []
-      set(obj.name, { kind, id, displayName: obj.name })
-      for (const alias of aliases) set(alias, { kind, id, displayName: obj.name })
-    }
-  }
-  return map
+  return entityAliasMap(
+    (kind) => listEntities(s, kind),
+    (kind, slug) => readRawEntityFile(s, kind, slug)
+  )
 }
 
 /**
@@ -802,11 +750,8 @@ function unionAliases(existing: string[], additions: string[]): string[] {
 
 // ── entity_rename ────────────────────────────────────────────────────────────
 
-/** Normalized "known surface forms" of an entity right before a rename mutates its own aliases: the old
- *  name plus every alias already on file (itself accumulated from earlier renames/merges). This is the
- *  match set the retroactive sweep below uses to decide whether an already-baked display string
- *  elsewhere is "about this entity" — slugify-normalized, matching every other alias lookup in this
- *  file, so an accented/cased variant still matches. */
+/** The old name plus every alias, slugified: what the sweep below matches baked display strings against, so an
+ *  accented or cased variant still matches. */
 function surfaceFormKeys(oldName: string, priorAliases: string[]): Set<string> {
   const keys = new Set<string>()
   for (const name of [oldName, ...priorAliases]) {
@@ -862,28 +807,9 @@ async function sweepAccountNameDependents(s: Settings, newName: string, surfaceF
   }
 }
 
-/** A person's identity changed (renamed, OR merged into another person — both callers below): retroactively
- *  repaint the bare display-name strings every account's `.people[]` holds (a plain array of names, not
- *  slugs — mergeExtraction pushes `p.name` verbatim, so a stale entry never self-corrects). Rewritten
- *  entries are re-deduped with the same exact-string `pushUnique` key mergeExtraction itself uses for
- *  this array, so a name change that makes two entries collide collapses them exactly like a fresh
- *  ingest would. `newName` is the entity's own new name for a rename, or the SURVIVING entity's
- *  (unchanged) current name for a merge. */
-async function sweepPersonNameDependents(s: Settings, newName: string, surfaceForms: Set<string>): Promise<void> {
-  for (const slug of listEntities(s, 'account')) {
-    const account = readAccount(s, slug)
-    if (!account || !account.people.some((n) => surfaceForms.has(slugify(n)))) continue
-    const working = cloneEntity(account)
-    const deduped: string[] = []
-    for (const n of working.people) pushUnique(deduped, surfaceForms.has(slugify(n)) ? newName : n, (x) => x)
-    working.people = deduped
-    await writeAccount(s, slug, working)
-  }
-}
-
 /** A deal's identity changed (renamed, OR merged into another deal — both callers below): retroactively
  *  repaint the bare display-name strings every account's `.deals[]` holds — the exact mirror of
- *  sweepPersonNameDependents above for the other verbatim-name array mergeExtraction pushes into
+ *  sweepPersonNameDependents (merge-undo.ts) for the other verbatim-name array mergeExtraction pushes into
  *  accounts (`pushUnique(acc.deals, deal.name, ...)`) and never refreshes. Same re-dedupe semantics:
  *  a repaint that makes two entries collide collapses them exactly like a fresh ingest would. */
 async function sweepDealNameDependents(s: Settings, newName: string, surfaceForms: Set<string>): Promise<void> {
@@ -936,11 +862,20 @@ async function applyRename(
   // entity_rename entry, nothing new) and automatically replayed (the very same call, live or replay) —
   // never a second, parallel implementation of the rename.
   if (payload.kind === 'account') await sweepAccountNameDependents(s, payload.newName, surfaceForms)
-  else if (payload.kind === 'person') await sweepPersonNameDependents(s, payload.newName, surfaceForms)
+  else if (payload.kind === 'person') await sweepPersonNameDependents(s, payload.newName, surfaceForms, payload.id)
   else await sweepDealNameDependents(s, payload.newName, surfaceForms)
   await sweepGraphNodeLabel(s, payload.kind, payload.id, payload.newName)
 
   return { ok: true, snapshot: { oldName } }
+}
+
+/** Whether another record of this kind goes by the name, under the app's own identity rule (case and accents fold). */
+function nameTaken(s: Settings, kind: EntityKind, id: string, name: string): boolean {
+  const wanted = slugify(name)
+  return listEntities(s, kind).some((other) => {
+    const record = other === id ? null : readTypedEntity(s, kind, other)
+    return !!record && [record.name, ...record.aliases].some((known) => slugify(known) === wanted)
+  })
 }
 
 /** Rename an entity's display name, pushing the old name into `aliases[]` (deduped, case-preserving).
@@ -968,6 +903,12 @@ export async function renameEntity(
     // Fix H: a rename to the entity's own current name is a no-op — must not append (an unbounded
     // renderer-driven loop of same-name renames would otherwise grow the journal forever).
     if (payload.newName === entity.name) return { ok: true }
+    // Two records of one name cannot be told apart. Merge is the way to say they are one.
+    if (nameTaken(s, payload.kind, id, payload.newName))
+      return {
+        ok: false,
+        error: `Another ${payload.kind} already has that name. Use "Merge into another ${payload.kind}" to join them.`
+      }
     const oldName = entity.name
     const sanitized = { kind: payload.kind, id, newName: payload.newName }
     await appendCorrectionEntry(
@@ -1088,7 +1029,7 @@ async function applyMerge(
   // applyRename gives its dependents, just triggered by a merge: the FROM side's surface forms repaint
   // to the surviving entity's (unchanged) current name.
   const fromSurfaceForms = surfaceFormKeys(from.name, [...from.aliases, from.id])
-  if (payload.kind === 'person') await sweepPersonNameDependents(s, target.name, fromSurfaceForms)
+  if (payload.kind === 'person') await sweepPersonNameDependents(s, target.name, fromSurfaceForms, payload.intoId)
   else if (payload.kind === 'account') await sweepAccountNameDependents(s, target.name, fromSurfaceForms)
   else await sweepDealNameDependents(s, target.name, fromSurfaceForms)
 
@@ -1117,7 +1058,7 @@ async function applyMerge(
 function precheckMerge(
   s: Settings,
   payload: { kind: EntityKind; fromId: string; intoId: string }
-): { ok: true; snapshot: { fromEntity: unknown; intoEntity: unknown } } | { ok: false; error: string } {
+): { ok: true; snapshot: { fromEntity: unknown; intoEntity: unknown; undo: unknown } } | { ok: false; error: string } {
   if (payload.fromId === payload.intoId) return { ok: false, error: 'Cannot merge an entity into itself.' }
   const from = readTypedEntity(s, payload.kind, payload.fromId)
   const into = readTypedEntity(s, payload.kind, payload.intoId)
@@ -1125,7 +1066,11 @@ function precheckMerge(
   if (!into) return { ok: false, error: 'Target entity not found.' }
   return {
     ok: true,
-    snapshot: { fromEntity: JSON.parse(JSON.stringify(from)), intoEntity: JSON.parse(JSON.stringify(into)) }
+    snapshot: {
+      fromEntity: JSON.parse(JSON.stringify(from)),
+      intoEntity: JSON.parse(JSON.stringify(into)),
+      undo: renamedByMerge(s, payload, from, into.name)
+    }
   }
 }
 
@@ -1175,11 +1120,8 @@ type ResolvedUnmerge = {
   intoEntity: PersonEntity | AccountEntity | DealEntity
 }
 
-/** Read-only validation for an unmerge — finds the target `entity_merge` entry, confirms it carries a
- *  snapshot, and schema-parses both sides. Split out from applyUnmerge (Fix D) so unmergeEntities can run
- *  this BEFORE appending the journal entry (the commit point must precede the mutation), while
- *  replayCorrections' call into applyUnmerge still gets the identical validation, once, not a second
- *  parallel implementation of it. */
+/** Read-only validation for an unmerge: finds the `entity_merge` entry, confirms it carries a snapshot and parses
+ *  both sides. Separate from applyUnmerge so the journal entry can commit before the mutation (Fix D). */
 function resolveUnmergeRestore(
   payload: { targetSeq: number },
   journal: CorrectionEntry[]
@@ -1188,10 +1130,8 @@ function resolveUnmergeRestore(
     (e): e is Extract<CorrectionEntry, { kind: 'entity_merge' }> =>
       e.seq === payload.targetSeq && e.kind === 'entity_merge'
   )
-  // MQA-016: a journal that reached this build with a duplicated seq (written by a pre-fix build, or by a
-  // fork resolved elsewhere) makes "Undo" ambiguous — and applyUnmerge whole-file overwrites BOTH sides
-  // from the snapshot, so picking the first match silently restores an unrelated pair of entities over
-  // their current state. Refuse instead; nothing is restored and nothing is journaled.
+  // MQA-016: a duplicated seq makes Undo ambiguous, and the first match could restore an unrelated pair over their
+  // current state. Refuse instead; nothing is restored and nothing is journaled.
   if (matches.length > 1) {
     return {
       ok: false,
@@ -1218,15 +1158,12 @@ async function applyUnmerge(
   const { entry, fromEntity, intoEntity } = resolved.resolved
   await writeTypedEntity(s, entry.payload.kind, entry.payload.fromId, fromEntity)
   await writeTypedEntity(s, entry.payload.kind, entry.payload.intoId, intoEntity)
+  await restoreRenamed(s, entry.payload.kind, intoEntity.name, entry.snapshot?.undo)
   return { ok: true }
 }
 
-/** Restore both entity files from the `entity_merge` journal entry at `targetSeq`, exactly as they were
- *  before that merge — un-tombstoning the source. Refuses (never partially applies) when the target
- *  entry doesn't exist, carries no snapshot, or (Q05 / D8-8) when any later journal entry touched either
- *  side: the restore is a point-in-time snapshot, so it would discard that later edit. Graph edges and the
- *  merge-time dependents repaint are NOT reverted; a rebuild replays the merge, the sweep and this unmerge
- *  in order, so live and rebuilt dependents converge anyway. */
+/** Puts both records and what the merge renamed back. Refuses, never partially, when the merge entry is unusable or
+ *  either side changed since (Q05 / D8-8): an edit, or a meeting read into the target. */
 export async function unmergeEntities(
   s: Settings,
   payload: { targetSeq: number }
@@ -1237,7 +1174,10 @@ export async function unmergeEntities(
     if (!gate.ok) return { ok: false, error: gate.error }
     const resolved = resolveUnmergeRestore(payload, gate.entries)
     if (!resolved.ok) return { ok: false, error: resolved.error }
-    if (laterEditTouchesMerge(gate.entries, resolved.resolved.entry)) return { ok: false, error: UNMERGE_BLOCKED_ERROR }
+    const { entry, fromEntity, intoEntity } = resolved.resolved
+    const target = readTypedEntity(s, entry.payload.kind, entry.payload.intoId)
+    if (laterEditTouchesMerge(gate.entries, entry) || changedSinceMerge(target, fromEntity, intoEntity))
+      return { ok: false, error: UNMERGE_BLOCKED_ERROR }
     await appendCorrectionEntry(s, { seq: 0, at, kind: 'entity_unmerge', payload }, gate)
     const r = await applyUnmerge(s, payload, gate.entries)
     if (!r.ok) return { ok: false, error: r.error }

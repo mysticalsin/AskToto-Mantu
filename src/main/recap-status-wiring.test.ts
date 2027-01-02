@@ -183,7 +183,8 @@ describe('recap status IPC propagation', () => {
       mainLog: { warn: vi.fn() },
       basename: (file: string) => file,
       join: (...parts: string[]) => parts.join('/'),
-      resolveMeetingsFolder: () => '/synthetic-only'
+      resolveMeetingsFolder: () => '/synthetic-only',
+      versionOf: async () => 'v1'
     })
     expect(await update({}, { file: 'synthetic.md', recap: 'Notes', recapStatus: status })).toEqual({ ok: true })
     expect(updateMeetingRecap).toHaveBeenCalledWith(settings, 'synthetic.md', 'Notes', status)

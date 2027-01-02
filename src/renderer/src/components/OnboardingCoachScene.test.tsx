@@ -68,6 +68,10 @@ describe('onboarding Coach scene', () => {
     expect(later).not.toMatch(/opacity-0/)
   })
 
+  it('tells the window controls when sign-in is missing, on every step', () => {
+    expect(SRC.match(/<OnboardingWindowControls signedOut=\{signInRequired\} \/>/g)).toHaveLength(2)
+  })
+
   it('has no Skip control', () => {
     expect(html).not.toMatch(/skip/i)
   })
@@ -75,6 +79,33 @@ describe('onboarding Coach scene', () => {
   it('keeps the coach off by default and on only for "Turn on now"', () => {
     expect(coachSettingsPatch('later')).toBeNull()
     expect(coachSettingsPatch('now')).toEqual({ liveCoach: true })
+  })
+
+  it('shows a coach that is already on as on, and "Turn on later" switches it off', () => {
+    const on = renderToStaticMarkup(<OnboardingCoachScene liveCoach onContinue={() => {}} />)
+    const [later, now] = [...on.matchAll(/<button[^>]*>/g)].map((m) => m[0])
+    expect(now).toContain('aria-pressed="true"')
+    expect(later).toContain('aria-pressed="false"')
+    expect(on).not.toContain('off until you turn it on')
+    expect(on).toContain('It is on')
+    expect(coachSettingsPatch('later', true)).toEqual({ liveCoach: false })
+    expect(SRC).toContain('liveCoach: settings?.liveCoach')
+  })
+
+  it('shows a coach the company locked as it is, offers no change and says who decided', () => {
+    for (const on of [true, false]) {
+      const locked = renderToStaticMarkup(
+        <OnboardingCoachScene liveCoach={on} managedKeys={['liveCoach']} onContinue={() => {}} />
+      )
+      const [later, now, next] = [...locked.matchAll(/<button[^>]*>/g)].map((m) => m[0])
+      expect(later).toContain('disabled=""')
+      expect(now).toContain('disabled=""')
+      expect(next).not.toContain('disabled=""')
+      expect(locked).toContain('Managed by your organization')
+      expect(locked).not.toContain('until you turn it on')
+      expect(locked).toContain(on ? 'It is on.' : 'It is off.')
+    }
+    expect(SRC).toContain('managedKeys: settings?.managedKeys')
   })
 
   it('keeps the other scenes in their order: the Coach is the only insertion', () => {
@@ -85,7 +116,13 @@ describe('onboarding Coach scene', () => {
     walk.push(sceneAfterPersonalize(true, true), sceneAfterInterview(true), sceneAfterLicense())
     expect(walk).toEqual(['reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'])
     expect(walk.filter((s) => s !== 'coach')).toEqual([
-      'reveal', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'
+      'reveal',
+      'appearance',
+      'setup',
+      'personalize',
+      'interview',
+      'license',
+      'ready'
     ])
     expect(sceneAfterPersonalize(false, false)).toBe('ready')
   })

@@ -20,7 +20,8 @@ import { MeetingTimeline } from './history/MeetingTimeline'
 import { MergeBanner } from './MergeBanner'
 import { VelocityOptions } from './VelocityOptions'
 import { BrainRecordShare } from './BrainRecordShare'
-import { ForgetPerson } from './ForgetPerson'
+import { ForgetPerson, RecordGone } from './ForgetPerson'
+import { personIdByName } from './person-by-name'
 
 /** Which entity the record page is currently showing. BrainView owns this navigation state. */
 export interface BrainRecordRef {
@@ -354,6 +355,7 @@ export function BrainRecordPage({
   const deal = kind === 'deal' ? data.deals.find((d) => d.id === id) : undefined
   const entity: PersonEntity | AccountEntity | DealEntity | undefined = person ?? account ?? deal
 
+  const [forgotten, setForgotten] = useState('')
   const [renaming, setRenaming] = useState(false)
   const [nameDraft, setNameDraft] = useState('')
   const [alsoFixAsr, setAlsoFixAsr] = useState(false)
@@ -379,13 +381,7 @@ export function BrainRecordPage({
     [sameKindEntities, id, mergeQuery]
   )
 
-  if (!entity) {
-    return (
-      <div className="flex flex-col items-center gap-2 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-4 py-8 text-center text-[12px] text-[color:var(--color-ink-3)]">
-        This record no longer exists. It may have been merged into another entity.
-      </div>
-    )
-  }
+  if (!entity) return <RecordGone told={forgotten} />
 
   const startRename = (): void => {
     setNameDraft(entity.name)
@@ -445,14 +441,11 @@ export function BrainRecordPage({
   // carry which deal they belong to (LedgerCommitmentSchema has no `deal` field), so settling one from a
   // PERSON page needs the owning deal resolved by matching commitment TEXT across every deal —
   // best-effort, matching how BrainView's own "Open promises" rail is deal-keyed.
-  const findPersonIdByName = (name: string): string | undefined =>
-    data.people.find((p) => p.name.trim().toLowerCase() === name.trim().toLowerCase())?.id
-
   const openCommitments =
     deal != null
       ? deal.commitments
           .filter((c) => c.status === 'open')
-          .map((c) => ({ c, dealName: deal.name, dealId: deal.id, personId: findPersonIdByName(c.by) }))
+          .map((c) => ({ c, dealName: deal.name, dealId: deal.id, personId: personIdByName(data.people, c.by) }))
       : person != null
         ? person.commitments
             .filter((c) => c.status === 'open')
@@ -801,7 +794,9 @@ export function BrainRecordPage({
         </div>
       )}
 
-      {person && <ForgetPerson id={person.id} name={person.name} onDone={onRefresh} onError={onError} />}
+      {person && (
+        <ForgetPerson id={person.id} name={person.name} onTold={setForgotten} onDone={onRefresh} onError={onError} />
+      )}
     </div>
   )
 }

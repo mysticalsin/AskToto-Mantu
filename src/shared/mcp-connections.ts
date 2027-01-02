@@ -68,8 +68,10 @@ export type McpConnection = z.infer<typeof McpConnectionSchema>
 // connection up in settings.mcpConnections rather than trusting an endpoint/key the renderer hands it,
 // same defense-in-depth as the old single-connection handlers.
 
+// Test and Save know the named connections only. A server of a person's own has its own way in, which asks the
+// company's rule first (main/ipc/brain-connectors.ts).
 export const McpTestConnectionPayloadSchema = z.object({
-  connectionId: McpConnectionIdSchema,
+  connectionId: McpConnectionIdSchema.refine((id) => !CUSTOM_MCP_CONNECTION_ID.test(id), 'Unknown MCP connection id.'),
   endpointUrl: z.string().min(1, 'Enter the MCP endpoint URL.'),
   apiKey: z.string().min(1, 'Enter the API key.'),
   extraHeaders: z.record(z.string(), z.string()).default({})
@@ -88,9 +90,18 @@ export type McpSaveConnectionPayload = z.infer<typeof McpSaveConnectionPayloadSc
 // stored provider credential is encrypted under. mcpSecrets.ts rejects such an id on its own too; this
 // is the outer half of that pair. v1 keeps id === kind (see McpConnectionSchema).
 export const McpDisconnectPayloadSchema = z.object({
-  connectionId: McpConnectionIdSchema
+  connectionId: McpConnectionIdSchema,
+  /** Takes the row off the list as well. Only a server of a person's own can go; a named connection keeps its row. */
+  remove: z.boolean().optional()
 })
 export type McpDisconnectPayload = z.infer<typeof McpDisconnectPayloadSchema>
+
+/** The saved rows after Disconnect, for main and for the page. */
+export function afterDisconnect(rows: readonly McpConnection[], done: McpDisconnectPayload): McpConnection[] {
+  return rows
+    .filter((row) => row.id !== done.connectionId || row.kind !== 'custom' || !done.remove)
+    .map((row) => (row.id === done.connectionId ? { ...row, connected: false, tools: [] } : row))
+}
 
 // Push args are always a small, flat object built by Review.tsx (title/date/summary strings, or a task
 // title/description) — bound the shape so a tampered/buggy caller can't hand the MCP tool call an

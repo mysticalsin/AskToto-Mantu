@@ -96,7 +96,8 @@ export function ConnectorConfirmCard({
         </h2>
         <p id={detailId} className="m-0 mt-1 text-[12px] leading-snug text-[color:var(--color-ink-2)]">
           {where}
-          {card.maskedHint ? ` (${card.maskedHint})` : ''}.{' '}
+          {/* An account with no name of its own is labelled by its hint: name it once. */}
+          {card.maskedHint && card.maskedHint !== card.accountLabel ? ` (${card.maskedHint})` : ''}.{' '}
           {card.purpose === 'enable' ? ENABLE_NOTE : effectClassNote(card.effectClass)}
         </p>
         {card.subjectPreview ? (

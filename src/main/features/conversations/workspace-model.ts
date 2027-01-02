@@ -144,6 +144,20 @@ export function pruneWorkspace(
   }
 }
 
+/** The owner's rows of one removed conversation: read position, archive mark, pin and selection. */
+export function withoutConversation(doc: WorkspaceDoc, owner: Owner, id: string): WorkspaceDoc {
+  const mine = isMine(owner)
+  const keep = (r: { ownerKey: string; tenantKey: string; conversationId: string }): boolean =>
+    !(mine(r) && r.conversationId === id)
+  return {
+    ...doc,
+    owners: doc.owners.map((o) => (mine(o) && o.selected === id ? { ...o, selected: null } : o)),
+    reads: doc.reads.filter(keep),
+    archived: doc.archived.filter(keep),
+    pins: doc.pins.filter((p) => !(mine(p) && p.id === id))
+  }
+}
+
 /** NFKC and lower case; null when the query is too short to search. */
 export function normalizeQuery(query: string): string | null {
   const normalized = query.normalize('NFKC').toLowerCase().trim()

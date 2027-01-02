@@ -12,7 +12,14 @@ export interface ExternalImportOutcome {
   cancelled?: boolean
   imported: number
   skipped: number
+  empty?: number
+  untranscribed?: number
+  audioImportBlocked?: boolean
+  failed?: number
+  expired?: number
   scanned: number
+  /** One entry per file or folder that could not be read. */
+  errors?: string[]
   error?: string
 }
 
@@ -46,11 +53,27 @@ function resolveBridge(propApi?: ExternalImportBridge): ExternalImportBridge | n
 
 /** Formats a clear deduped summary sentence for a completed import run. */
 export function formatImportSummary(result: ExternalImportOutcome): string {
-  if (result.imported === 0 && result.skipped === 0) {
+  const { imported, skipped, empty = 0, untranscribed = 0, failed = 0, expired = 0, errors = [] } = result
+  // Under a summary-only policy the button in History is off, so the card gives its reason instead of naming it.
+  const audioWay = result.audioImportBlocked
+    ? 'Your organization’s summary-only policy prevents recording import.'
+    : `To turn ${untranscribed === 1 ? 'its' : 'their'} audio into text, use Import meetings in History.`
+  const extra = [
+    untranscribed
+      ? `${untranscribed} ${untranscribed === 1 ? 'recording had no transcript and was' : 'recordings had no transcript and were'} not imported. ${audioWay}`
+      : '',
+    empty ? `${empty} ${empty === 1 ? 'item was' : 'items were'} empty.` : '',
+    errors.length ? `${errors.length} ${errors.length === 1 ? 'item' : 'items'} could not be read.` : '',
+    failed ? `${failed} ${failed === 1 ? 'item' : 'items'} could not be saved.` : '',
+    expired
+      ? `${expired} ${expired === 1 ? 'item was' : 'items were'} left out: older than your auto-delete limit.`
+      : ''
+  ].filter(Boolean)
+  if (imported === 0 && skipped === 0 && extra.length === 0) {
     return 'No importable items found in that location.'
   }
-  const itemWord = result.imported === 1 ? 'item' : 'items'
-  return `Imported ${result.imported} new ${itemWord}, skipped ${result.skipped} already imported.`
+  const itemWord = imported === 1 ? 'item' : 'items'
+  return [`Imported ${imported} new ${itemWord}, skipped ${skipped} already imported.`, ...extra].join(' ')
 }
 
 export function ImportHistoryCard({
@@ -117,7 +140,7 @@ export function ImportHistoryCard({
   return (
     <div className="cl-card mt-2 px-3 py-2.5">
       <div className="flex items-center gap-2">
-        <History size={15} className="shrink-0 text-[color:var(--cl-primary)]" aria-hidden="true" />
+        <History size={15} className="shrink-0 text-[color:var(--color-accent-text)]" aria-hidden="true" />
         <span className="truncate text-[12px] font-medium text-[color:var(--cl-foreground)]">
           Import existing history
         </span>
@@ -176,7 +199,11 @@ export function ImportHistoryCard({
           aria-live="polite"
           className="mt-2 flex items-center gap-1.5 rounded-lg bg-white/[0.04] px-2.5 py-2 text-[11px] text-[color:var(--cl-muted-foreground)]"
         >
-          <Loader2 size={12} className="shrink-0 animate-spin text-[color:var(--cl-primary)]" aria-hidden="true" />
+          <Loader2
+            size={12}
+            className="shrink-0 animate-spin text-[color:var(--color-accent-text)]"
+            aria-hidden="true"
+          />
           <span>Importing {SOURCE_LABELS[busySource]}...</span>
         </div>
       )}

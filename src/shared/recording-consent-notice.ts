@@ -103,6 +103,14 @@ function parseSupportedLocale(raw?: string | null): ConsentNoticeLocale | null {
 }
 
 /**
+ * The notice is read by the people in the meeting: the spoken language decides, then a non-English answer
+ * language. Null leaves it to the system locale.
+ */
+export function consentNoticeLanguage(spoken?: string | null, answers?: string | null): string | null {
+  return parseSupportedLocale(spoken) ?? (parseSupportedLocale(answers) === 'en' ? null : parseSupportedLocale(answers))
+}
+
+/**
  * Always returns English first, plus the local supported language (FR, ES, or PT)
  * based on the user's Métis language selection (falling back to systemLocale when "auto").
  */
@@ -203,15 +211,25 @@ export function formatRecordingStoppedNotice(
 }
 
 function normalizeForMatch(raw: string): string {
-  return raw
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/['’`´]/g, "'")
-    .replace(/[«»""„‟]/g, ' ')
-    .replace(/[^a-z0-9'\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+  return (
+    raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/['’`´]/g, "'")
+      .replace(/[«»""„‟]/g, ' ')
+      .replace(/[^a-z0-9'\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\b(ni yo|nem eu)\b/g, (both) => (both === 'ni yo' ? 'yo tampoco' : 'eu tampouco'))
+      // An answering "No," before "neither" is not the sentence's own no.
+      .replace(/^(no|nao) (?=((yo|eu) )?(tampoco|tampouco)\b)/, '')
+      .replace(/^(.*?)\b(tampoco|tampouco)\b ?/, (_, before: string, neither: string) =>
+        // "Neither" says the no by itself, unless the sentence already has one.
+        /\b(no|nao)\b/.test(before) ? before : `${before}${neither === 'tampoco' ? 'no' : 'nao'} `
+      )
+      .trim()
+  )
 }
 
 /** Markers from our own consent/stopped notifications so they never self-trigger an objection stop. */
@@ -299,6 +317,52 @@ export function detectConsentObjection(raw: string): ConsentObjectionMatch {
         return { objected: true, locale: entry.locale, matchedPhrase: phrase }
       }
     }
+  }
+  return { objected: false }
+}
+
+/** Words that show a sentence is about the recording, in the four notice languages (accents removed). */
+const ABOUT_RECORDING =
+  /\b(record(s|ed|ing)?|transcri(pt|pts|ption|bed|bing)|notes|enregistr\w*|grab(e|a|ar|ando|acion|ada|ado)|grav(e|a|ar|ando|acao|ada|ado))\b/
+
+/** Small words that may surround an objection that is otherwise the whole sentence. */
+const LEADING_FILLER =
+  /^(no|yes|sorry|i'm sorry|actually|well|so|but|and|um|uh|ok|okay|hi|hello|everyone|guys|all|personally|really|also|absolutely|just|for the record|i|we|non|desole|desolee|pardon|mais|euh|moi|nous|plus|aussi|lo siento|perdon|pero|yo|nosotros|tampoco|nao|desculpa|desculpe|mas|eu|nos|tambem) /
+const TRAILING_FILLER =
+  / (thanks|thank you|sorry|either|too|please|stop|stop it|please stop|at all|merci|du tout|gracias|obrigado|obrigada)$/
+
+/** Words of the posted notice's reply instruction: the phrase beside them is the notice being read, not an answer. */
+const REPLY_INSTRUCTION = /\b(meeting chat|dans la conversation|en el chat|no chat)\b/
+
+/** True when the sentence says the objection and nothing else. */
+function isWholeObjection(sentence: string): boolean {
+  let rest = normalizeForMatch(sentence)
+  for (;;) {
+    const said = rest
+    const isPhrase = OBJECTION_PATTERNS.some((entry) =>
+      entry.phrases.some((phrase) => said === phrase || said === `i ${phrase}` || said === `we ${phrase}`)
+    )
+    if (isPhrase) return true
+    rest = rest.replace(LEADING_FILLER, '').replace(TRAILING_FILLER, '')
+    if (rest === said) return false
+  }
+}
+
+/**
+ * The same phrases heard in the call, where they are often about a clause or a price. A sentence counts when
+ * it, or the sentence beside it, is about the recording, or when it is the objection and nothing else. A typed
+ * reply to the posted notice keeps detectConsentObjection.
+ */
+export function detectSpokenConsentObjection(lines: readonly string[]): ConsentObjectionMatch {
+  const sentences = lines.flatMap((line) => line.split(/[.!?\u2026\n]+/)).filter((part) => part.trim())
+  for (let i = 0; i < sentences.length; i++) {
+    const match = detectConsentObjection(sentences[i])
+    if (!match.objected) continue
+    const nearby = sentences.slice(Math.max(0, i - 1), i + 2)
+    if (isWholeObjection(sentences[i])) return match
+    // Our own notice read aloud is not an objection.
+    if (REPLY_INSTRUCTION.test(normalizeForMatch(sentences[i]))) continue
+    if (nearby.some((sentence) => ABOUT_RECORDING.test(normalizeForMatch(sentence)))) return match
   }
   return { objected: false }
 }

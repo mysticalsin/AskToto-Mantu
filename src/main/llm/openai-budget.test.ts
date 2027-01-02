@@ -13,4 +13,9 @@ describe('OpenAI-compatible completion budget', () => {
     expect(outputTokenBudget('gpt-5-mini', 'recap')).toBe(8192)
     expect(outputTokenBudget('o3', 'answer')).toBe(8192)
   })
+
+  it('gives gpt-oss room above a small ceiling, since it always reasons inside it', () => {
+    expect(outputTokenBudget('openai/gpt-oss-20b', 'recap', 512)).toBe(4608)
+    expect(outputTokenBudget('@cf/openai/gpt-oss-120b', 'recap', 800)).toBe(4896)
+  })
 })

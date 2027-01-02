@@ -4,6 +4,8 @@
  * transcript. Partial windows skip the embedding. Operator observation never delays the reply.
  * Echo defense is unchanged: a THEM window labeled echo returns no text.
  */
+import { voiceNamesAfterStop } from '../speaker-after-stop'
+import { wordsUnlessCancelled } from '../parakeet-cancelled'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
 import { IPC } from '@shared/ipc'
@@ -77,7 +79,9 @@ function takeRetainedLabel(token: number): Promise<SpeakerLabel | null> {
 }
 
 function separationEnabled(settings: FeedSettings): boolean {
-  return settings.speakerId?.enabled === true
+  // Named after Stop: no live label, and no notice that there is none.
+  const later = typeof voiceNamesAfterStop === 'function' && voiceNamesAfterStop()
+  return settings.speakerId?.enabled === true && !later
 }
 
 /** Voice key for a real name or a session face such as Speaker A. You, Them, and notices stay unlabeled. */
@@ -170,7 +174,7 @@ export function registerAsrFeedIpc(deps: AsrFeedIpcDependencies): void {
       session: getSettings().asrLanguage,
       detected: typeof p.language === 'string' ? p.language : undefined
     })
-    const decode = parakeetTranscribe(p.samples, hint ? { language: hint } : undefined)
+    const decode = wordsUnlessCancelled(parakeetTranscribe(p.samples, hint ? { language: hint } : undefined), p)
     const labelTask = (labeling ? labelThemAudio(p.samples, speakerKey, 'live') : Promise.resolve(null)).catch(
       () => null
     )

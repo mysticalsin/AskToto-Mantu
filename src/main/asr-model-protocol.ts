@@ -18,15 +18,45 @@ export interface AsrModelProtocolOptions {
   readLocal: (fileUrl: string) => Promise<Response>
 }
 
+function isTrustedAsrOrigin(origin: string): boolean {
+  if (origin === 'null' || origin === 'file://' || origin === 'app://') return true
+  try {
+    const parsed = new URL(origin)
+    if (parsed.protocol === 'file:') return true
+    if (parsed.protocol === 'app:') {
+      return (
+        !parsed.username &&
+        !parsed.password &&
+        Boolean(parsed.hostname) &&
+        (parsed.pathname === '' || parsed.pathname === '/') &&
+        !parsed.search &&
+        !parsed.hash
+      )
+    }
+    if (parsed.username || parsed.password || parsed.origin !== origin) return false
+    return parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  } catch {
+    return false
+  }
+}
+
 /** Local asset protocol used by the renderer Whisper worker. */
 export function createAsrModelProtocolHandler(
   options: AsrModelProtocolOptions
-): (request: { url: string }) => Promise<Response> {
+): (request: { url: string; headers?: { get(name: string): string | null } }) => Promise<Response> {
   return async (request) => {
+    const origin = request.headers?.get('origin')?.trim() || null
+    const trustedOrigin = origin !== null && isTrustedAsrOrigin(origin)
     const respond = (body: ConstructorParameters<typeof Response>[0], init: ResponseInit = {}): Response => {
       const headers = new Headers(init.headers)
-      headers.set('Access-Control-Allow-Origin', '*')
+      if (origin !== null) {
+        headers.set('Vary', 'Origin')
+        if (trustedOrigin) headers.set('Access-Control-Allow-Origin', origin)
+      }
       return new Response(body, { ...init, headers })
+    }
+    if (origin !== null && !trustedOrigin) {
+      return respond(null, { status: 403 })
     }
     let url: URL
     let rel: string

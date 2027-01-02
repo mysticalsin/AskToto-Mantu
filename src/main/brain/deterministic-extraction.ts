@@ -1,3 +1,4 @@
+import { isConsumerMailDomain } from '@shared/consumer-mail'
 import { basename } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
@@ -9,10 +10,9 @@ import { parseRecapMarkdown } from '../transcripts-recap'
 import { mainLog } from '../logger'
 import { readSourceText, scanMeetingSources } from './inputs'
 import { retentionGate } from './retention-stage'
-import { indexUnavailable, readIndex, withEntityLock } from './store'
-import { retractMeeting } from './retract-meeting'
-import { publishIndexes } from './publish'
-import { hasUsableProvider, ingestExtraction } from './ingest'
+import { indexUnavailableAsync, readIndex, readIndexAsync } from './store'
+import { hasUsableProvider, updateIndex } from './ingest'
+import { waitingRecord } from './ledger-state'
 
 const FREE_MAIL_DOMAINS = new Set(
   'gmail.com googlemail.com outlook.com hotmail.com live.com msn.com yahoo.com yahoo.fr icloud.com me.com mac.com proton.me protonmail.com aol.com gmx.com zoho.com example.com example.org local.invalid'.split(
@@ -192,7 +192,7 @@ function normalizeOwnDomains(ownDomains?: readonly string[]): { domains: Set<str
 
 function isOwnOrFreeDomain(domain: string, ownDomains: Set<string>): boolean {
   const d = domain.toLowerCase()
-  if (FREE_MAIL_DOMAINS.has(d)) return true
+  if (FREE_MAIL_DOMAINS.has(d) || isConsumerMailDomain(d)) return true
   for (const own of ownDomains) {
     if (d === own || d.endsWith(`.${own}`)) return true
   }
@@ -269,7 +269,7 @@ function extractSection(body: string, headingRe: RegExp): string {
   return (next === -1 ? after : after.slice(0, next)).trim()
 }
 
-function extractRecapBody(md: string, docType?: string): string {
+export function extractRecapBody(md: string, docType?: string): string {
   const doc = parse(md)
   const body = doc ? doc.body : md
   const notesMatch = /^## Notes & follow-ups[\r\n]+/m.exec(body)
@@ -303,6 +303,15 @@ function extractTranscriptLines(md: string): Array<{ speaker: string; text: stri
     }
   }
   return lines
+}
+
+/** Who a task row puts first: "Sales team: send it", or "alex to send it" when one person there has that first name. */
+function namedFirst(task: string, present: readonly string[]): string {
+  const team = task.match(/^((?:the )?\p{L}[\p{L}-]* team)\s*:/iu)?.[1]
+  if (team) return team
+  const first = task.match(/^(\p{L}[\p{L}-]*) to \p{L}/u)?.[1]?.toLowerCase()
+  const hits = first ? present.filter((name) => name.split(/\s+/)[0]?.toLowerCase() === first) : []
+  return hits.length === 1 ? hits[0]! : ''
 }
 
 function extractBullets(section: string): string[] {
@@ -476,9 +485,12 @@ export function extractMeetingDeterministically(
     addPerson(line.speaker, null, 'EXTRACTED')
   }
 
-  // Action item owners from recap
+  // Who is known to have been there, before the summary's own owners are added.
+  const present = [...peopleMap.values()].map((p) => p.name)
+
+  // Action item owners from recap. A team gets no person page.
   for (const item of recap.actionItems) {
-    if (item.owner) addPerson(item.owner, null, 'EXTRACTED')
+    if (item.owner && !/\bteam$/i.test(item.owner)) addPerson(item.owner, null, 'EXTRACTED')
   }
 
   // Determine external account: external attendee email domain beats title heuristic
@@ -546,14 +558,16 @@ export function extractMeetingDeterministically(
     })
   }
 
-  for (const item of recap.actionItems) {
-    pushCommitment(item.text, item.owner || 'you', item.dueDateText || '', item.text, 'EXTRACTED')
+  // Read once. A second pass over the raw rows gave the user every task that had an owner or said "None".
+  let tasks = recap.actionItems
+  if (tasks.length === 0) {
+    const rows = extractBullets(extractSection(recapBody, /^##\s+(?:Next steps|Follow-ups|Action items)\b[^\r\n]*/im))
+    tasks = parseRecapMarkdown(`## Action items\n${rows.map((row) => `- ${row}`).join('\n')}`).actionItems
   }
-
-  const nextStepsSection = extractSection(recapBody, /^##\s+(?:Next steps|Follow-ups|Action items)\b[^\r\n]*/im)
-  for (const bullet of extractBullets(nextStepsSection)) {
-    const due = bullet.match(DUE_HINT_RE)?.[0] ?? ''
-    pushCommitment(bullet, 'you', due, bullet, 'EXTRACTED')
+  for (const item of tasks) {
+    const by = item.owner || namedFirst(item.text, present) || 'you'
+    const due = item.dueDateText || item.text.match(DUE_HINT_RE)?.[0] || ''
+    pushCommitment(item.text, by, due, item.text, 'EXTRACTED')
   }
 
   if (commitments.length === 0) {
@@ -699,96 +713,64 @@ export function extractMeetingDeterministically(
 }
 
 export interface EnsureDeterministicOptions {
-  force?: boolean
   ownDomains?: readonly string[]
 }
 
 /**
- * Materialize deterministic on-device intelligence (entities + .brain/graph.json + wiki/) for one
- * saved meeting when no uncapped LLM provider is available or LLM extraction failed.
- * Safe and idempotent: never overwrites an up-to-date ok record unless `force` is set, respects
- * confidentiality/retention gates, and never runs on unreadable/corrupt/demo-tagged files.
+ * Records that a saved meeting is waiting to be read, when no model can read it now. Nothing guessed from its text is
+ * stored: no company, person, deal, promise, graph node or wiki page. Never touches a row that already exists for
+ * this version of the file, respects the retention gates, and never runs on unreadable or demo-tagged files.
  */
 export async function ensureDeterministicMeetingGraph(
   s: Settings,
   file: string,
-  options: EnsureDeterministicOptions = {}
+  _options: EnsureDeterministicOptions = {}
 ): Promise<{ ok: boolean; applied: boolean; reason?: string }> {
   const key = basename(file)
   refuseIfDemoTagged('ensureDeterministicMeetingGraph', key)
-  if (indexUnavailable(s)) return { ok: false, applied: false, reason: 'index-unavailable' }
+  if (await indexUnavailableAsync(s)) return { ok: false, applied: false, reason: 'index-unavailable' }
 
   const source = await readSourceText(file)
   if (source.status !== 'ok') {
     return { ok: false, applied: false, reason: source.status }
   }
-  const sourceVersion = source.observation.version
-  const sourceDigest = source.observation.sourceDigest
-  const sourceRootId = source.observation.sourceRootId
-  if (!sourceDigest || !sourceRootId) {
-    return { ok: false, applied: false, reason: 'missing-receipt' }
-  }
+  const { version } = source.observation
 
   const existing = readIndex(s).ingested[key]
-  if (!options.force && existing?.ok && (!sourceVersion || existing.sourceVersion === sourceVersion)) {
-    return { ok: true, applied: false, reason: 'already-indexed' }
-  }
+  if (existing) return { ok: true, applied: false, reason: existing.ok ? 'already-indexed' : 'already-waiting' }
 
-  const skip = retentionGate(s, source.text)
-  if (skip) {
+  if (retentionGate(s, source.text)) {
     return { ok: false, applied: false, reason: 'retention-skipped' }
   }
 
-  const extraction = extractMeetingDeterministically(source.text, file, { ownDomains: options.ownDomains })
-
-  if (options.force && existing) {
-    await retractMeeting(s, key, { reason: 'reclassify' }).catch((err) => {
-      mainLog.warn('[brain] deterministic reingest retract failed:', err instanceof Error ? err.message : err)
-    })
-  }
-
-  await withEntityLock(async () => {
-    await ingestExtraction(
-      s,
-      extraction,
-      source.text,
-      file,
-      source.text,
-      sourceVersion,
-      undefined,
-      undefined,
-      sourceDigest,
-      sourceRootId
-    )
-    await publishIndexes(s).catch((err) => {
-      mainLog.warn('[brain] deterministic publishIndexes failed:', err instanceof Error ? err.message : err)
-    })
+  await updateIndex(s, (idx) => {
+    if (idx.ingested[key]) return
+    idx.ingested[key] = waitingRecord(version)
+    idx.backfillRequested = true
+    idx.revision += 1
   })
-  const afterRec = readIndex(s).ingested[key]
-  if (afterRec && !afterRec.ok) return { ok: false, applied: false, reason: 'retention-skipped' }
   return { ok: true, applied: true }
 }
 
 /**
- * Scan saved local meetings and deterministically index any unextracted ones when no uncapped
- * LLM provider is currently available. Keeps Mantu Intelligence and the graph populated on boot
- * or after batch imports even while CLI subscriptions are capped.
+ * Scan saved local meetings and record the unread ones when no uncapped
+ * LLM provider is currently available. Lists them as waiting to be read, on boot or after
+ * batch imports.
  */
 export async function syncDeterministicMeetingsIfNoProvider(
   s: Settings,
   options: { ownDomains?: readonly string[] } = {}
 ): Promise<{ indexed: number }> {
-  if (hasUsableProvider(s) || indexUnavailable(s)) return { indexed: 0 }
+  if (hasUsableProvider(s) || (await indexUnavailableAsync(s))) return { indexed: 0 }
   let indexed = 0
   try {
     const scan = await scanMeetingSources(s)
-    const idx = readIndex(s)
+    const idx = await readIndexAsync(s) // only skips; each meeting is checked again before it is recorded
     for (const folder of scan) {
       if (folder.status !== 'ok' || folder.source !== 'meetings') continue
       for (const item of folder.sources) {
         if (!item.local) continue
-        const rec = idx.ingested[item.key]
-        if (rec?.ok && (!item.version || rec.sourceVersion === item.version)) continue
+        if (idx.ingested[item.key]) continue
         const res = await ensureDeterministicMeetingGraph(s, item.file, { ownDomains: options.ownDomains })
         if (res.applied) indexed += 1
       }

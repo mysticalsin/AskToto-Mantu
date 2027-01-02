@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 
 const HEADER = 192
 
@@ -90,23 +90,17 @@ export function isAudioOrVideoMagic(buf: Uint8Array): boolean {
   return false
 }
 
-export function sniffMediaFile(path: string): boolean {
-  let fd: number | undefined
+/** Reads off the main thread: a cloud file is downloaded by this read, and the app must keep running meanwhile.
+ *  A file that cannot be read rejects, so the caller does not call it "not a recording". */
+export async function sniffMediaFile(path: string): Promise<boolean> {
+  const file = await open(path, 'r')
   try {
-    fd = openSync(path, 'r')
     const buf = Buffer.alloc(HEADER)
-    const n = readSync(fd, buf, 0, HEADER, 0)
-    return isAudioOrVideoMagic(buf.subarray(0, n))
-  } catch {
-    return false
+    // From the current position, which is the start of a file that was just opened.
+    const { bytesRead } = await file.read(buf, 0, HEADER, null)
+    return isAudioOrVideoMagic(buf.subarray(0, bytesRead))
   } finally {
-    if (fd !== undefined) {
-      try {
-        closeSync(fd)
-      } catch {
-        /* already closed */
-      }
-    }
+    await file.close().catch(() => {})
   }
 }
 

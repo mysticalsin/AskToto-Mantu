@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  extractAddressHandoffNames,
-  extractSelfIntroName,
-  resolveClusterDisplayNames
-} from './speaker-name-resolver'
+import { extractAddressHandoffNames, extractSelfIntroName, resolveClusterDisplayNames } from './speaker-name-resolver'
 
 describe('Multi-signal real speaker name resolver', () => {
   it('extracts EN, FR, and ES self-introductions accurately without false positives on common words', () => {
@@ -22,10 +18,41 @@ describe('Multi-signal real speaker name resolver', () => {
     expect(extractAddressHandoffNames('David, can you walk us through Q4?')).toContain('David')
   })
 
+  it.each([
+    'Bonjour, notre équipe se réunit lundi.',
+    'Bonjour Notre équipe se réunit lundi.',
+    'Bonjour, alors on commence.',
+    'Bonjour, voici le plan.',
+    'Bonjour, c’est notre plan.',
+    'Hello, our team meets on Monday.',
+    'Hi, my question is about the plan.',
+    'Hi, quick update.',
+    'Hey, what about the budget?',
+    'Hola, nuestro equipo se reúne.',
+    'Hola, entonces empezamos.',
+    'Gracias, ahora el plan.',
+    'Olá, nosso time se reúne.',
+    'Olá, então vamos começar.',
+    'Obrigado, agora o plano.'
+  ])('takes no name from the ordinary word after a greeting: %s', (text) => {
+    expect(extractAddressHandoffNames(text)).toEqual([])
+    expect(extractSelfIntroName(text)).toBeNull()
+  })
+
+  it('keeps Elle as a name and leaves the pronoun alone', () => {
+    expect(extractAddressHandoffNames('Thanks, Elle, over to you.')).toEqual(['Elle'])
+    expect(extractAddressHandoffNames('Bonjour, elle arrive bientôt.')).toEqual([])
+  })
+
+  it('keeps the name before a lowercase question', () => {
+    expect(extractAddressHandoffNames('hey sarah what do you think')).toEqual(['Sarah'])
+  })
+
   it('fuses screen OCR, self-intro, address handoff, calendar expansion, and N-1 elimination cleanly', () => {
     const t0 = 1_700_000_000_000
     const res = resolveClusterDisplayNames({
       operatorName: 'Tony Walteur',
+      callMatched: true,
       attendees: ['Sarah Chen', 'Marc Dubois', 'David Moreau'],
       knownBindings: new Map([['Speaker 1', 'Sarah Chen']]),
       turns: [
@@ -50,7 +77,12 @@ describe('Multi-signal real speaker name resolver', () => {
     const res = resolveClusterDisplayNames({
       turns: [
         { speaker: 'unknown', name: 'Speaker 1', text: "Hi, I'm Alice.", t: t0 },
-        { speaker: 'unknown', name: 'Speaker 2', text: 'Thanks Alice, nice to meet you. My name is Bob speaking from Paris.', t: t0 + 5_000 }
+        {
+          speaker: 'unknown',
+          name: 'Speaker 2',
+          text: 'Thanks Alice, nice to meet you. My name is Bob speaking from Paris.',
+          t: t0 + 5_000
+        }
       ]
     })
     expect(res.mapping.get('Speaker 1')).toBe('Alice')
@@ -61,6 +93,7 @@ describe('Multi-signal real speaker name resolver', () => {
     const t0 = 1_700_000_000_000
     const res = resolveClusterDisplayNames({
       operatorName: 'Tony Walteur',
+      callMatched: true,
       attendees: ['Sarah Chen', 'Marc Dubois'],
       knownBindings: new Map([['Speaker 1', 'Sarah Chen']]),
       turns: [
@@ -78,6 +111,7 @@ describe('Multi-signal real speaker name resolver', () => {
   it('resolves real-world ASR phonetic first-name drift (Mark -> Marc Laurent) against calendar roster', () => {
     const t0 = 1_700_000_000_000
     const res = resolveClusterDisplayNames({
+      callMatched: true,
       attendees: ['Claire Martin', 'Marc Laurent', 'Nicolas Dupont'],
       turns: [
         { speaker: 'them', name: 'Speaker 1', text: "Hello everyone I'm Clare welcome to the review.", t: t0 },

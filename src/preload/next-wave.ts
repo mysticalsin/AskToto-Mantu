@@ -26,6 +26,9 @@ export interface ExternalImportOutcome {
   cancelled?: boolean
   imported: number
   skipped: number
+  empty?: number
+  failed?: number
+  expired?: number
   scanned: number
   errors?: string[]
   error?: string
@@ -62,7 +65,9 @@ export function createNextWavePreloadApi(ipc: IpcRenderer) {
         }
         return wrapped.config
       }
-      return res && typeof res === 'object' && 'config' in res ? (res as { config: MeetingDetectionConfig }).config : res
+      return res && typeof res === 'object' && 'config' in res
+        ? (res as { config: MeetingDetectionConfig }).config
+        : res
     },
     dismissDetectedCall: (callKey: string): Promise<{ ok: boolean }> =>
       ipc.invoke(MEETING_WORKFLOWS_IPC.dismissDetectedCall, { callKey }),
@@ -79,6 +84,9 @@ export function createNextWavePreloadApi(ipc: IpcRenderer) {
       ipc.invoke(MEETING_WORKFLOWS_IPC.deleteRecapTemplate, { id }),
     matchRecapTemplate: (title: string): Promise<RecapTemplate | null> =>
       ipc.invoke(MEETING_WORKFLOWS_IPC.matchRecapTemplate, { title }),
+    getDefaultRecapTemplate: (): Promise<string | null> => ipc.invoke(MEETING_WORKFLOWS_IPC.getDefaultRecapTemplate),
+    setDefaultRecapTemplate: (id: string | null): Promise<unknown> =>
+      ipc.invoke(MEETING_WORKFLOWS_IPC.setDefaultRecapTemplate, { id }),
     listAutoFilingRules: (): Promise<AutoFilingRule[]> => ipc.invoke(MEETING_WORKFLOWS_IPC.listAutoFilingRules),
     saveAutoFilingRule: async (input: SaveAutoFilingRuleInput): Promise<AutoFilingRule | null> => {
       const res = await ipc.invoke(MEETING_WORKFLOWS_IPC.saveAutoFilingRule, input)

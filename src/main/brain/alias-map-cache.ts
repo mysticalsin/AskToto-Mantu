@@ -1,5 +1,6 @@
 import type { Settings } from '@shared/ipc'
-import { brainDir, brainWriteGeneration } from './store'
+import type { EntityKind } from '@shared/brain'
+import { brainDir, brainWriteGeneration, slugify } from './store'
 
 /**
  * D8-5: readAliasMap raw-reads every entity file plus the journal. The brain IPC handlers call it on every
@@ -18,4 +19,72 @@ export function cachedAliasMap<V>(s: Settings, build: () => Map<string, V>): Map
     cached = { key, at: now, map: build() }
   }
   return new Map(cached.map as ReadonlyMap<string, V>)
+}
+
+export type AliasEntry = { kind: EntityKind; id: string; displayName: string }
+export type AliasMap = Map<string, AliasEntry>
+
+interface Tombstone {
+  id: string
+  merged_into: string
+}
+
+function asTombstone(v: unknown): Tombstone | null {
+  if (
+    v &&
+    typeof v === 'object' &&
+    typeof (v as Record<string, unknown>).merged_into === 'string' &&
+    typeof (v as Record<string, unknown>).id === 'string'
+  ) {
+    return v as Tombstone
+  }
+  return null
+}
+
+/**
+ * The entity files' part of the alias map (see readEntityAliasMap), from whatever way the files were read:
+ * `slugsOf` gives one kind's sorted slugs, `rawOf` one file's parsed content or null.
+ */
+export function entityAliasMap(
+  slugsOf: (kind: EntityKind) => readonly string[],
+  rawOf: (kind: EntityKind, slug: string) => unknown
+): AliasMap {
+  const map: AliasMap = new Map()
+  const set = (alias: string, entry: AliasEntry): void => {
+    const key = slugify(alias)
+    if (key) map.set(key, entry)
+  }
+  // Follow a chain of tombstones to the current live id, cycle-guarded. Merges only ever tombstone a LIVE entity, so
+  // a chain longer than one hop only arises from a later, separate merge of the same target.
+  const resolveTombstone = (kind: EntityKind, id: string): string => {
+    const seen = new Set<string>([id])
+    let current = id
+    for (;;) {
+      const tomb = asTombstone(rawOf(kind, current))
+      if (!tomb) return current
+      if (seen.has(tomb.merged_into)) return current // cycle guard — bail at the last good id
+      seen.add(tomb.merged_into)
+      current = tomb.merged_into
+    }
+  }
+  for (const kind of ['person', 'account', 'deal'] as const) {
+    for (const slug of slugsOf(kind)) {
+      const raw = rawOf(kind, slug)
+      const tomb = asTombstone(raw)
+      if (tomb) {
+        const liveId = resolveTombstone(kind, slug)
+        const liveRaw = rawOf(kind, liveId) as { name?: unknown } | null
+        const liveName = liveRaw && typeof liveRaw.name === 'string' ? liveRaw.name : null
+        if (liveName) set(tomb.id, { kind, id: liveId, displayName: liveName })
+        continue
+      }
+      const obj = raw as { id?: unknown; name?: unknown; aliases?: unknown } | null
+      if (!obj || typeof obj.name !== 'string') continue
+      const id = typeof obj.id === 'string' && obj.id ? obj.id : slug
+      const aliases = Array.isArray(obj.aliases) ? obj.aliases.filter((a): a is string => typeof a === 'string') : []
+      set(obj.name, { kind, id, displayName: obj.name })
+      for (const alias of aliases) set(alias, { kind, id, displayName: obj.name })
+    }
+  }
+  return map
 }

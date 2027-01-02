@@ -1,4 +1,5 @@
 import type { BrainCallMetrics, BrainOpportunity, CallInsight, Evidence } from './types'
+import { dayOf } from '../dates.ts'
 
 /** The meeting fields the opportunity views read (a subset of the host's MeetingExtraction). */
 export interface BrainMeetingLike {
@@ -23,7 +24,7 @@ export function adaptCalls(meetings: readonly BrainMeetingLike[], dealByFile: Re
     const o = m.opportunity
     out.push({
       file: m.source_file,
-      date: (m.date || '').slice(0, 10),
+      date: dayOf(m.date),
       title: m.title24 || m.source_file,
       account: m.account?.name ?? null,
       dealBid: dealByFile.get(m.source_file) ?? null,

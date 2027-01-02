@@ -3,7 +3,7 @@ import type { DetectApiKeyResponse } from '@shared/ipc'
 import { PROVIDERS, requiresUserBaseUrl, type ProviderId } from '@shared/providers'
 import { probeApiKey, scrubKey } from './api-key-probe'
 
-/** Bare `sk-` keys can belong to any of these standard OpenAI-compatible labs. Never auto-probe `custom` or `cloudflare`. */
+/** Bare `sk-` keys can belong to any of these standard OpenAI-compatible labs. Never auto-probe `custom`. */
 export const AUTO_PROBE_PROVIDERS: readonly ProviderId[] = ['openai', 'deepseek', 'mistral']
 
 export const DETECT_TIMEOUT_MS = 8_000
@@ -159,7 +159,7 @@ export async function fetchProviderModels(
   const curated = [...(PROVIDERS[provider]?.models ?? [])]
   const key = normalizeKeySecret(secret)
   const def = PROVIDERS[provider]
-  if (!key || !def || def.kind === 'cli' || def.kind === 'local' || def.kind === 'dust' || provider === 'cloudflare') {
+  if (!key || !def || def.kind === 'cli' || def.kind === 'local' || def.kind === 'dust') {
     return curated
   }
   const target = resolveModelsEndpoint(provider, baseUrl)
@@ -254,7 +254,7 @@ export async function detectAndFetchModels(secret: string, deps: DetectApiKeyDep
   }
 
   // Shared shape (e.g. bare `sk-...`): probe auto-probable candidates in parallel, never probing
-  // `custom` without a URL, `cloudflare`, `dust`, or disallowed providers.
+  // `custom` without a URL, `dust`, or disallowed providers.
   const candidates = AUTO_PROBE_PROVIDERS.filter(
     (id) => verdict.providers.includes(id) && !requiresUserBaseUrl(id) && (!allowed || allowed.includes(id))
   )

@@ -90,11 +90,7 @@ export function orbAspectRatio(width = BAR_PILL_WIDTH_PX, height = BAR_PILL_HEIG
   return height === 0 ? 0 : width / height
 }
 
-export function resolveOrbMood(input: {
-  connecting?: boolean
-  factcheck?: boolean
-  thinking?: boolean
-}): OrbMood {
+export function resolveOrbMood(input: { connecting?: boolean; factcheck?: boolean; thinking?: boolean }): OrbMood {
   if (input.connecting) return 'connecting'
   if (input.factcheck) return 'factcheck'
   if (input.thinking) return 'thinking'
@@ -110,6 +106,12 @@ export function resolveBarOrbState(input: { mood: OrbMood; listening?: boolean }
   if (input.listening) return 'listening'
   return ORB_STATE[input.mood]
 }
+
+/**
+ * An answer is being written. A meeting keeps the orb in its listening state meanwhile, so the frame rate has to
+ * ask the mood, not the state.
+ */
+export const orbIsProducing = (mood: OrbMood): boolean => mood === 'thinking' || mood === 'factcheck'
 
 /** Listen is the listening orb. A second red disc fights that state. */
 export function shouldShowOrbRecDot(_listening = false): boolean {

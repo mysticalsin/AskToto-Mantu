@@ -2,12 +2,16 @@
 import type { CloudSpeechController } from './cloud-speech-controller'
 import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import {
+  carryMissingNotice,
+  FINISHING_MSG,
+  missingSpeechMessage,
   settleStopCallbacks,
   stopBannerError,
   stopDrainNoProgressMs,
   type StopDrainCallback,
   type StopDrainOperation,
-  type StopDrainOutcome
+  type StopDrainOutcome,
+  type StopEnd
 } from './listen-stop-drain'
 import {
   releaseBrokerRetainedCapture,
@@ -19,16 +23,25 @@ import { pausedMicNeedsRecovery } from './listen-audio-recovery'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { RecognizerStatus } from './listen-recognizer-status'
 import { unheldLength } from './listen-queue-policy'
-import { admittedOverflowCount, releaseAdmittedQueue } from './listen-admitted-queue'
+import {
+  admittedOverflowCount,
+  BEHIND_MSG,
+  FULL_MSG,
+  missingSpeechSamples,
+  MODEL_FALLBACK_NOTE,
+  releaseAdmittedQueue
+} from './listen-admitted-queue'
+import { parakeetWarming } from './listen-parakeet-window'
+import { loadModelForStop } from './listen-stop-model-load'
 import {
   beginListenPauseEffects,
   createListenPauseController,
   resumeListenChannels,
   type ListenPauseController
 } from './listen-pause-effects'
-const PARAKEET_FEED_TIMEOUT_MS = 5000
 const STOP_FLUSH_ACK_TIMEOUT_MS = 4000
-const NATIVE_STOP_DRAIN_NO_PROGRESS_MS = PARAKEET_FEED_TIMEOUT_MS + 1000
+// A slow first load is waited for. This only keeps Stop finite when a load never settles.
+const STOP_MODEL_LOAD_LIMIT_MS = 600_000
 type Speaker = 'them' | 'you'
 export function createListenStopController(getHost: () => Record<string, any>) {
   const sessionRef = getHost().sessionRef
@@ -147,6 +160,9 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     micAcquisitionAbortRef.current = null
     const startedAt = sessionStartedAtRef.current
     const epoch = sessionEpochRef.current
+    // Read before the queue is emptied: audio that never became text is reported, not dropped quietly.
+    const missing = missingSpeechMessage(missingSpeechSamples(queue, queue.current, busy.current))
+    if (missing) error = `${error} ${missing}`
     if (options.force) {
       // A main-owned revoke is terminal even when the ordinary Stop path is sealing/draining.
       // Invalidate that drain so it cannot later publish or retain work for this revoked epoch.
@@ -307,7 +323,14 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     if (captureHealthRef.current?.trackState === 'connected') armNoSpeechWarning(sessionEpochRef.current)
   }
 
-  const stop = (onDrained?: StopDrainCallback): void => {
+  /** A Disregard or an objection that arrives while a Stop is already draining. */
+  const endAs = (operation: StopDrainOperation, end: StopEnd): void => {
+    if (operation.end !== 'discard') operation.end = end
+    if (end === 'discard') operation.giveUp = true
+    setState((s) => (s.error === FINISHING_MSG ? { ...s, error: null } : s))
+  }
+
+  const stop = (onDrained?: StopDrainCallback, end?: StopEnd | false): void => {
     // A worker crash already tore capture down. stop() must not wipe that error or redo the teardown.
     if (crashedNow()) {
       onDrained?.('aborted')
@@ -321,6 +344,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     }
     if (phase === 'stopping') {
       const brokerLive = activeBrokerSpeechRef.current?.transport === 'broker-v1'
+      if (end && stopDrainRef.current) endAs(stopDrainRef.current, end)
       if (onDrained && stopDrainRef.current) stopDrainRef.current.callbacks.push(onDrained)
       else if (onDrained && (brokerStopCallbacksRef.current.length > 0 || brokerLive))
         brokerStopCallbacksRef.current.push(onDrained)
@@ -423,14 +447,48 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           (engineRef.current === 'cloud' ? (cloudSttPushesRef.current.get(myEpoch)?.size ?? 0) : 0)
         )
       }
-      const noProgressFor = (): number => stopDrainNoProgressMs(engineRef.current, NATIVE_STOP_DRAIN_NO_PROGRESS_MS)
+      const noProgressFor = (): number => stopDrainNoProgressMs(engineRef.current)
       let leastOutstanding = outstandingWork()
       let lastProgressAt = Date.now()
       let noProgressMs = noProgressFor()
+      const drainStartedAt = Date.now()
+      // 'loading' while the model Stop asked for is on its way; then whether it arrived.
+      let model: 'none' | 'loading' | 'ready' | 'failed' = 'none'
+      const load =
+        operation.end !== 'discard' && !readyNow() && leastOutstanding > 0 && !loadFailedRef.current
+          ? loadModelForStop(engineRef.current, {
+              language: getHost().asrLanguageRef?.current ?? 'auto',
+              isOpen: () => sessionEpochRef.current === myEpoch && stopDrainRef.current === operation,
+              setReadyNow,
+              pump: () => getHost().pump?.()
+            })
+          : null
+      if (load) {
+        model = 'loading'
+        void load.then(
+          (ok) => void (model = ok ? 'ready' : 'failed'),
+          () => void (model = 'failed')
+        )
+      }
+      if (!operation.end && (load || missingSpeechSamples(queue, queue.current, busy.current) > 30 * 16_000)) {
+        setState((s) => ({ ...s, error: s.error == null || s.error === BEHIND_MSG ? FINISHING_MSG : s.error }))
+      }
       const finishTeardown = (): void => {
         // A new start() ran while we were draining — it already owns the session; do not clobber it.
         if (sessionEpochRef.current !== myEpoch || stopDrainRef.current !== operation || operation.phase !== 'draining')
           return
+        // Words that are thrown away are not missing from anything.
+        operation.missingSamples =
+          operation.end === 'discard' ? 0 : missingSpeechSamples(queue, queue.current, busy.current)
+        // A worker reply names no meeting, so a window of a thrown-away one still decoding ends with its worker.
+        const decoding = operation.end === 'discard' && busy.current && engineRef.current === 'whisper'
+        if (decoding && workerRef.current) {
+          const staleWorker = workerRef.current
+          workerRef.current = null
+          setReadyNow(false)
+          staleWorker.terminate()
+        }
+        busy.current = false
         activeMicTrackRef.current = null
         captureHealthRef.current = null
         clearNoSpeechWarning()
@@ -438,6 +496,9 @@ export function createListenStopController(getHost: () => Record<string, any>) {
         queue.current = [] // drop anything still undispatched once the bounded drain ends
         releaseAdmittedQueue(queue)
         clearProvisional()
+        for (const speaker of speakers) getHost().dropProvisionalSpeaker?.(speaker) // nothing decodes these turns now
+        const missed = missingSpeechMessage(operation.missingSamples)
+        if (missed) getHost().appendNote?.(missed) // the saved meeting says what it does not have
         pendingWhisperEmbedRef.current = null
         pendingWhisperStartedAtRef.current = undefined
         themRunRef.current = ''
@@ -461,7 +522,10 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           }
           if (ownedSession) releaseMeetingAdmission(startedAt)
           // A speech failure ends with its meeting.
-          const priorError = loadFailedRef.current ? null : sessionRef.current.error
+          const shown = sessionRef.current.error
+          const passing = [BEHIND_MSG, FULL_MSG, FINISHING_MSG, MODEL_FALLBACK_NOTE].includes(shown ?? '')
+          const priorError = loadFailedRef.current || passing ? null : shown
+          carryMissingNotice(missingSpeechMessage(operation.missingSamples ?? 0))
           const error = stopBannerError(priorError, operation, finalizeIncomplete)
           commitSession({ type: 'STOP_DRAINED', epoch: myEpoch, error })
           if (sessionRef.current.phase === 'drained') {
@@ -500,23 +564,31 @@ export function createListenStopController(getHost: () => Record<string, any>) {
       const waitForDrain = (): void => {
         if (sessionEpochRef.current !== myEpoch || stopDrainRef.current !== operation) return
         const outstanding = outstandingWork()
-        if (outstanding === 0) {
+        if (outstanding === 0 || operation.giveUp) {
           finishTeardown()
           return
         }
-        if (engineRef.current === 'whisper' && !readyNow() && loadFailedRef.current) {
+        if (model === 'loading' && Date.now() - drainStartedAt < STOP_MODEL_LOAD_LIMIT_MS) lastProgressAt = Date.now()
+        // The start path's abort can land after the reload: the model is there, so keep decoding.
+        if (model === 'ready' && !readyNow()) {
+          setReadyNow(true)
+          getHost().pump?.()
+        }
+        const lost = model === 'failed' || (engineRef.current === 'whisper' && !readyNow() && loadFailedRef.current)
+        if (lost) {
+          operation.modelFailed =
+            missingSpeechMessage(missingSpeechSamples(queue, queue.current, busy.current)) !== null
           finishTeardown() // nothing will ever decode the queue: do not wait out the no-progress bound
           return
         }
-        if (outstanding < leastOutstanding) {
+        // A loading model is progress. A run of failed windows is not: that decoder is stuck.
+        if (parakeetWarming()) lastProgressAt = Date.now()
+        if (outstanding < leastOutstanding && (getHost().parakeetFailures?.current ?? 0) < 3) {
           leastOutstanding = outstanding
           lastProgressAt = Date.now()
           noProgressMs = noProgressFor()
         } else if (Date.now() - lastProgressAt >= noProgressMs) {
           operation.drainIncomplete = true
-          queue.current = []
-          releaseAdmittedQueue(queue)
-          busy.current = false
           if (engineRef.current === 'whisper') {
             const stalledWorker = workerRef.current
             workerRef.current = null // invalidate late messages before terminating this exact generation
@@ -545,6 +617,8 @@ export function createListenStopController(getHost: () => Record<string, any>) {
       ackTimer: null,
       flushIncomplete: false,
       drainIncomplete: false,
+      end: end || undefined,
+      giveUp: end === 'discard',
       beginDrain
     }
     stopDrainRef.current = operation
@@ -626,7 +700,17 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     workerRef.current?.terminate()
     workerRef.current = null
   }
+  /** Stop is waiting for a model that has not loaded or warmed up yet. */
+  const stopWaiting = (): boolean => !!stopDrainRef.current && (!readyNow() || parakeetWarming())
+  /** A new Start during that wait ends it: the drain reports what is missing, then the Start runs. */
+  const endStopWait = (): boolean => {
+    if (!stopWaiting()) return false
+    stopDrainRef.current.giveUp = true
+    return true
+  }
   return {
+    stopWaiting,
+    endStopWait,
     onFlushAck,
     failAdmittedCapture,
     pause,

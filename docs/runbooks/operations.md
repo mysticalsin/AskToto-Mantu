@@ -1,14 +1,13 @@
 # Runbook: operations
 
-Day-to-day operation of what Métis ships with: the Operator Worker and the Cloudflare provider Worker.
+Day-to-day operation of the Operator Worker.
 The desktop app itself has no server to operate; its health is read from its own logs (see
 [diagnostics](diagnostics.md)).
 
 | Component | What it is | Runbook |
 |---|---|---|
-| Operator | Cloudflare Worker + D1 fleet control plane behind Cloudflare Access. Source: Azure DevOps repo `metis`, `resources/metis/operator/` | [operator setup](operator-setup.md): deploy, migrate, backup and restore, secret rotation, Access policy, installer wiring |
-| Cloudflare proxy | Worker the operator's team deploys so provider account tokens never ship in the app. Source: Azure DevOps repo `metis`, `resources/metis/cloudflare-proxy/` | [`docs/CLOUDFLARE.md`](../CLOUDFLARE.md) |
-| Server intelligence plane | Local compose profile only; nothing is deployed until the owner approves a host. Source: Azure DevOps repo `metis`, `resources/metis/services/` | `resources/metis/services/README.md` in that repo |
+| Operator | Cloudflare Worker + D1 fleet control plane behind Cloudflare Access. Source: see [where the source lives](operator-setup.md#0-where-the-source-lives) | [operator setup](operator-setup.md): deploy, migrate, backup and restore, secret rotation, Access policy, installer wiring |
+| Server intelligence plane | Local compose profile only; nothing is deployed until the owner approves a host. Its source is kept next to the Operator's, in `services/` | the `README.md` in that folder |
 
 ## 1. Deploy, migrate, back up
 
@@ -28,8 +27,8 @@ D1 Time Travel is the preferred recovery for a bad write or migration; the SQL e
 
 Secrets are set with `wrangler secret put` and never with a shell argument. Rotating `OPERATOR_INGEST_SECRET` breaks every
 seat's HMAC until each seat has the new value, and rotating `OPERATOR_PROMPT_KEY` or `OPERATOR_VAULT_KEY` makes the data
-encrypted under the old key unreadable, so the secrets table in the [operator setup](operator-setup.md#4-set-the-secrets-in-cloudflare) is read before any rotation. The embedded provider
-key has its own rotation procedure in [`docs/security/EMBEDDED-KEY-ROTATION.md`](../security/EMBEDDED-KEY-ROTATION.md).
+encrypted under the old key unreadable, so the secrets table in the [operator setup](operator-setup.md#4-set-the-secrets-in-cloudflare) is read before any rotation. The key embedded in
+older installers has its own revocation procedure in [`docs/security/EMBEDDED-KEY-ROTATION.md`](../security/EMBEDDED-KEY-ROTATION.md).
 
 ## 3. Incidents
 

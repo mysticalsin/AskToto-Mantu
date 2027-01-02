@@ -11,7 +11,10 @@ vi.mock('../logger', async (orig) => ({ ...(await orig<typeof import('../logger'
 vi.mock('electron')
 
 import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { onMeetingWithdrawn } from '../infra/meeting-withdrawn'
 import { mergeExtraction } from './merge-extraction'
+import { extractionSlug } from './inputs'
+import { retractMeeting } from './retract-meeting'
 import { runRetentionSweep, SWEEP_BATCH, addMonthsIso, isExpired } from './retention-sweep'
 import { setAdminBrainPolicyProvider, setAdminBrainRetentionPolicy } from './retention-stage'
 import type { CallTypeIngestPort } from './call-type-wiring'
@@ -30,6 +33,10 @@ const NEW = '2026-09-01_100000-new-call.md'
 const INT_OLD = '2025-09-01_100000-interview.md'
 const INT_NEW = '2026-09-20_100000-interview.md'
 const TODAY = new Date('2026-10-27T10:00:00Z')
+
+// Stands for the saved answers made from meetings.
+const savedAnswers = new Set<string>()
+onMeetingWithdrawn(async () => savedAnswers.clear())
 
 let folder: string
 let s: Settings
@@ -53,7 +60,7 @@ const md = (title: string, date: string): string =>
   ].join('\n')
 
 async function put(file: string, date: string, extra: Record<string, unknown> = {}): Promise<MeetingExtraction> {
-  writeFileSync(join(folder, file), md(file, date))
+  if (!file.startsWith('team/')) writeFileSync(join(folder, file), md(file, date))
   const x = MeetingExtractionSchema.parse({
     title24: file,
     account: { name: `Acct ${file.slice(0, 4)}`, sector: 'banking', confidence: 'EXTRACTED' },
@@ -64,7 +71,7 @@ async function put(file: string, date: string, extra: Record<string, unknown> = 
   x.source_file = file
   x.date = date
   if (!x.call_type) await mergeExtraction(s, x, { file, date, title: file })
-  await writeMeetingExtraction(s, slugify(file), x)
+  await writeMeetingExtraction(s, extractionSlug(file), x)
   const idx = readIndex(s)
   idx.ingested[file] = { at: 1, ok: true, sourceVersion: 'v1', ...(x.call_type ? { callType: x.call_type } : {}) }
   await writeIndex(s, idx)
@@ -166,6 +173,22 @@ describe('retention sweep', () => {
     expect(readIndex(s).ingested[OLD]?.skipped).toBe('retention_expired')
   })
 
+  it('expires a shared-folder meeting without touching the own meeting of the same file name', async () => {
+    const shared = `team/Robin/${NEW}`
+    await put(NEW, '2026-09-01')
+    await put(shared, '2024-01-10')
+    const own = readIndex(s).ingested[NEW]
+
+    expect(await run()).toMatchObject({ brainExpired: 1, incomplete: 0 })
+
+    expect(readMeetingExtraction(s, extractionSlug(shared))).toBeNull()
+    expect(readPerson(s, slugify('Person team'))).toBeNull()
+    expect(readIndex(s).ingested[shared]?.skipped).toBe('retention_expired')
+    expect(readMeetingExtraction(s, slugify(NEW))).not.toBeNull()
+    expect(readPerson(s, slugify('Person 2026'))).not.toBeNull()
+    expect(readIndex(s).ingested[NEW]).toEqual(own)
+  })
+
   it('a shorter brain retention from the admin expires newer data; a longer local value cannot extend it', async () => {
     await put(NEW, '2026-09-01')
     expect((await run()).brainExpired).toBe(0)
@@ -175,6 +198,16 @@ describe('retention sweep', () => {
     policy()
     s = { ...s, brainRetention: { brainRetentionMonths: 24 } } as Settings
     expect((await run()).brainExpired).toBe(1)
+  })
+
+  it('a retention retraction drops saved meeting answers, a reclassify does not', async () => {
+    await put(OLD, '2024-01-10')
+    await put(NEW, '2026-09-01')
+    savedAnswers.add('What did we promise?')
+    await retractMeeting(s, NEW, { reason: 'reclassify' })
+    expect(savedAnswers.size).toBe(1)
+    await run()
+    expect(savedAnswers.size).toBe(0)
   })
 
   it('is idempotent: a second run finds nothing to do and writes no receipt', async () => {
@@ -249,6 +282,18 @@ describe('re-evaluation of skipped meetings', () => {
     policy({ enabled: true })
     await run()
     expect(enqueued.map((f) => basename(f))).toEqual([NEW])
+  })
+
+  it('drops the row of a skipped shared-folder meeting the policy admits again, so the next index finds it', async () => {
+    const shared = `team/Robin/${NEW}`
+    const idx = readIndex(s)
+    idx.ingested[shared] = { at: 1, ok: true, skipped: 'brain_disabled', attempts: 0 }
+    await writeIndex(s, idx)
+
+    expect((await run()).reevaluated).toBe(1)
+
+    expect(readIndex(s).ingested[shared]).toBeUndefined()
+    expect(enqueued).toEqual([]) // it has no path in the own meetings folder
   })
 
   it('is throttled per run and resumable: the ledger rows are the cursor', async () => {

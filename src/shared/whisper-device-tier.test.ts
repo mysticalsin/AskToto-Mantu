@@ -72,7 +72,7 @@ describe('recommendWhisperDeviceTier', () => {
     const lowCores = recommendWhisperDeviceTier({
       totalMemoryBytes: 16 * GIB,
       availableMemoryBytes: 6 * GIB,
-      cpuCores: 4,
+      cpuCores: 5,
       arch: 'x64',
       platform: 'win32',
       freeDiskBytes: 20 * GIB
@@ -88,6 +88,18 @@ describe('recommendWhisperDeviceTier', () => {
       freeDiskBytes: 1.5 * GIB
     })
     expect(lowDisk.tierId).toBe('whisper-small')
+  })
+
+  it('keeps Whisper Small off a PC with fewer than 5 cores', () => {
+    const rec = recommendWhisperDeviceTier({
+      totalMemoryBytes: 32 * GIB,
+      availableMemoryBytes: 16 * GIB,
+      cpuCores: 2,
+      arch: 'x64',
+      platform: 'win32',
+      freeDiskBytes: 40 * GIB
+    })
+    expect(rec.tierId).toBe('whisper-base')
   })
 
   it('selects whisper-small on 12 GB laptops with >= 2.5 GB available RAM', () => {

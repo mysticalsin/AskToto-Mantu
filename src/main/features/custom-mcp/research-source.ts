@@ -1,3 +1,4 @@
+import { CUSTOM_MCP_MAX_ASK_TOOLS } from '@shared/custom-mcp'
 import { redactSecrets } from '@shared/redact'
 import type { ContextManifestEntry } from '@shared/context-manifest'
 import type { CustomMcpService } from './custom-mcp-service'
@@ -21,7 +22,6 @@ export interface ResearchGraphRead {
  * module issues a fixed list of calls once and never parses output for instructions. Failures are dropped silently:
  * no error text from a server reaches the prompt.
  */
-export const RESEARCH_MAX_TOOLS = 3
 export const RESEARCH_TIMEOUT_MS = 8000
 export const RESEARCH_TOTAL_CHARS = 4000
 export const RESEARCH_QUERY_CHARS = 1000
@@ -79,7 +79,7 @@ export function createResearchSource(deps: ResearchSourceDeps) {
           out.push({ kind: 'm365', tool: name, sourceId: `m365-${name.slice('m365.'.length)}`, label: 'Microsoft 365' })
       }
     }
-    return out.slice(0, RESEARCH_MAX_TOOLS)
+    return out.slice(0, CUSTOM_MCP_MAX_ASK_TOOLS)
   }
 
   async function runOne(c: Candidate, query: string, outer: AbortSignal | undefined, textMax: number) {
@@ -119,7 +119,12 @@ export function createResearchSource(deps: ResearchSourceDeps) {
     }
   }
 
-  async function gather(prompt: string, signal?: AbortSignal): Promise<ResearchGathered> {
+  /** `onFound` hears each tool as it answers: an answer that stops waiting for a slow one takes along the others. */
+  async function gather(
+    prompt: string,
+    signal?: AbortSignal,
+    onFound?: (found: ResearchGathered) => void
+  ): Promise<ResearchGathered> {
     try {
       if (!deps.enabled() || signal?.aborted) return EMPTY()
       const trimmed = redactSecrets(typeof prompt === 'string' ? prompt : '').trim()
@@ -128,7 +133,21 @@ export function createResearchSource(deps: ResearchSourceDeps) {
       const picked = await candidates()
       if (!picked.length || signal?.aborted || !deps.enabled()) return EMPTY()
       const textMax = Math.max(200, Math.floor(RESEARCH_TOTAL_CHARS / picked.length) - WRAPPER_CHARS)
-      const results = await Promise.all(picked.map((c) => runOne(c, query, signal, textMax)))
+      const source = (c: Candidate, block: string): ContextManifestEntry => ({
+        origin: 'connector',
+        authority: 'data',
+        sourceId: c.sourceId,
+        bytes: Buffer.byteLength(block, 'utf8'),
+        via: 'ask',
+        label: cutAtCodePoint(c.label, 60)
+      })
+      const results = await Promise.all(
+        picked.map(async (c) => {
+          const block = await runOne(c, query, signal, textMax)
+          if (block) onFound?.({ blocks: [block], sources: [source(c, block)] })
+          return block
+        })
+      )
       if (signal?.aborted) return EMPTY()
       const out = EMPTY()
       let used = 0
@@ -136,14 +155,7 @@ export function createResearchSource(deps: ResearchSourceDeps) {
         if (!block || used + block.length > RESEARCH_TOTAL_CHARS) return
         used += block.length
         out.blocks.push(block)
-        out.sources.push({
-          origin: 'connector',
-          authority: 'data',
-          sourceId: picked[i].sourceId,
-          bytes: Buffer.byteLength(block, 'utf8'),
-          via: 'ask',
-          label: cutAtCodePoint(picked[i].label, 60)
-        })
+        out.sources.push(source(picked[i], block))
       })
       return out
     } catch {

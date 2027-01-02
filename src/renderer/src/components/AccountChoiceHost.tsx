@@ -15,7 +15,14 @@ const DEFAULT_REFUSED_COPY = "Métis can't do this right now. Nothing was done."
  * shows what main published and echoes the card's ids with the account the person picked. `onNotice` carries the
  * outcome sentence to the command line the voice-action card already uses.
  */
-export function AccountChoiceHost({ onNotice }: { onNotice: (text: string) => void }): JSX.Element | null {
+export function AccountChoiceHost({
+  onNotice,
+  room
+}: {
+  onNotice: (text: string) => void
+  /** Where the card stands: the host of the minimized circle gives it space of its own. */
+  room: (card: JSX.Element) => JSX.Element
+}): JSX.Element | null {
   const [card, setCard] = useState<AccountChoiceCardState | null>(null)
 
   useEffect(() => {
@@ -59,7 +66,7 @@ export function AccountChoiceHost({ onNotice }: { onNotice: (text: string) => vo
   }, [])
 
   if (!card) return null
-  return (
+  return room(
     <AccountChoiceCard
       key={card.choiceId}
       card={card}

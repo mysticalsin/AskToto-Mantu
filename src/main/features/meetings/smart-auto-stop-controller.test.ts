@@ -70,6 +70,26 @@ describe('resolveLinkedCalendarWindow', () => {
   })
 })
 
+describe('a recording with no invite of its own', () => {
+  const at = (iso: string): number => Date.parse(iso)
+  const block = (attendees: number, online: boolean) => ({
+    subject: 'Block',
+    start: '2026-12-16T14:00:00Z',
+    end: '2026-12-16T14:30:00Z',
+    allDay: false,
+    online,
+    attendees
+  })
+
+  it('is not tied to a meeting that had already ended when it started', () => {
+    expect(resolveLinkedCalendarWindow([block(2, true)], at('2026-12-16T14:33:00Z'), at)).toBeNull()
+  })
+
+  it('is not tied to a block with nobody else and no call link', () => {
+    expect(resolveLinkedCalendarWindow([block(0, false)], at('2026-12-16T14:05:00Z'), at)).toBeNull()
+  })
+})
+
 describe('createSmartAutoStopController', () => {
   it('triggers continuous_silence_failsafe after silenceStopMinutes even when autoDetectCalls is false and window probe is null', async () => {
     let now = 1_000_000

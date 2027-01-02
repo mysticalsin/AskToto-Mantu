@@ -14,6 +14,7 @@ vi.mock('./logger', () => ({ auditLog: vi.fn() }))
 import {
   calendarActiveAttendees,
   calendarToday,
+  calendarTodayForAlert,
   calendarTodayForConnector,
   calendarUpcomingForCoach,
   safeTimeZone
@@ -204,14 +205,23 @@ describe('calendarUpcomingForCoach', () => {
     expect(events?.map((e) => e.subject)).toEqual(['Accepted', 'Organiser', 'Tentative', 'Unanswered'])
   })
 
-  it('the agenda read asks for neither field and returns the same shape', async () => {
-    const fetchMock = stubFetch({ value: [{ ...GRAPH_EVENT, isCancelled: true }] })
-    const result = await calendarToday('UTC')
+  it.each([
+    ['the agenda, the list in History and the circle', calendarToday],
+    ['the calendar tool', calendarTodayForConnector],
+    ['reminders', calendarTodayForAlert]
+  ])('a cancelled or declined event is no meeting of the day for %s', async (_who, read) => {
+    const fetchMock = stubFetch({
+      value: [
+        { ...GRAPH_EVENT, subject: 'Cancelled', isCancelled: true },
+        { ...GRAPH_EVENT, subject: 'Declined', responseStatus: { response: 'declined' } },
+        { ...GRAPH_EVENT, subject: 'Takes place', isCancelled: false, responseStatus: { response: 'accepted' } }
+      ]
+    })
+    const result = await read('UTC')
     const [url] = fetchMock.mock.calls[0] as unknown as [string]
-    const select = new URL(url).searchParams.get('$select') ?? ''
-    expect(select).not.toContain('isCancelled')
-    expect(select).not.toContain('responseStatus')
-    expect(result.events).toHaveLength(1)
+    const select = new URL(url).searchParams.get('$select')?.split(',')
+    expect(select).toEqual(expect.arrayContaining(['isCancelled', 'responseStatus']))
+    expect(result.events?.map((e) => e.subject)).toEqual(['Takes place'])
     expect(result.events?.[0]).not.toHaveProperty('isCancelled')
     expect(result.events?.[0]).not.toHaveProperty('responseStatus')
   })
@@ -228,6 +238,13 @@ describe('calendarUpcomingForCoach', () => {
     const { getGraphToken } = await import('./auth')
     vi.mocked(getGraphToken).mockResolvedValueOnce(null as never)
     expect(await calendarUpcomingForCoach(NOW)).toBeNull()
+  })
+
+  it('the agenda does not ask to reconnect when the token only could not be fetched', async () => {
+    getGraphTokenOutcome.mockResolvedValueOnce({ ok: false, reason: 'transient' })
+    const result = await calendarToday('UTC')
+    expect(result.ok).toBe(false)
+    expect(result.needsConsent).toBeUndefined()
   })
 
   it('the agenda still answers with the same event shape, without the sensitivity', async () => {

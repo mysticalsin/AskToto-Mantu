@@ -4,6 +4,8 @@
  * "- Deliverable | Owner: Name | Due: Date") and legacy/imported markdown ("(Owner)", "- Owner",
  * multi-line Q/A, French labels, and bare prose) without ever dropping text.
  */
+import { saysNothing } from '@shared/recap-nothing'
+import { stripCitations } from '@shared/recap-owner-evidence'
 
 export type RecapSectionKind = 'qa' | 'action' | 'tags' | 'default'
 
@@ -71,7 +73,8 @@ export function isHiddenRecapSection(heading: string): boolean {
 }
 
 /** Remove deprecated markdown sections (e.g. "## Notable quotes") while keeping all other sections untouched. */
-export function stripHiddenRecapSections(markdown: string): string {
+export function stripHiddenRecapSections(text: string): string {
+  const markdown = stripCitations(text)
   if (!markdown || !/^#{1,3}[ \t]+/m.test(markdown)) return markdown
   const matches = [...markdown.matchAll(/^(#{1,3})[ \t]+([^\n]+)$/gm)]
   if (matches.length === 0) return markdown
@@ -114,12 +117,7 @@ export function classifyRecapSection(heading: string): RecapSectionKind {
 }
 
 export function isEmptyRecapBody(body: string): boolean {
-  const cleaned = body
-    .trim()
-    .replace(/^[-*•]\s+/, '')
-    .replace(/\.$/, '')
-    .trim()
-  return /^(?:none|n\/a|aucun(?:e|s|es)?|neant|rien)$/i.test(foldHeading(cleaned))
+  return saysNothing(body.trim())
 }
 
 const UNRESOLVED_RE =
@@ -154,9 +152,10 @@ function splitSingleLineQa(line: string): ParsedQaItem | null {
     }
   }
 
-  // 2) Explicit Q: ... (separator) A: ... on one line
+  // 2) Explicit Q: ... (separator) A: ... on one line. The question starts at the first character that is not a
+  // blank, and cleanField takes off the blanks behind it: read any other way, a long run of blanks holds the window up.
   const inlineQa = stripped.match(
-    /^(?:\*\*)?(?:Q|Question)(?:\*\*)?\s*[:：]\s*(.+?)\s*(?:[—–-]\s*|\s+)(?:\*\*)?(?:A|R|Answer|Reponse|Réponse)(?:\*\*)?\s*[:：]\s*(.+)$/i
+    /^(?:\*\*)?(?:Q|Question)(?:\*\*)?\s*[:：]\s*(\S.*?)[—–\s-]\s*(?:\*\*)?(?:A|R|Answer|Reponse|Réponse)(?:\*\*)?\s*[:：]\s*(.+)$/i
   )
   if (inlineQa) {
     const question = cleanField(inlineQa[1])
@@ -348,7 +347,7 @@ export function parseActionItems(body: string): ParsedActionItem[] {
         }
         parsed.push({ task, owner, due, initialDone: false })
       }
-      if (parsed.length > 0) return parsed
+      if (parsed.length > 0) return parsed.filter((item) => !saysNothing(item.task))
     }
   }
   const lines = body
@@ -464,7 +463,52 @@ export function parseActionItems(body: string): ParsedActionItem[] {
     items.push({ task: cleanField(task), owner, due, initialDone })
   }
 
-  return items
+  return items.filter((item) => !saysNothing(item.task))
+}
+
+const ITEM_MARK_RE = /^(\s*(?:(?:[-*•]|\d+[.)])\s+)?)(\[[ xX✓]\](?=\s+\S))?/
+const FENCE_RE = /^\s*(?:[-*•]\s+)?(?:```|~~~)/
+
+function markItemLine(line: string, done: boolean): string {
+  return line.replace(ITEM_MARK_RE, (all, lead: string, box?: string) => {
+    if (!box) return done ? `${lead}[x] ` : all
+    return (box[1] !== ' ') === done ? all : `${lead}[${done ? 'x' : ' '}]`
+  })
+}
+
+/**
+ * Set the box of the n-th action item, counted across the action sections in the order they are written, as
+ * `parseActionItems` counts them. Every other character stays. A table row, or a missing item, changes nothing.
+ */
+export function setRecapActionDone(markdown: string, index: number, done: boolean): string {
+  const headings = [...markdown.matchAll(/^##[ \t]+([^\n]+)$/gm)]
+  let left = index
+  for (let i = 0; i < headings.length && left >= 0; i += 1) {
+    const match = headings[i]!
+    const raw = match[1]!.trim()
+    const colon = raw.search(/[:：]/)
+    if (classifyRecapSection((colon > 0 ? raw.slice(0, colon) : raw).trim()) !== 'action') continue
+    const start = match.index! + (colon > 0 ? match[0].search(/[:：]/) + 1 : match[0].length)
+    const end = headings[i + 1]?.index ?? markdown.length
+    const body = markdown.slice(start, end)
+    if (isEmptyRecapBody(body)) continue
+    if (containsMarkdownTable(body)) {
+      left -= parseActionItems(body).length
+      if (left < 0) return markdown
+      continue
+    }
+    const lines = body.split('\n')
+    let code = false
+    for (let j = 0; j < lines.length; j += 1) {
+      const fence = FENCE_RE.test(lines[j]!)
+      if (fence) code = !code
+      if (parseActionItems(lines[j]!).length === 0 || left-- > 0) continue
+      if (fence || code) return markdown // a box there would be part of the code
+      lines[j] = markItemLine(lines[j]!, done)
+      return markdown.slice(0, start) + lines.join('\n') + markdown.slice(end)
+    }
+  }
+  return markdown
 }
 
 export function parseTagsList(body: string): string[] {

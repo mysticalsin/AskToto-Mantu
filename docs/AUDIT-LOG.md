@@ -7,9 +7,29 @@ Métis keeps a security audit log separate from the diagnostic log: one JSON rec
 ## What a record carries
 
 Metadata only, never content: event type (`transcript.deleted`, `key.set`, `capture.screen`, …), a
-timestamp, the signed-in actor's email (security and data events), and event-specific metadata (file
-basename, provider id, counts). Transcript text, prompts, and key material are never written —
+timestamp, the signed-in actor's email (security and data events), and event-specific metadata (a meeting's
+date and time stamp, provider id, counts). Transcript text, prompts, and key material are never written —
 `auditLog`'s contract and the crash path's `redactSecrets` enforce it.
+
+## When a record is written
+
+A record is on the disk when the action goes on: sign-in, keys, settings, company rules, deleting, erasing,
+exporting, connections to other services, refused requests, crashes and everything else that is not on the
+short list below.
+
+The records the app writes over and over while somebody works first wait for the disk to answer one small
+question, a few milliseconds on a healthy disk. A disk can stop answering for seconds at any moment, and a
+write at that moment would stop the whole app with it. These are AI calls, screen readings, listing History
+and moving inside it, the memory's work in the background, the speaking key, and the app's notes about its
+own start and stalls. `MAY_WAIT` in `src/main/logger.ts` names each one; a name that is not on that list
+never waits on a healthy disk.
+
+While the disk hangs, so that a question of the app waits for a tenth of a second or more, every record
+waits in memory, in order and with the time it happened. They are written once it answers, after about five
+minutes without an answer, or when the app or the Windows session ends. An app that was itself busy for that
+long cannot tell the difference, so a record made right after that waits for one quick answer too.
+
+An app that is killed while records wait loses them; the chain below stays unbroken.
 
 ## Diagnostic events
 
@@ -53,8 +73,8 @@ policy, not a per-user setting a compromised session could shrink.
 actions — including the erasure itself — and destroying it on request would defeat its purpose as a
 control (and break the chain's evidentiary value). The balance with data-protection obligations:
 
-- Records are metadata-only; the identifying payload is limited to the actor email and file basenames
-  derived from meeting titles.
+- Records are metadata-only; the identifying payload is limited to the actor email and the date and time
+  stamps of meetings. Meeting titles and file names are not recorded.
 - Retention is bounded by the generation cap above — nothing is kept indefinitely.
 - A data-subject request that genuinely requires purging audit records is an operator action (delete
   the `logs/` directory), consciously outside the in-app erasure flow.

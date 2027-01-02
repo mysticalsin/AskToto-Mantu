@@ -30,15 +30,19 @@ type Snapshot = { live: boolean; visible: boolean; parked: boolean }
 
 export function createRevealTrace(opts: RevealTraceOptions): RevealTrace {
   const now = opts.now ?? (() => performance.now())
+  // Asked only while there is a window: a second start may come before the settings are ready to be read.
+  const layoutOf = (window: RevealWindow | null): OverlayLayout | undefined => {
+    try {
+      return window ? opts.layout() : undefined
+    } catch {
+      return undefined // layout is unavailable before settings load
+    }
+  }
   return {
     trace<T>(reason: RevealReason, reveal: () => T): T {
-      const before = snapshot(opts.window(), opts.parked())
-      let layout: OverlayLayout | undefined
-      try {
-        layout = opts.layout()
-      } catch {
-        /* layout is unavailable before settings load */
-      }
+      const window = opts.window()
+      const before = snapshot(window, opts.parked())
+      const layoutBefore = layoutOf(window)
       const startedAt = now()
       let thrown = false
       try {
@@ -47,14 +51,16 @@ export function createRevealTrace(opts: RevealTraceOptions): RevealTrace {
         thrown = true
         throw error
       } finally {
+        const ms = Math.max(0, now() - startedAt)
         const after = snapshot(opts.window(), opts.parked())
+        const layout = layoutBefore ?? layoutOf(opts.window())
         opts.audit('reveal', {
           reason,
           isVisible: before.visible,
           parked: before.parked,
           ...(layout !== undefined ? { layout } : {}),
           outcome: outcome(before, after, thrown),
-          ms: Math.max(0, now() - startedAt)
+          ms
         })
       }
     }

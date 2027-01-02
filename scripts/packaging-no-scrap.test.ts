@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { isExcludedSharpSourceFile } from './verify-packaged-sharp.mjs'
 
 const ROOT = join(__dirname, '..')
 
@@ -45,6 +46,21 @@ describe('Windows and Mac packaging exclude test files and scrap', () => {
     expect(stageScript).toContain('Thumbs\\.db')
     expect(stageScript).toContain('\\.DS_Store')
     expect(stageScript).toContain("name.toLowerCase() === 'readme.md'")
+  })
+
+  it('verify-packaged-sharp excludes the same TS declaration extensions as packaging configs', () => {
+    const declarationPatterns = REQUIRED_SCRAP_EXCLUSIONS.filter((pattern) => /!\*\*\/\*\.d\.[cm]?ts/.test(pattern))
+    expect(declarationPatterns).toEqual(["'!**/*.d.ts'", "'!**/*.d.mts'", "'!**/*.d.cts'"])
+    for (const pattern of declarationPatterns) {
+      const ext = pattern.slice("'!**/*".length, -1)
+      expect(isExcludedSharpSourceFile(`dist/index${ext}`), `expected ${ext} to be excluded`).toBe(true)
+    }
+    expect(isExcludedSharpSourceFile('src/sharp.cc')).toBe(true)
+    expect(isExcludedSharpSourceFile('binding.gyp')).toBe(true)
+    expect(isExcludedSharpSourceFile('src/common.h')).toBe(false)
+    expect(isExcludedSharpSourceFile('dist/index.cjs')).toBe(false)
+    expect(isExcludedSharpSourceFile('dist/index.mjs')).toBe(false)
+    expect(isExcludedSharpSourceFile('package.json')).toBe(false)
   })
 
   it('built out/ directory contains no test files, source maps, declarations, or OS scrap', () => {

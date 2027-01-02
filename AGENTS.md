@@ -72,20 +72,20 @@ verify official archive checksums and preserve the receipt. Do not replace the s
 | Purpose | Command |
 |---|---|
 | Type-check everything | `npm run typecheck` |
-| All tests (desktop + proxy + operator + mode-skills lock) | `npm test` |
+| All tests, after the check of the locked mode skills | `npm test` |
 | One test file | `npx vitest run path/to/file.test.ts` |
 | Dev app | `npm run dev` |
 | Production bundle (no installer) | `npm run build` |
 | Skipped-test audit | `npm run check:skips` |
 
-`scripts/docs/verify-commands.mjs` resolves each command below against the release commit (a script, file or config it names
-must exist there); it never runs them. The one-test-file example names a real test so it resolves.
+`scripts/docs/docs-links.test.ts` checks on every push that each script and file named in this page exists; it never runs
+them. The one-test-file example names a real test, so it is found.
 
-```bash verify-dry
+```bash
 npm ci
 npm run typecheck
 npm test
-npx vitest run scripts/docs/verify-commands.test.ts
+npx vitest run scripts/docs/docs-links.test.ts
 npm run dev
 npm run build
 npm run check:skips
@@ -95,7 +95,7 @@ npx tsc --noEmit -p tsconfig.tests.json
 gh run view
 ```
 
-Never run `dist*`, `release*`, `installers*`, `deploy:operator`, `migrate:operator` or `embed-cloudflare-key`
+Never run `dist*`, `release*`, `installers*`, `deploy:operator` or `migrate:operator`
 scripts unless the ticket explicitly authorizes it: they embed keys, sign binaries, deploy or migrate.
 Pushing a `v*` tag triggers the public release pipeline — never push tags.
 

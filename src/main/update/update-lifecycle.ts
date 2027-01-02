@@ -18,9 +18,11 @@ export type UpdateEvent =
       fromVersion: string
       toVersion: string
     }
-  | { type: 'helpers'; ok: boolean; helpers: UpdateLifecycleState['helpers']; rollbackUrl?: string }
+  | ({ type: 'helpers'; ok: boolean } & Pick<UpdateLifecycleState, 'helpers' | 'rollbackUrl' | 'channel'>)
 
 const CHECKABLE = new Set(['idle', 'current', 'error', 'verify-failed', 'install-failed', 'unknown-version'])
+// 'post-verify' is in neither set: the boot check still owns the receipt. That check has a time limit
+// (boot-reconcile.ts), and its failure ends in 'helpers-quarantined', which takes a newer version.
 const OFFERABLE = new Set(['idle', 'checking', 'current', 'error', 'available', 'available-deferred', 'verify-failed'])
 const DOWNLOADABLE = new Set([
   'idle',
@@ -31,6 +33,8 @@ const DOWNLOADABLE = new Set([
   'verify-failed',
   'current'
 ])
+// The boot receipt can be read slower than the first check is willing to wait (updater.ts).
+const BOOTABLE = new Set(['idle', 'checking', 'error'])
 const NOT_STAGEABLE = new Set(['installing', 'install-deferred', 'ready', 'verifying'])
 
 const withVersion = (state: UpdateLifecycleState): { version?: string } =>
@@ -43,6 +47,13 @@ export function transition(state: UpdateLifecycleState, event: UpdateEvent): Upd
     case 'check':
       return CHECKABLE.has(phase) ? { phase: 'checking' } : state
     case 'available':
+      // Quarantine is left only for a strictly newer release; while that waits, the rollback link stays.
+      if (phase === 'helpers-quarantined') {
+        if (!state.version || !isNewerVersion(event.version, state.version)) return state
+        return event.busy.length > 0
+          ? { ...state, deferred: [...event.busy] }
+          : { phase: 'available', version: event.version }
+      }
       if (!OFFERABLE.has(phase)) return state
       return event.busy.length > 0
         ? { phase: 'available-deferred', version: event.version, deferred: [...event.busy] }
@@ -66,7 +77,7 @@ export function transition(state: UpdateLifecycleState, event: UpdateEvent): Upd
     case 'error':
       return phase === 'checking' || phase === 'downloading' || phase === 'verifying' ? { phase: 'error' } : state
     case 'boot':
-      if (phase !== 'idle') return state
+      if (!BOOTABLE.has(phase)) return state
       return { phase: event.outcome, fromVersion: event.fromVersion, version: event.toVersion }
     case 'helpers': {
       if (phase !== 'post-verify') return state
@@ -77,7 +88,12 @@ export function transition(state: UpdateLifecycleState, event: UpdateEvent): Upd
       }
       return event.ok
         ? { phase: 'current', ...base }
-        : { phase: 'helpers-quarantined', ...base, ...(event.rollbackUrl ? { rollbackUrl: event.rollbackUrl } : {}) }
+        : {
+            phase: 'helpers-quarantined',
+            ...base,
+            ...(event.rollbackUrl ? { rollbackUrl: event.rollbackUrl } : {}),
+            ...(event.channel ? { channel: event.channel } : {})
+          }
     }
   }
 }
@@ -137,6 +153,10 @@ export interface InstallReceipt {
   fromVersion: string
   toVersion: string
   at: number
+  /** True once "Install and relaunch" handed over to the installer; only then is a missing install worth telling. */
+  started?: boolean
+  /** Set when `fromVersion` was running with quarantined helpers: the version its rollback link goes back to. */
+  quarantinedFrom?: string
 }
 
 /** What the first boot after an install tells us. */

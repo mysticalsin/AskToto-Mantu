@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   startIntelligencePass: vi.fn(() => ({ started: true })),
   runIntelligenceIndex: vi.fn(async () => ({ ran: true, queued: 1, recapped: 0 })),
   readBrainDashboard: vi.fn(async () => ({ dashboard: true })),
+  withDashboardExtras: vi.fn(async (_s: unknown, brain: object) => ({ ...brain, extras: true })),
   loadBrainEntityDisplayNames: vi.fn(async () => ({ names: ['Ada'] })),
   openIntelligenceWindow: vi.fn(() => ({ ok: true }) as { ok: boolean; error?: string }),
   requestBackfill: vi.fn(async () => ({ queued: 0, deferred: 0 })),
@@ -28,6 +29,9 @@ const mocks = vi.hoisted(() => ({
   readFieldProvenance: vi.fn(() => undefined as { state: string; value: unknown } | undefined),
   updateEntityField: vi.fn(async () => ({ ok: true }) as { ok: boolean; error?: string }),
   publishEntity: vi.fn(async () => {}),
+  publishRenamed: vi.fn(async () => {}),
+  publishRecords: vi.fn(async () => {}),
+  followRecords: vi.fn(async (..._args: unknown[]) => 0),
   dismissEntityField: vi.fn(async (..._args: unknown[]) => ({ ok: true }) as { ok: boolean; error?: string })
 }))
 
@@ -69,7 +73,17 @@ vi.mock('../brain/corrections', () => ({
   resolveEntitySlug: mocks.resolveEntitySlug
 }))
 vi.mock('../brain/field-dismiss', () => ({ dismissEntityField: mocks.dismissEntityField }))
-vi.mock('../brain/publish', () => ({ publishEntity: mocks.publishEntity, removeFromWiki: vi.fn() }))
+vi.mock('../brain/publish', () => ({ publishEntity: mocks.publishEntity, removeFromWiki: vi.fn(async () => true) }))
+vi.mock('../brain/foundation/follow', () => ({
+  followRecords: mocks.followRecords,
+  followOnce: vi.fn(),
+  removeTitlePages: vi.fn(),
+  removeDatedCopies: vi.fn()
+}))
+vi.mock('../brain/publish-correction', () => ({
+  publishRenamed: mocks.publishRenamed,
+  publishRecords: mocks.publishRecords
+}))
 vi.mock('../brain/attention', () => ({ computeAttention: mocks.computeAttention }))
 vi.mock('../intelligence', () => ({ openIntelligenceWindow: mocks.openIntelligenceWindow }))
 vi.mock('../brain/store', () => ({
@@ -100,6 +114,9 @@ vi.mock('../brain/intelligence-index', () => ({
   SIGN_IN_INDEX_COPY: 'Sign in to index.'
 }))
 vi.mock('../brain/brain-root', () => ({ brainDir: vi.fn(() => '/tmp/mock-brain') }))
+// Covered by its own tests; here only the wiring into brain:read matters.
+vi.mock('../brain/alias-map-load', () => ({ loadAliasMap: async () => mocks.readAliasMap() }))
+vi.mock('../brain/dashboard-extras', () => ({ withDashboardExtras: mocks.withDashboardExtras }))
 vi.mock('../brain/okf-daily-organizer', () => ({
   readOkfState: vi.fn(() => ({ lastRunDate: null, lastRunAt: null, lastSummary: null }))
 }))
@@ -113,6 +130,14 @@ vi.mock('../brain/deterministic-extraction', () => ({
 
 import { registerBrainIpc } from './brain-ipc'
 import { loadMeetingExtraction } from '../brain/store'
+import { settleCommitment } from '../brain/ingest'
+import {
+  mergeEntities,
+  readCorrectionsJournal,
+  rejectCommitment,
+  renameEntity,
+  unmergeEntities
+} from '../brain/corrections'
 import { mainLog } from '../logger'
 
 type Handler = (event: IpcMainInvokeEvent, raw?: unknown) => Promise<unknown> | unknown
@@ -124,7 +149,11 @@ const READER_CHANNELS = [
   'brain:okfForceOrganize',
   'brain:okfStatus',
   IPC.brainRead,
-  IPC.brainFieldDecision
+  IPC.brainFieldDecision,
+  IPC.brainOpenSource,
+  'brain:companyMerge',
+  'brain:companyKeepApart',
+  'brain:companyUndo'
 ]
 const MAIN_WINDOW_CHANNELS = [
   IPC.brainOpenDashboard,
@@ -245,6 +274,12 @@ describe('brain IPC auth gates', () => {
 })
 
 describe('brain IPC behaviour kept from the entry point', () => {
+  it('adds the unread meetings and company suggestions to what brain:read returns', async () => {
+    const { handler } = setup()
+    expect(await handler(IPC.brainRead)(event)).toEqual({ dashboard: true, extras: true })
+    expect(mocks.withDashboardExtras).toHaveBeenCalledWith(settings, { dashboard: true })
+  })
+
   it('resolves the deal through the alias map and audits a recorded outcome', async () => {
     const { handler } = setup()
     const result = await handler(IPC.brainSetDealOutcome)(event, { dealSlug: 'Big Deal', outcome: 'won' })
@@ -588,6 +623,72 @@ describe('brain IPC behaviour kept from the entry point', () => {
     const result = await handler(IPC.brainOpenDashboard)(event)
     expect(result).toEqual({ ok: false, error: 'Mantu Intelligence is missing' })
     expect(mocks.requestBackfill).not.toHaveBeenCalled()
+  })
+})
+
+describe('brain IPC: published pages follow a correction', () => {
+  const published = (): unknown[] => (mocks.publishRecords.mock.calls as unknown[][]).map((c) => c[1])
+
+  it('publishes the deal page after an outcome and after a decision', async () => {
+    const { handler } = setup()
+    await handler(IPC.brainSetDealOutcome)(event, { dealSlug: 'acme', outcome: 'won' })
+    await handler(IPC.brainSetDealDecision)(event, { dealSlug: 'globex', decision: null })
+    expect(published()).toEqual([[['deal', 'resolved-acme']], [['deal', 'resolved-globex']]])
+  })
+
+  it('publishes the person and deal pages after a rejected promise', async () => {
+    vi.mocked(rejectCommitment).mockResolvedValueOnce({ ok: true })
+    const { handler } = setup()
+    await handler(IPC.brainCommitmentReject)(event, { personSlug: 'quentin-vale', dealSlug: 'acme', text: 'send it' })
+    expect(published()).toEqual([
+      [
+        ['person', 'quentin-vale'],
+        ['deal', 'acme']
+      ]
+    ])
+  })
+
+  it('publishes the deal and the changed people after a settle, and keeps their ids from the renderer', async () => {
+    vi.mocked(settleCommitment).mockResolvedValueOnce({ ok: true, people: ['quentin-vale'] })
+    const { handler } = setup()
+    const answer = await handler(IPC.brainCommitmentSettle)(event, { deal: 'acme', text: 'send it', status: 'kept' })
+    expect(answer).toEqual({ ok: true })
+    expect(published()).toEqual([
+      [
+        ['deal', 'resolved-acme'],
+        ['person', 'quentin-vale']
+      ]
+    ])
+    expect(mocks.followRecords.mock.calls).toEqual([
+      ['/tmp/mock-brain', { write: false, changed: ['deal:resolved-acme', 'person:quentin-vale'] }]
+    ])
+  })
+
+  it('publishes around the records after a rename, a merge and an unmerge', async () => {
+    vi.mocked(renameEntity).mockResolvedValueOnce({ ok: true })
+    vi.mocked(mergeEntities).mockResolvedValueOnce({ ok: true, seq: 1 })
+    vi.mocked(unmergeEntities).mockResolvedValueOnce({ ok: true })
+    vi.mocked(readCorrectionsJournal).mockReturnValueOnce([
+      { seq: 1, kind: 'entity_merge', payload: { kind: 'person', fromId: 'q-vale', intoId: 'quentin-vale' } }
+    ] as unknown as ReturnType<typeof readCorrectionsJournal>)
+    const { handler } = setup()
+    await handler(IPC.brainEntityRename)(event, { kind: 'account', id: 'acme', newName: 'Borealis' })
+    await handler(IPC.brainEntityMerge)(event, { kind: 'person', fromId: 'q-vale', intoId: 'quentin-vale' })
+    await handler(IPC.brainEntityUnmerge)(event, { targetSeq: 1 })
+    expect(mocks.publishRenamed.mock.calls).toEqual([
+      [settings, 'account', ['acme']],
+      [settings, 'person', ['quentin-vale', 'q-vale']],
+      [settings, 'person', ['q-vale', 'quentin-vale']]
+    ])
+    // A name also stands on other records' readable pages, so every one of them follows.
+    const every = ['/tmp/mock-brain', { write: false }]
+    expect(mocks.followRecords.mock.calls).toEqual([every, every, every])
+  })
+
+  it('still reports a saved change when its page cannot be written', async () => {
+    mocks.publishRecords.mockRejectedValueOnce(new Error('disk'))
+    const { handler } = setup()
+    expect(await handler(IPC.brainSetDealOutcome)(event, { dealSlug: 'acme', outcome: 'won' })).toEqual({ ok: true })
   })
 })
 

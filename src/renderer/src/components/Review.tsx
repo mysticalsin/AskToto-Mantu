@@ -19,15 +19,15 @@ import {
   Lock,
   PhoneCall
 } from 'lucide-react'
-import type { TranscriptLine, MeetingSummary, McpConnection, RecapExport } from '@shared/ipc'
-import type { RecapStatus } from '@shared/recap-status'
+import type { TranscriptLine, McpConnection, RecapExport } from '@shared/ipc'
+import { RECAP_MAX_CHARS, type RecapStatus } from '@shared/recap-status'
 import type { AnswerState } from '../state'
 import type { NavigationGuardService } from '../lib/navigation-guard'
 import { isNonSpeechLine } from '@shared/transcript-filter'
 import { reviewDurationSeconds } from '@shared/meeting-duration'
 import { reviewSpeakerLabel } from '@shared/speaker-summary'
 import { Markdown } from './Markdown'
-import { Chip, TextButton, Spinner } from './ui'
+import { Chip, FOCUS_AT_END, TextButton } from './ui'
 import { FollowupFooter } from './FollowupFooter'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import { ReviewEntityStrip } from './ReviewEntityStrip'
@@ -41,12 +41,23 @@ import {
   friendlyDate,
   meetingTime
 } from './review/review-format'
-import { ReviewTranscript } from './review/ReviewTranscript'
-import { useCarefulPass } from './review/useCarefulPass'
-import { disregardHandler, emptyMeeting, NOTHING_TO_SAVE_OR_GENERATE } from './review/empty-meeting'
+import { PassageNotFound, ReviewTranscript, reviewFiles } from './review/ReviewTranscript'
+import {
+  draftWithFileOwners,
+  meetingName,
+  savedLinesChanged,
+  useOwedRecap,
+  useRecentMeetings,
+  useReviewLines
+} from './review/useReviewLines'
+import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
+import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
 import { ReviewHeader } from './review/ReviewHeader'
+import { LastQuestion, SECTION_LABEL, type AskedQuestion } from './review/LastQuestion'
+import { SaveFailedNotice } from './review/save-failed'
 import { EmailRecapButton, EmailRecapStatus, useEmailRecap, useMailDraft } from './review/EmailRecap'
+import { followupMailFields } from './review/recap-email'
 import {
   crmPushDone,
   crmPushKey,
@@ -82,7 +93,7 @@ export {
 import {
   INCOMPLETE_RECAP_COPY,
   RecapBody,
-  applyInlineRecapTags,
+  applyInlineRecapChange,
   coldCallHasPeopleToFollowUp,
   displayedRecapText,
   saveStatusLine
@@ -100,10 +111,6 @@ const NOTES_FIELD_CLASS = [
   'scroll-thin no-drag focus-ring w-full resize-y rounded-xl border border-[var(--color-hair-soft)]',
   'bg-white/[0.02] p-3 text-[13px] leading-relaxed text-[color:var(--color-ink)]'
 ].join(' ')
-const SECTION_LABEL = [
-  'mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide',
-  'text-[color:var(--color-ink-3)]'
-].join(' ')
 const EMPTY_NOTE = 'm-0 text-[13px] text-[color:var(--color-ink-2)]'
 
 /**
@@ -117,6 +124,7 @@ export const Review = memo(function Review({
   mode = 'general',
   recap,
   recapStatus,
+  lastQuestion,
   lines: liveLines,
   savedPath,
   saveError,
@@ -161,6 +169,7 @@ export const Review = memo(function Review({
   recap: AnswerState | null
   /** Durable generation outcome read from the meeting file. Absent means legacy/unspecified. */
   recapStatus?: RecapStatus
+  lastQuestion?: AskedQuestion | null
   lines: TranscriptLine[]
   savedPath: string | null
   saveError: string | null
@@ -202,10 +211,10 @@ export const Review = memo(function Review({
   winsToggle?: { on: boolean; onToggle: (on: boolean) => void }
   /** Replay the recap generation after a failure (transient Dust/rate-limit blip) — without this the
    *  only recovery was "New meeting", which discards the whole saved session. */
-  onRetryRecap?: () => void
+  onRetryRecap?: (better?: TranscriptLine[]) => void
   /** Retroactively generate a recap for a past meeting that was saved/imported without one. Only
    *  rendered as a button when isPastMeeting && the recap is empty. */
-  onGenerateRecap?: () => void
+  onGenerateRecap?: (better?: TranscriptLine[]) => void
   /** Named MCP connections. Polo (kind bidstack) gates Push to CRM. Another writable
    *  connection gates Book next steps. Read-only connections are not push targets. */
   mcpConnections?: McpConnection[]
@@ -215,7 +224,7 @@ export const Review = memo(function Review({
   isPastMeeting?: boolean
   /** Called with the new recap markdown after a successful in-place edit save, so the owner (App) can keep
    *  its own copy (used by Resume + follow-up generation) consistent without a disk re-read. */
-  onRecapSaved?: (recap: string) => void
+  onRecapSaved?: (recap: string, edited?: boolean) => void
   /** App-owned same-file ordering boundary. Status is intentionally omitted for manual edits. */
   onUpdateRecap?: (file: string, recap: string) => Promise<{ ok: boolean; error?: string }>
   navigationGuard: NavigationGuardService
@@ -238,7 +247,9 @@ export const Review = memo(function Review({
   coach?: ReviewCoachInput
 }): JSX.Element {
   const askToConfirm = useConfirm()
-  const { note: carefulNote, lines } = useCarefulPass(savedPath, liveLines) // quiet "Improving transcript..." and the better lines
+  const [editingRecap, setEditingRecap] = useState(false)
+  const reviewed = useReviewLines(savedPath, liveLines, editingRecap, recap)
+  const { note: carefulNote, lines, better, savedRecap, savedName } = reviewed
   const [copied, flashCopied] = useFlash(1500)
   const [notesCopied, flashNotesCopied] = useFlash(1500)
   const [jsonCopied, flashJsonCopied] = useFlash(1500)
@@ -283,13 +294,11 @@ export const Review = memo(function Review({
     }
   }
   const toggleConfidential = (): Promise<void> => changeConfidential(!confidentialFlag)
-  // Frozen at mount: by the time Review shows, the meeting has ENDED, so its duration is a constant.
-  // A ticking wall-clock here made the Duration chip keep growing after Stop whenever a session ended
-  // with ≤1 transcript line (the wall-clock fallback below) — a stopped meeting must never keep counting.
+  // Frozen at mount: the meeting has ENDED, and a ticking clock made the Duration chip keep growing after Stop
+  // for a session with ≤1 transcript line (the wall-clock fallback below).
   const endedAtRef = useRef(Date.now())
-  const [recentMeetings, setRecentMeetings] = useState<MeetingSummary[]>([])
-  // Focus anchor for the Summary section — Retry summary moves focus here first, since the button it's
-  // clicked on unmounts the instant retry starts (recap.error clears), which would otherwise drop focus to <body>.
+  const recentMeetings = useRecentMeetings(savedPath)
+  // Focus anchor: Retry summary moves focus here first, since its button unmounts and would drop focus to <body>.
   const summaryRef = useRef<HTMLElement>(null)
 
   // ── Editable recap (past meetings only) ──────────────────────────────────
@@ -299,7 +308,6 @@ export const Review = memo(function Review({
   // no longer matches the prop (see displayedRecapText). `recapText` is the single value every consumer
   // below (Markdown render, Copy Summary, Export JSON/PDF, CRM payload) reads, so an edit reflects
   // everywhere at once.
-  const [editingRecap, setEditingRecap] = useState(false)
   const [recapDraft, setRecapDraft] = useState('')
   const [recapSaving, setRecapSaving] = useState(false)
   const [recapEditError, setRecapEditError] = useState<string | null>(null)
@@ -325,9 +333,12 @@ export const Review = memo(function Review({
   useEffect(() => {
     savedPathRef.current = savedPath
   }, [savedPath])
-  const recapText = displayedRecapText(editedRecap, recap?.text)
+  const shownRecap = displayedRecapText(editedRecap, recap?.text, isPastMeeting ? undefined : lines)
+  const recapText = withSavedOwners(shownRecap, savedRecap) // owners the file gained once the voices were named
   const hasSummary = recapText.trim().length > 0
+  const named = meetingName(meetingMeta, savedName, recapText, startedAt) // for what is sent or exported
   const noSpeech = !emptyMeeting.canGenerate(lines)
+  const emptyWhy = useEmptyReason(finishingTranscript, isPastMeeting, !!savedPath)
   const coldCallShowsEmpty =
     modeBlockSelected(mode, 'cold-call') &&
     !!coldCall &&
@@ -337,26 +348,39 @@ export const Review = memo(function Review({
     !coldCall.coaching?.streaming
   const announcement = useRecapAnnouncement(!!recap?.streaming, recapText, !!recap?.error)
 
-  const canEditRecap = Boolean(savedPath) && !recap?.streaming && !recap?.error && !recapSaving
-  const handleTagsChange = (nextTags: string[]): void =>
-    applyInlineRecapTags({
+  const recapBaseRef = useRef('') // the summary as the editor opened it: owners may be gained while it is open
+  const owed = useOwedRecap(
+    savedPath,
+    isPastMeeting && onOpenPastMeeting,
+    recapText,
+    recap?.text,
+    setEditedRecap,
+    onRecapSaved,
+    (change) => {
+      recapBaseRef.current = change(recapBaseRef.current)
+      setRecapDraft(change)
+    }
+  )
+  const canEditRecap = Boolean(savedPath) && !recap?.streaming && !recap?.error && !recapSaving && !owed
+  const changeRecap = (change: (text: string) => string): void =>
+    applyInlineRecapChange({
       savedPath,
       savedPathRef,
       recapSaving,
       recapText,
       recapBase: recap?.text ?? '',
       prevEdited: editedRecap,
-      nextTags,
+      change,
       setEditedRecap,
       setRecapEditError,
       onUpdateRecap,
       onRecapSaved
     })
-  const recapDirty = editingRecap && recapDraft !== recapText
+  const recapDirty = editingRecap && keepGainedOwners(recapDraft, recapBaseRef.current, recapText) !== recapText
   const startEditRecap = (): void => {
     recapEditIdentityRef.current.session += 1
     recapEditIdentityRef.current.draftRevision = 0
-    setRecapDraft(recapText)
+    setRecapDraft((recapBaseRef.current = recapText))
     setRecapEditError(null)
     setEditingRecap(true)
   }
@@ -366,8 +390,7 @@ export const Review = memo(function Review({
     setEditingRecap(false)
     setRecapEditError(null)
   }
-  // Esc with unsaved changes asks first (Q07, D4-22), through the same "Save recap changes?" sheet as leaving
-  // the screen. The Cancel button stays a deliberate discard: pressing it already says "throw this away".
+  // Esc with unsaved changes asks first (Q07, D4-22), as leaving the screen does. The Cancel button stays a discard.
   const requestCancelEditRecap = async (): Promise<void> => {
     if (!recapDirty) {
       cancelEditRecap()
@@ -379,8 +402,7 @@ export const Review = memo(function Review({
     recapEditIdentityRef.current.draftRevision += 1
     setRecapDraft(draft)
   }
-  // The dialog may retain this render's save callback while the user edits or reopens the editor.
-  // Keep its draft and identity together; an older callback must not borrow the new edit's identity.
+  // A dialog may keep this render's save callback while the editor changes: its draft and identity stay together.
   const recapEditSnapshot = { ...recapEditIdentityRef.current }
   const saveRecap = async (): Promise<boolean> => {
     if (
@@ -394,12 +416,12 @@ export const Review = memo(function Review({
     const forPath = savedPath
     const submittedSession = recapEditSnapshot.session
     const submittedDraftRevision = recapEditSnapshot.draftRevision
-    const submittedDraft = recapDraft
-    const submittedText = submittedDraft.trim()
     setRecapSaving(true)
     setRecapEditError(null)
     try {
       const file = savedPath.split(/[/\\]/).pop() ?? savedPath
+      const submittedDraft = await draftWithFileOwners(file, recapDraft, recapBaseRef.current, recapText)
+      const submittedText = submittedDraft.trim()
       const r = await (onUpdateRecap
         ? onUpdateRecap(file, submittedDraft)
         : window.toto.recallUpdateRecap(file, submittedDraft))
@@ -407,9 +429,9 @@ export const Review = memo(function Review({
       // while it was in flight, drop the result rather than paint meeting A's edit onto meeting B.
       if (savedPathRef.current !== forPath) return false
       if (r.ok) {
-        // Store the trimmed value so the in-place copy matches exactly what a disk re-read would return
-        // (updateMeetingRecap + recallRead both trim the recap section).
-        setEditedRecap({ base: recap?.text ?? '', text: submittedText })
+        // Trimmed, as a disk re-read returns it (updateMeetingRecap + recallRead both trim the recap section).
+        setEditedRecap({ base: recap?.text ?? '', text: (recapBaseRef.current = submittedText) })
+        savedLinesChanged.notify() // read again: an earlier read must not put back an owner this edit removed
         onRecapSaved?.(submittedText)
         const editIsUnchanged =
           recapEditIdentityRef.current.session === submittedSession &&
@@ -455,22 +477,7 @@ export const Review = memo(function Review({
     return true
   }
 
-  const disregard = disregardHandler(navigationGuard, lines.length, onDiscard, savedPath)
-  useEffect(() => {
-    // Keyed on savedPath (not just mount): the meeting's own async save lands AFTER this screen mounts,
-    // so a mount-only fetch never includes the meeting you just finished. Re-fetch when the save resolves.
-    let cancelled = false
-    window.toto
-      .recallList()
-      .then((list) => {
-        if (!cancelled) setRecentMeetings(list.slice(0, 20))
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [savedPath])
-
+  const disregard = disregardHandler(navigationGuard, lines.length, onDiscard, savedPath, emptyWhy)
   // Drop non-speech captions ("[BELL RINGS]", "(applause)"…) from the displayed/copied transcript. New
   // meetings never carry them (filtered at capture), but meetings saved by older builds still might.
   const speechLines = useMemo(() => lines.filter((l) => !isNonSpeechLine(l.text)), [lines])
@@ -537,7 +544,7 @@ export const Review = memo(function Review({
 
   // Editable follow-up draft: seeded from the streaming followupDraft.text until the user edits it, so
   // their edits never get clobbered by a late token — a fresh draft (new id) re-arms seeding.
-  const outlookDraftSubject = meetingMeta?.title ? `Follow-up: ${meetingMeta.title}` : 'Follow-up'
+  const outlookDraftSubject = named.title ? `Follow-up: ${named.title}` : 'Follow-up'
   // startedAt is stable when a live meeting's savedPath arrives later; a regeneration id is not identity.
   const outlookDraftMeeting = startedAt
     ? `started:${startedAt}`
@@ -550,7 +557,7 @@ export const Review = memo(function Review({
   const [followupCopied, flashFollowupCopied] = useFlash(1500)
   const [outlookDraftLocalError, setOutlookDraftLocalError] = useState<string | null>(null)
   const outlookDraftIntentSnapshot = useMemo(
-    () => outlookDraftIntent(outlookDraftMeeting, { subject: outlookDraftSubject, body: followupText }),
+    () => outlookDraftIntent(outlookDraftMeeting, followupMailFields(followupText, outlookDraftSubject)),
     [outlookDraftMeeting, outlookDraftSubject, followupText]
   )
   const outlookDraftSession = useSyncExternalStore(
@@ -569,13 +576,13 @@ export const Review = memo(function Review({
   useEffect(() => {
     if (followupDraft?.text != null && !followupEdited) {
       const next = followupDraft.text
-      const nextIntent = outlookDraftIntent(outlookDraftMeeting, { subject: outlookDraftSubject, body: next })
+      const nextIntent = outlookDraftIntent(outlookDraftMeeting, followupMailFields(next, outlookDraftSubject))
       if (outlookDraftLifecycle.select(nextIntent)) setOutlookDraftLocalError(null)
       setFollowupText(next)
     }
   }, [followupDraft?.text, followupEdited, outlookDraftMeeting, outlookDraftSubject, outlookDraftLifecycle])
 
-  const emailRecap = useEmailRecap(recapText, meetingMeta, startedAt, !!recap?.streaming)
+  const emailRecap = useEmailRecap(recapText, named, startedAt, !!recap?.streaming)
   const followupMail = useMailDraft()
   const [outlook, setOutlook] = useState<{ signedIn: boolean; canDraft: boolean } | null>(null)
   const [outlookNeedsSignIn, setOutlookNeedsSignIn] = useState(false)
@@ -621,14 +628,7 @@ export const Review = memo(function Review({
     }
   }, [crmTools, pushTool])
 
-  const crmPayload: CrmPayload = useMemo(
-    () => ({
-      title: meetingMeta?.title || 'Untitled meeting',
-      date: meetingMeta?.date || new Date(startedAt ?? Date.now()).toISOString(),
-      summary: recapText
-    }),
-    [meetingMeta?.title, meetingMeta?.date, recapText, startedAt]
-  )
+  const crmPayload: CrmPayload = { title: named.title || 'Untitled meeting', date: named.stamp, summary: recapText }
   // MQA-092: fold this meeting's DURABLE marker into the session memory the moment it is known. The Set
   // alone only survives until the app quits, and the push panel has no other recollection — reopen the
   // meeting tomorrow and the chip is armed again over a record the CRM already holds.
@@ -642,7 +642,8 @@ export const Review = memo(function Review({
   // ...and stamp a push that beat the meeting's own autosave, once the file finally exists. Guarded on
   // the fingerprint matching THIS payload, so a marker can never land on a different meeting's file.
   const activeCrmId = activeCrmConn?.id
-  const crmPayloadKey = crmPushKey(crmPayload, activeCrmId)
+  const pushRecord = { summary: recapText, startedAt }
+  const crmPayloadKey = crmPushKey(pushRecord, activeCrmId)
   useEffect(() => {
     if (!savedPath || pendingCrmMarker !== crmPayloadKey) return
     pendingCrmMarker = null
@@ -650,7 +651,7 @@ export const Review = memo(function Review({
   }, [savedPath, crmPayloadKey])
   // Not just `pushState.phase === 'sent'`: that memory dies with the component, and this meeting may have
   // been pushed earlier in the session — or in an earlier session (see pushedCrmPayloads / crm_pushed).
-  const crmPushed = crmPushDone(pushState.phase, crmPayload, activeCrmId)
+  const crmPushed = crmPushDone(pushState.phase, pushRecord, activeCrmId)
 
   const sendToCrm = async (): Promise<void> => {
     if (pushState.phase === 'sending') return
@@ -680,14 +681,14 @@ export const Review = memo(function Review({
       return
     }
     if (r.ok) {
-      markCrmPushed(payload, connectionId)
+      markCrmPushed(pushRecord, connectionId)
       setPushState({ phase: 'sent', error: null })
       // Durable half. Best-effort on purpose: the push itself already succeeded, and failing to write a
       // dedupe marker must never be reported as a failed push — the session memory above still covers
       // this run. `file` is captured before the await for the same reason payload is; with no file yet
       // (a live meeting whose autosave is still retrying) the marker is parked for the effect above.
-      if (file) void window.toto.recallSetCrmPushed(file, crmPushKey(payload, connectionId)).catch(() => {})
-      else pendingCrmMarker = crmPushKey(payload, connectionId)
+      if (file) void window.toto.recallSetCrmPushed(file, crmPushKey(pushRecord, connectionId)).catch(() => {})
+      else pendingCrmMarker = crmPushKey(pushRecord, connectionId)
     } else {
       setPushState({ phase: 'error', error: r.error || 'Push failed.' })
     }
@@ -769,11 +770,7 @@ export const Review = memo(function Review({
   }, [recapText, nextStepsOpen, nextStepsLoading, nextStepsSource, recap?.streaming])
 
   const nextStepDescription = (item: RecapExport['actionItems'][number]): string => {
-    const lines = [
-      item.text,
-      '',
-      `From meeting: ${meetingMeta?.title || 'Untitled meeting'} (${meetingMeta?.date || new Date(startedAt ?? Date.now()).toISOString()})`
-    ]
+    const lines = [item.text, '', `From meeting: ${named.title || 'Untitled meeting'} (${named.stamp})`]
     if (item.owner) lines.push(`Owner: ${item.owner}`)
     if (item.dueDateText) lines.push(`Mentioned due: ${item.dueDateText}`)
     return lines.join('\n')
@@ -826,7 +823,7 @@ export const Review = memo(function Review({
         if (!tool) continue
         const args = nextStepArgs(item, i, conn.id)
         const key = `${i}:${conn.id}`
-        if (nextStepPushed(stepStatus[key]?.phase ?? 'idle', conn.id, args)) continue
+        if (nextStepPushed(stepStatus[key]?.phase ?? 'idle', conn.id, args, startedAt)) continue
         setStepStatus((s) => ({ ...s, [key]: { phase: 'sending', error: null } }))
         let r: Awaited<ReturnType<typeof window.toto.mcpPush>>
         try {
@@ -842,14 +839,14 @@ export const Review = memo(function Review({
           continue
         }
         if (r.ok) {
-          markNextStepPushed(conn.id, args)
+          markNextStepPushed(conn.id, args, startedAt)
           // Durable half (Q07, D4-6): the task exists, so recording it is best-effort and never a push failure.
           if (savedPath) {
             void window.toto
               .recallSetPushMarker(
                 savedPath.split(/[/\\]/).pop() || savedPath,
                 'next_steps_pushed',
-                nextStepPushKey(conn.id, args)
+                nextStepPushKey(conn.id, args, startedAt)
               )
               .catch(() => {})
           }
@@ -863,7 +860,7 @@ export const Review = memo(function Review({
 
   const copyFollowup = (): void => {
     navigator.clipboard
-      .writeText(followupText)
+      .writeText(followupMailFields(followupText, outlookDraftSubject).body)
       .then(() => {
         flashFollowupCopied()
       })
@@ -905,7 +902,7 @@ export const Review = memo(function Review({
       setOutlookDraftLocalError(
         outlook?.signedIn
           ? 'Outlook draft permission is not granted. Métis will not send mail. Use Open in Mail.'
-          : 'Connect Outlook in Settings → Calendar. Métis will not send mail.'
+          : 'Connect Outlook in Settings → Meetings. Métis will not send mail.'
       )
       return
     }
@@ -936,6 +933,7 @@ export const Review = memo(function Review({
         speechLines={speechLines}
         talkLines={lines.filter((l) => !isNonSpeechLine(l.text))}
         isPastMeeting={!!isPastMeeting}
+        startedAt={startedAt}
         carefulNote={carefulNote}
         onClose={
           onDone
@@ -947,16 +945,12 @@ export const Review = memo(function Review({
             : undefined
         }
       />
-
       {saveError && !savedPath && (
-        <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2 text-[12px] text-[var(--color-danger)]">
-          <div>Couldn't save the transcript: {saveError}</div>
-          {(() => {
-            if (saveAttempts === undefined || maxSaveAttempts === undefined) return null
-            const status = saveStatusLine(saveAttempts, maxSaveAttempts, saveGaveUp ?? false)
-            return status ? <div className="mt-1 text-[11px] opacity-80">{status}</div> : null
-          })()}
-        </div>
+        <SaveFailedNotice
+          reason={saveError}
+          status={saveStatusLine(saveAttempts ?? 0, maxSaveAttempts ?? 0, saveGaveUp ?? false)}
+          onSave={onSave}
+        />
       )}
       {savedPath && !meetingMeta && (
         <button
@@ -966,9 +960,7 @@ export const Review = memo(function Review({
           className="no-drag focus-ring flex items-center gap-2 rounded-xl border border-[var(--color-success)]/30 bg-[var(--color-success)]/10 px-3 py-2 text-left text-[12px] hover:bg-[var(--color-success)]/16"
         >
           <FolderOpen size={14} className="text-[var(--color-success)]" />
-          <span className="flex-1 text-[color:var(--color-ink-2)]">
-            Saved to your meetings folder for Dust follow-up.
-          </span>
+          <span className="flex-1 text-[color:var(--color-ink-2)]">Saved to your meetings folder.</span>
           <span className="font-medium text-[var(--color-success)]">Open</span>
         </button>
       )}
@@ -1027,10 +1019,11 @@ export const Review = memo(function Review({
       {/* Entities in this meeting (Task MI-3) — the moment-of-truth correction strip. Renders nothing
           until the meeting's extraction lands (and never when the brain is off), so it can't shift the
           layout for anyone else; dismissible; blocks no other Review interaction. */}
-      <ReviewEntityStrip file={savedPath} />
+      <ReviewEntityStrip file={confidentialFlag ? null : savedPath} title={named.title} />
 
       {/* 90-SECOND DEBRIEF: live reviews only, never for a summary-only meeting (no transcript to attach it to). */}
       {savedPath && !meetingMeta && !summaryOnly && <ReviewDebrief key={savedPath} savedPath={savedPath} />}
+      {lastQuestion && <LastQuestion asked={lastQuestion} />}
       <section ref={summaryRef} tabIndex={-1} data-review-summary="">
         <div className={SECTION_LABEL}>
           <ListTree size={12} /> Summary
@@ -1041,16 +1034,16 @@ export const Review = memo(function Review({
           </p>
         ) : null}
         {exportError && <div className="mb-1.5 text-[11px] text-[var(--color-danger)]">{exportError}</div>}
-        {recapStatus === 'incomplete' && (
+        {(owed || recapStatus === 'incomplete') && (
           <div className="mb-2 rounded-lg border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2.5 py-2 text-[12px] text-[color:var(--color-ink-2)]">
-            {INCOMPLETE_RECAP_COPY}
+            {owed ?? INCOMPLETE_RECAP_COPY}
           </div>
         )}
         {editingRecap ? (
           <div className="flex flex-col gap-2">
             <textarea
               value={recapDraft}
-              autoFocus
+              {...FOCUS_AT_END}
               onChange={(e) => handleRecapDraftChange(e.target.value)}
               onKeyDown={(e) => {
                 // Escape cancels; stopPropagation keeps it from bubbling to App's global Escape handler
@@ -1066,7 +1059,7 @@ export const Review = memo(function Review({
                 }
               }}
               rows={14}
-              maxLength={20000}
+              maxLength={RECAP_MAX_CHARS}
               spellCheck={false}
               aria-label="Edit meeting notes"
               className={NOTES_FIELD_CLASS}
@@ -1103,7 +1096,7 @@ export const Review = memo(function Review({
                   icon={RotateCcw}
                   onClick={() => {
                     summaryRef.current?.focus()
-                    onRetryRecap?.()
+                    onRetryRecap?.(better)
                   }}
                 >
                   Retry summary
@@ -1118,13 +1111,12 @@ export const Review = memo(function Review({
               mode={mode}
               editable={canEditRecap}
               onDoubleClickEdit={canEditRecap ? startEditRecap : undefined}
-              onTagsChange={canEditRecap ? handleTagsChange : undefined}
+              onChange={canEditRecap ? changeRecap : undefined}
             />
             {recapEditError && <div className="text-[11px] text-[var(--color-danger)]">{recapEditError}</div>}
           </div>
-        ) : recap?.streaming ? (
-          // A past meeting's retroactive "Generate recap" (or a just-finished import) is in flight —
-          // recap here is recapGen's live streaming answer, not the static (still-empty) saved recap.
+        ) : recap?.streaming || owed ? (
+          // Being written: a "Generate recap", an import, or the summary of a meeting left while it ran.
           <AgentStatus kind="writing" size="hero" />
         ) : recapStatus === 'no_consent' ? (
           <p className={EMPTY_NOTE} data-review-empty="no_consent">
@@ -1137,32 +1129,29 @@ export const Review = memo(function Review({
             </p>
             {onRetryRecap && (
               <div className="flex items-center gap-1.5">
-                <TextButton icon={RotateCcw} onClick={onRetryRecap}>
+                <TextButton icon={RotateCcw} onClick={() => onRetryRecap(better)}>
                   Retry summary
                 </TextButton>
               </div>
             )}
           </div>
         ) : isPastMeeting ? (
-          // A past meeting saved without a recap (e.g. a keyless summary failure) and nothing generating
-          // right now. Not a spinner — the work is long over; offer to add notes instead.
+          // A past meeting saved without a recap and nothing generating: not a spinner, offer to add notes.
           <p className={EMPTY_NOTE} data-review-empty="">
             No notes saved for this meeting. Select Edit to add some.
           </p>
+        ) : finishingTranscript && !recap ? (
+          <emptyMeeting.Finishing />
         ) : !recap && noSpeech ? (
           coldCallShowsEmpty ? null : (
             <p className={EMPTY_NOTE} data-review-empty="">
-              {NOTHING_TO_SAVE_OR_GENERATE}
+              <emptyMeeting.Why text={emptyWhy} />
             </p>
           )
         ) : recap && !hasSummary ? (
           <p className={EMPTY_NOTE} data-review-empty="">
             No summary text was generated.
           </p>
-        ) : finishingTranscript ? (
-          <div className="flex items-center gap-2 py-1 text-[13px] text-[color:var(--color-ink-2)]">
-            <Spinner size={13} /> finishing transcript…
-          </div>
         ) : (
           <AgentStatus kind="writing" size="hero" />
         )}
@@ -1176,7 +1165,7 @@ export const Review = memo(function Review({
               jsonCopied={jsonCopied}
               onExportJson={exportJson}
               pdfMarkdown={recapText}
-              pdfTitle={meetingMeta?.title}
+              pdfTitle={named.title}
               onEmail={emailRecap.canSend ? emailRecap.send : undefined}
             />
           )
@@ -1187,6 +1176,7 @@ export const Review = memo(function Review({
           <emptyMeeting.SaveButton
             onSave={onSave}
             lines={lines.length}
+            emptyWhy={emptyWhy}
             savedPath={savedPath}
             streaming={!!recap?.streaming}
           />
@@ -1237,13 +1227,13 @@ export const Review = memo(function Review({
           </>
         ) : (
           <>
-            {isPastMeeting && !hasSummary && !recap?.error && onGenerateRecap && (
-              <Chip onClick={onGenerateRecap} variant="accent" disabled={recap?.streaming}>
+            {isPastMeeting && !hasSummary && !recap?.error && !owed && onGenerateRecap && (
+              <Chip onClick={() => onGenerateRecap(better)} variant="accent" disabled={recap?.streaming}>
                 {recap?.streaming ? <AgentStatus kind="writing" size="inline" caption /> : <Sparkles size={13} />}
                 {recap?.streaming ? null : 'Generate recap'}
               </Chip>
             )}
-            {(isPastMeeting || canEditRecap) && !recap?.error && (
+            {(isPastMeeting || canEditRecap) && !recap?.error && !recap?.streaming && !owed && (
               <TextButton onClick={startEditRecap} title="Edit these notes">
                 <Pencil size={11} /> Edit
               </TextButton>
@@ -1254,15 +1244,15 @@ export const Review = memo(function Review({
                 {notesCopied ? 'Copied' : 'Copy Summary'}
               </Chip>
             )}
-            {hasSummary && !recap?.error && onRetryRecap && (
+            {hasSummary && !recap?.error && !owed && onRetryRecap && (
               <TextButton
                 onClick={async () => {
                   // Q07 (D4-3): notes a person edited are not the generation's to replace without asking.
-                  if (recapEdited || editedRecap !== null) {
+                  if (recapEdited || (editedRecap && !editedRecap.renamed)) {
                     if (!(await askToConfirm(REPLACE_EDITED_NOTES_CONFIRMATION))) return
                   }
                   summaryRef.current?.focus()
-                  onRetryRecap?.()
+                  onRetryRecap?.(better)
                 }}
                 disabled={recap?.streaming}
                 title="Regenerate this summary from the transcript"
@@ -1280,6 +1270,7 @@ export const Review = memo(function Review({
         startedAt={startedAt ?? 0}
         savedPath={savedPath}
         meetingTitle={meetingMeta?.title ?? null}
+        sentTitle={named.title ?? null}
         coach={coach}
         onOpenTranscript={() => setTranscriptOpen(true)}
       />
@@ -1344,6 +1335,7 @@ export const Review = memo(function Review({
             // Pending clears when coaching updates, or when the handler throws or rejects.
             // Paths and other private text never appear in that error.
             <emptyMeeting.ColdCall
+              emptyWhy={emptyWhy}
               canGenerate={emptyMeeting.canGenerate(lines)}
               onRetryCoaching={coldCall.onRetryCoaching}
               coaching={coldCall.coaching}
@@ -1387,10 +1379,8 @@ export const Review = memo(function Review({
                 value={followupText}
                 onChange={(e) => {
                   const next = e.target.value
-                  const nextIntent = outlookDraftIntent(outlookDraftMeeting, {
-                    subject: outlookDraftSubject,
-                    body: next
-                  })
+                  const fields = followupMailFields(next, outlookDraftSubject)
+                  const nextIntent = outlookDraftIntent(outlookDraftMeeting, fields)
                   if (outlookDraftLifecycle.select(nextIntent)) setOutlookDraftLocalError(null)
                   setFollowupEdited(true)
                   setFollowupText(next)
@@ -1405,7 +1395,7 @@ export const Review = memo(function Review({
                   {followupCopied ? 'Copied' : 'Copy'}
                 </TextButton>
                 <TextButton
-                  onClick={() => void followupMail.open({ subject: outlookDraftSubject, body: followupText })}
+                  onClick={() => void followupMail.open(followupMailFields(followupText, outlookDraftSubject))}
                   disabled={!followupText}
                 >
                   <Mail size={11} /> Open in Mail
@@ -1429,7 +1419,7 @@ export const Review = memo(function Review({
                 ) : (
                   <TextButton
                     onClick={() =>
-                      setOutlookDraftLocalError('Connect Outlook in Settings → Calendar. Métis will not send mail.')
+                      setOutlookDraftLocalError('Connect Outlook in Settings → Meetings. Métis will not send mail.')
                     }
                   >
                     <Mail size={11} /> Connect Outlook
@@ -1445,7 +1435,7 @@ export const Review = memo(function Review({
                   {outlookDraftLocalError || outlookDraftSession.error}
                 </div>
               )}
-              <FollowupFooter title={meetingMeta?.title} />
+              <FollowupFooter title={named.title} />
             </div>
           ) : (
             <TextButton icon={Sparkles} onClick={onGenerateFollowup}>
@@ -1704,7 +1694,7 @@ export const Review = memo(function Review({
                           const args = nextStepArgs(item, i, conn.id)
                           const key = `${i}:${conn.id}`
                           const status = stepStatus[key]
-                          const done = nextStepPushed(status?.phase ?? 'idle', conn.id, args)
+                          const done = nextStepPushed(status?.phase ?? 'idle', conn.id, args, startedAt)
                           return (
                             <div
                               key={key}
@@ -1767,10 +1757,10 @@ export const Review = memo(function Review({
         </section>
       )}
 
-      {/* No inner scroll: the transcript flows in full and the single review panel scrolls as one. */}
+      {lines.length === 0 ? <PassageNotFound savedPath={savedPath} /> : null}
       {lines.length === 0 ? null : (
         <ReviewTranscript
-          savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null}
+          {...reviewFiles(savedPath, isPastMeeting, summaryOnly)}
           startedAt={startedAt}
           speechLines={speechLines}
           open={transcriptOpen}

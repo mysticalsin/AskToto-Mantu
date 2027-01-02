@@ -95,10 +95,7 @@ describe('ReviewCoachMount', () => {
   it('links a live review with a null title and retries once when main refuses', async () => {
     vi.useFakeTimers()
     try {
-      const contextLink = vi
-        .fn()
-        .mockResolvedValueOnce({ ok: false })
-        .mockResolvedValueOnce({ ok: true })
+      const contextLink = vi.fn().mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce({ ok: true })
       vi.stubGlobal('window', {
         toto: {
           outlookWriteStatus: async () => ({ signedIn: true, canDraft: true, canEvent: false }),

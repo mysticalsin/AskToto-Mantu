@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import fc from 'fast-check'
+import { app } from 'electron'
 import {
   managedDocumentClaimsAzure,
   resolveLeaseConfig,
@@ -9,6 +10,8 @@ import {
   type SsoResolutionInput
 } from './auth-config'
 import { tenantMatches } from './auth-session-policy'
+
+vi.mock('electron')
 
 // Synthetic ids only. The shape is a GUID; none of these values is an Entra tenant.
 const GUID = {
@@ -87,6 +90,7 @@ function settingsBag(fields: Partial<AzureConfig>): Parameters<typeof resolveLea
 describe('INV-34 SSO layer order', () => {
   afterEach(() => {
     for (const key of AZURE_ENV) delete process.env[key]
+    delete (app as { isPackaged?: boolean }).isPackaged
   })
 
   it('INV-34 Keychain ranks after a free slot, and an unusable admin block does not skip it', () => {
@@ -219,9 +223,7 @@ describe('INV-34 SSO layer order', () => {
     const settings = validTriple('settings')
     for (const adminRaw of ['', '{', 'null', '[]', '{"azure":null}', '{"azure":[]}', '{"azure":"x"}', '{"azure":{}}']) {
       expect(managedDocumentClaimsAzure(adminRaw)).toBe(false)
-      expect(
-        resolveSsoConfig({ env: {}, adminRaw, userRaw: '{', settings, sticky: false, lkg: {} })
-      ).toEqual(settings)
+      expect(resolveSsoConfig({ env: {}, adminRaw, userRaw: '{', settings, sticky: false, lkg: {} })).toEqual(settings)
     }
   })
 
@@ -263,7 +265,7 @@ describe('INV-34 SSO layer order', () => {
     process.env.AZURE_CLIENT_ID = CLIENT.env
     process.env.AZURE_TENANT_ID = GUID.env
     process.env.ASKTOTO_ALLOWED_DOMAIN = DOMAIN.env
-    expect(
+    const resolve = (): AzureConfig | null =>
       resolveLeaseConfig(
         settingsBag(validTriple('settings')),
         { azure: { clientId: 'abc', tenantId: 'not-a-guid', allowedDomain: 'example.com' } },
@@ -271,7 +273,10 @@ describe('INV-34 SSO layer order', () => {
         true,
         { ...validTriple('lkg') } as Record<string, unknown>
       )
-    ).toEqual(validTriple('env'))
+    expect(resolve()).toEqual(validTriple('env'))
+    // Variables count in a development run only: a person can set them.
+    ;(app as { isPackaged?: boolean }).isPackaged = true
+    expect(resolve()).toEqual(validTriple('settings'))
   })
 
   it('bug class MQA-027 a domain-form tenant is not a usable config and an uppercase GUID is', () => {

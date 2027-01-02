@@ -34,3 +34,12 @@ export function useRelistOnFocus(refresh: () => void, isSearching: () => boolean
     }
   }, [])
 }
+
+/** The meeting that just ended can be saved after History was opened: the list is read again once it has a file. */
+export function useRelistOnSave(refresh: () => void, savedFile: string | undefined): void {
+  const seenRef = useRef(savedFile)
+  useEffect(() => {
+    if (savedFile && savedFile !== seenRef.current) refresh()
+    seenRef.current = savedFile
+  }, [savedFile, refresh])
+}

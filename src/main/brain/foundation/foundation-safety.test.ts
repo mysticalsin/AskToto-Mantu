@@ -55,9 +55,7 @@ afterEach(async () => {
       const parent = join(root, '..')
       const names = await readdir(parent).catch(() => [] as string[])
       await Promise.all(
-        names
-          .filter((name) => name.startsWith(`${base}.backup-`))
-          .map((name) => removeTree(join(parent, name)))
+        names.filter((name) => name.startsWith(`${base}.backup-`)).map((name) => removeTree(join(parent, name)))
       )
       await removeTree(root)
     })
@@ -149,10 +147,13 @@ describe('live store stays readable', () => {
     })
     await writeFile(join(root, 'entities/person/ada-quarry.json'), raw)
     scheduleFoundationMigration({ meetingsFolder: folder })
-    await vi.waitFor(async () => {
-      expect(await text(root, 'people/ada-quarry.md')).toContain('Send the recap')
-      expect(await text(root, 'people/index.md')).toContain('Ada Quarry')
-    })
+    await vi.waitFor(
+      async () => {
+        expect(await text(root, 'people/ada-quarry.md')).toContain('Send the recap')
+        expect(await text(root, 'people/index.md')).toContain('Ada Quarry')
+      },
+      { timeout: 10_000, interval: 50 }
+    )
     expect(await text(root, 'entities/person/ada-quarry.json')).toBe(raw)
   })
 })
@@ -246,9 +247,7 @@ describe('company record mapping', () => {
     expect(mapCompanyRecord(null)).toBeNull()
     expect(mapCompanyRecord({ type: 'nope', title: 'X' })).toBeNull()
     expect(mapCompanyRecord({ type: 'person' })).toBeNull()
-    expect(
-      mapCompanyRecord({ type: 'organization', name: 'Example Harbor', description: 'A client' })
-    ).toEqual({
+    expect(mapCompanyRecord({ type: 'organization', name: 'Example Harbor', description: 'A client' })).toEqual({
       id: 'Example Harbor',
       type: 'organization',
       title: 'Example Harbor',

@@ -1,7 +1,8 @@
 import { isAnonymousSpeakerName } from '../speaker-screen-names'
 import { talkStats } from '../talkstats'
 import type { TranscriptLine } from '../transcript-line'
-import { findDatePhrase, localChecklist } from './checklist'
+import { localChecklist } from './checklist'
+import { whenPhrase } from './when'
 import { detectCommitment } from './commitments'
 import { LIVE_COACH_COPY } from './copy'
 import type { CoachState } from './engine'
@@ -100,17 +101,13 @@ function listeningRow(speech: TranscriptLine[]): ScoreRow {
     return row('listening', 'none', null)
   const { youShare, longestMonologueSec } = stats
   const level =
-    youShare > 0.6 || longestMonologueSec > 120
-      ? 'work'
-      : youShare >= 0.35 && youShare <= 0.5 && longestMonologueSec < 90
-        ? 'strong'
-        : 'ok'
+    youShare > 0.6 || longestMonologueSec > 120 ? 'work' : youShare <= 0.5 && longestMonologueSec < 90 ? 'strong' : 'ok'
   return row('listening', level, evidenceOf(run))
 }
 
 function nextStepsRow(speech: readonly TranscriptLine[]): ScoreRow {
   const promised = speech.filter((l) => detectCommitment(l) !== null)
-  const dated = promised.find((l) => findDatePhrase(l.text) !== null)
+  const dated = promised.find((l) => whenPhrase(l.text) !== null)
   const line = dated ?? promised[0]
   return row('nextSteps', dated ? 'strong' : 'ok', line ? evidenceOf(line) : null)
 }
@@ -127,7 +124,9 @@ function discoveryRow(speech: readonly TranscriptLine[], coach: CoachSnapshot | 
   const first = earliest(tickLines(speech, coach))
   const evidence = first && evidenceOf(first)
   // Without the coach only three of the seven topics can be seen, so a short list is never called weak.
-  if (!coach) return row('discovery', 'ok', evidence)
+  // The same when no model read the call (a one-to-one, no AI): an unread topic is not a missing one.
+  if (!coach || CHECKLIST_ITEMS.some((item) => coach.checklist[item] === 'unknown'))
+    return row('discovery', 'ok', evidence)
   const done = CHECKLIST_ITEMS.filter((item) => coach.checklist[item] === 'done').length
   return row('discovery', done >= 5 ? 'strong' : done >= 3 ? 'ok' : 'work', evidence)
 }

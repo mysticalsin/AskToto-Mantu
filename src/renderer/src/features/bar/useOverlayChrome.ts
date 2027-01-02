@@ -10,6 +10,7 @@ import type { RightEdgeReaderKind, RightEdgeReaderScrollMemory } from '../../com
 import { readerKindForView } from '../../components/right-edge/RightEdgeReader'
 import { rightEdgeStrings } from '../../lib/right-edge/strings'
 import { setPinned, unpinOnEscape, usePinned } from '../../lib/overlay-pin'
+import { justFinishedSetup } from '../../lib/onboarding-boot'
 import {
   AUTO_HIDE_GRACE_MS,
   REVEAL_DWELL_MS,
@@ -53,7 +54,7 @@ import {
 } from '../../lib/overlay-motion'
 import { preloadView } from '../../lib/lazy-views'
 import { toggleScreenShareVisibility } from '../../lib/screen-share-visibility'
-import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
+import { CONTENT_PROTECTION_DEFAULT } from '@shared/screen-share-visibility'
 
 /** A renderer can be retired while an auto-hide callback is already queued. Parking is best effort. */
 export function parkOverlayAfterHide(force = false): void {
@@ -204,6 +205,13 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     closeRightEdgeDock()
     if (overlayIdle) parkCurrentOverlayAfterHide()
   }, [closeRightEdgeDock, imeComposing, overlayIdle, parkCurrentOverlayAfterHide])
+  // Setup ends with the overlay replacing its window: start it shown once, without changing the chosen layout.
+  const setupRevealedRef = useRef(false)
+  useLayoutEffect(() => {
+    if (setupRevealedRef.current || !justFinishedSetup(settings)) return
+    setupRevealedRef.current = true
+    keepRevealedOnIdleRef.current = true
+  }, [settings])
   useLayoutEffect(() => {
     dispatchAutoHide({ type: 'set-enabled', enabled: overlayIdle })
     if (overlayIdle && keepRevealedOnIdleRef.current) {
@@ -600,7 +608,11 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     })()
   }, [overlayLayout, commitCircleRestMinimize, confirmReviewNavigation, setViewNow])
   const onToggleStealth = useCallback(() => {
-    void toggleScreenShareVisibility(hiddenFromScreenShare(settings?.contentProtection), patch, setVisibilityToast)
+    void toggleScreenShareVisibility(
+      settings?.contentProtection ?? CONTENT_PROTECTION_DEFAULT,
+      patch,
+      setVisibilityToast
+    )
   }, [patch, settings?.contentProtection])
   const onTogglePanel = useCallback(() => {
     void (async () => {

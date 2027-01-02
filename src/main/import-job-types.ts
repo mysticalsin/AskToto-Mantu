@@ -58,12 +58,17 @@ export interface ImportJob {
    *  windows recorded at two different sizes into one transcript. Absent on jobs checkpointed before this
    *  field existed, which recover() also treats as a mismatch. */
   chunkSec?: number
+  /** Set when the decoder chunks of this job end at pauses. A bounded-path cursor saved on the fixed 12 s clock does
+   *  not line up with these, so such a job restarts. */
+  slabCut?: 'pause'
   /** MQA-235: which transcription pipeline this job's cursor/lines were checkpointed against.
    *  'vad-v2' = the utterance pipeline (cursor counts VAD windows; resume re-decodes+re-segments —
    *  deterministic — and skips windows < cursor). Absent = the legacy fixed-slab pipeline. */
   pipeline?: 'vad-v1' | 'vad-v2'
   /** Recording length measured from decoded PCM, not the start time of its last utterance. */
   durationMs?: number
+  /** Mark of the account that started the job (memory-partition/item-owner.ts); absent for the existing data's owner. */
+  accountMark?: string
   createdAt: number
   updatedAt: number
 }
@@ -143,7 +148,7 @@ export interface ImportJobManagerDeps {
   updateRecap: (file: string, recap: string, recapStatus: 'complete', beforeReplace?: () => void) => Promise<void>
   /** Credit the durable time-saved counters for one summarized meeting (main/store.ts). Optional so the
    *  import-jobs unit tests need not wire it; the live app always provides it. */
-  recordMeetingSummarized?: (durationMin: number) => void
+  recordMeetingSummarized?: (durationMin: number) => void | Promise<unknown>
   /** Honest note-taking estimate for an imported transcript (words / 180 wpm). */
   recordTimeSavedNote?: (words: number, file: string) => void
   onChange?: (job: ImportJob) => void

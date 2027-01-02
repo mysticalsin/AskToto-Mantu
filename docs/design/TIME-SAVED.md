@@ -56,6 +56,9 @@ The older meeting write-up model (`src/shared/time-saved.ts`, adjustable ratio) 
 line: "from meeting notes". It is also an estimate. The event log is the primary figure because it
 is tied to real events, not an invented share of meeting length.
 
+Its minimum and maximum per meeting move each other, so the minimum stays at or below the maximum, and a line under the
+sliders says so.
+
 ## Event shape
 
 ```
@@ -63,10 +66,11 @@ kind            note-taking | second-brain | email-summary | mcp-push
 timestamp       epoch ms
 estimatedMinutes  number, from the heuristic above
 connector?      bidstack | plane | clickup | outlook | none
-ids?            meeting / note / tool / draft identifiers (never secrets)
+ids?            meeting / note / tool / draft identifiers (never secrets; a meeting or note is a short hash of its file name)
 ```
 
-Local file: append-only JSONL under the user data folder. Never shipped. A failed write does not
+Local file: append-only JSONL under the user data folder, with no name or path of a meeting. Lines written by earlier
+versions are converted after the start. Never shipped. A failed write does not
 invent a number to keep the UI pretty.
 
 ## Surfaces

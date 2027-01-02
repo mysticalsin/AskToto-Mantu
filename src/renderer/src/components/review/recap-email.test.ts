@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRecapEmail } from './recap-email'
+import { buildRecapEmail, followupMailFields } from './recap-email'
 
 const META = { title: 'Weekly sync', date: '2026-12-16' }
 
@@ -200,9 +200,43 @@ describe('buildRecapEmail', () => {
     expect(body.endsWith('Text')).toBe(true)
   })
 
+  it('a heading followed by a long run of blanks does not hold the window up', () => {
+    const start = performance.now()
+    const blanks = ' '.repeat(4000)
+    expect(buildRecapEmail(`##${blanks}\u2028Risks`, META).body).toContain('##')
+    expect(buildRecapEmail(`##${blanks}Risks${blanks}##${blanks}\n- One`, META).body).toBe(
+      buildRecapEmail('## Risks\n- One', META).body
+    )
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+
   it('005-FR-002: an empty recap still yields a usable subject and a header-only body', () => {
     const out = buildRecapEmail('', META)
     expect(out.subject).toBe('Recap: Weekly sync (2026-12-16)')
     expect(out.body).toBe('Weekly sync (2026-12-16)')
+  })
+})
+
+describe('followupMailFields', () => {
+  it.each([
+    ['Subject: Next steps\n\nHello,', 'Next steps'],
+    ['\n**Subject:** Next steps\nHello,', 'Next steps'],
+    ['Objet\u00a0: Prochaines étapes\n\nHello,', 'Prochaines étapes'],
+    ['Assunto: Próximos passos\r\n\r\nHello,', 'Próximos passos'],
+    ['Temat: Dalsze kroki\n\nHello,', 'Dalsze kroki'],
+    ['Тема: Следующие шаги\n\nHello,', 'Следующие шаги'],
+    ['제목: 다음 단계\n\nHello,', '다음 단계'],
+    ['الموضوع: الخطوات التالية\n\nHello,', 'الخطوات التالية'],
+    ['Ämne: Nästa steg\n\nHello,', 'Nästa steg'],
+    ['Emne: Neste steg\n\nHello,', 'Neste steg'],
+    ['Konu: Sonraki adımlar\n\nHello,', 'Sonraki adımlar'],
+    ['Subjek: Langkah berikutnya\n\nHello,', 'Langkah berikutnya'],
+    ['主題：下一步\n\nHello,', '下一步']
+  ])('reads the subject line of %j', (text, subject) => {
+    expect(followupMailFields(text, 'Follow-up')).toEqual({ subject, body: 'Hello,' })
+  })
+
+  it.each(['Hello,\n\nSubject: the pilot.', 'Subject:\nHello,', ''])('keeps %j whole', (text) => {
+    expect(followupMailFields(text, 'Follow-up')).toEqual({ subject: 'Follow-up', body: text })
   })
 })

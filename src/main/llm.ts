@@ -1,8 +1,9 @@
 import type { StreamOptions, StreamHandle } from './llm/shared'
 import { streamCli } from './llm/cli'
 import { streamDust } from './llm/dust'
-import { streamAnthropic } from './llm/anthropic'
-import { streamOpenAI } from './llm/openai'
+import { loadDustLibrary } from './llm/dust-client'
+import { loadAnthropicLibrary, streamAnthropic } from './llm/anthropic'
+import { loadOpenAILibrary, streamOpenAI } from './llm/openai'
 import { streamLocal } from './llm/local'
 import { streamOperatorAsk } from './llm/operator-ask'
 import { wrapEnterpriseStream } from './llm/enterprise-client'
@@ -29,6 +30,16 @@ export function dispatchStream(opts: StreamOptions): StreamHandle {
     default:
       return streamOpenAI(opts)
   }
+}
+
+/**
+ * Loads the library `kind` needs, for a quiet moment after start. Without this the first question reads it, and holds the
+ * whole app until the disk has answered.
+ */
+export function loadProviderLibrary(kind: StreamOptions['kind']): void {
+  if (kind === 'anthropic') loadAnthropicLibrary()
+  else if (kind === 'dust') loadDustLibrary()
+  else if (kind !== 'cli') loadOpenAILibrary()
 }
 
 /**

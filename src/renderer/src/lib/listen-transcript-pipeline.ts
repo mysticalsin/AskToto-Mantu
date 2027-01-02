@@ -1,6 +1,7 @@
 // Factory split out of useListen. Calls read the live host so async work sees the current session.
 import type { TranscriptLine } from '@shared/ipc'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
+import { dropForeignScript } from '@shared/foreign-script'
 import { detectLanguage } from '@shared/lang-id'
 import { isAnonymousSpeakerName, rewriteSpeakerVoice } from '@shared/speaker-screen-names'
 import { canUpgradeSpeakerLabel, isSessionSpeakerLabel, isSpeakerSeparationNotice } from '@shared/speaker-names'
@@ -237,7 +238,8 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     // Single chokepoint for both the Whisper worker and Parakeet paths.
     if (!options?.preserveProviderText && isNonSpeechLine(text)) return null
     // Collapse an intra-line decoder loop BEFORE corrections/casing so those run on the short form.
-    let corrected = options?.preserveProviderText ? text : collapseRepeatedPhrase(text)
+    const earlier = linesRef.current.filter((l) => !l.provisional).map((l) => l.text)
+    let corrected = options?.preserveProviderText ? text : collapseRepeatedPhrase(dropForeignScript(text, earlier))
     if (!options?.preserveProviderText) {
       for (const { re, to } of correctionsRef.current) corrected = corrected.replace(re, to)
       corrected = applyTermCorrector(termCorrectorRef.current, corrected) // near-miss names, after user corrections
@@ -332,6 +334,20 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     return line.t
   }
 
+  /** One line in the saved meeting for what it does not have. A meeting with no spoken line saves nothing. */
+  const appendNote = (text: string): void => {
+    if (!durable.length) return
+    const line: TranscriptLine = {
+      speaker: 'unknown',
+      name: 'Note',
+      text,
+      t: nextLineTimestamp(Date.now(), newestFinalT)
+    }
+    rememberFinal(line, undefined)
+    linesRef.current = [...linesRef.current, line]
+    setLines(linesRef.current)
+  }
+
   const clear = (): void => {
     resetVoiceMemory()
     durable = []
@@ -368,6 +384,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     clear,
     text,
     getLines,
+    appendNote,
     linesForSave,
     resetSessionState
   }

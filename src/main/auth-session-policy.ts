@@ -10,6 +10,10 @@ export interface AuthSession {
 }
 
 export const MAX_SESSION_AGE_MS = 7 * 24 * 60 * 60 * 1000
+/** A clock corrected by a few minutes is normal; a stamp this little ahead of it counts as now. */
+const CLOCK_SKEW_TOLERANCE_MS = 10 * 60_000
+/** Longest sign-in retry wait, also after the clock moves back. */
+const MAX_SIGN_IN_WAIT_MS = 60_000
 
 export function tenantMatches(tid: string, configuredTenantId: string): boolean {
   if (typeof tid !== 'string' || typeof configuredTenantId !== 'string') return false
@@ -94,7 +98,8 @@ export function expiryReasonAt(
   now: number,
   maxAgeMs = MAX_SESSION_AGE_MS
 ): 'max_age' | 'domain' | 'tenant' | null {
-  if (!Number.isFinite(session.at) || now < session.at || now - session.at > maxAgeMs) return 'max_age'
+  const ahead = session.at - now > CLOCK_SKEW_TOLERANCE_MS
+  if (!Number.isFinite(session.at) || ahead || now - session.at > maxAgeMs) return 'max_age'
   if (config && !sessionDomainAllowed(session, config)) return 'domain'
   if (config && (typeof session.tid !== 'string' || !tenantMatches(session.tid, config.tenantId))) return 'tenant'
   return null
@@ -117,12 +122,12 @@ export interface SignInBackoffState {
 export const INITIAL_SIGN_IN_BACKOFF: SignInBackoffState = { failures: 0, blockedUntil: 0 }
 
 export function signInBackoffRemaining(state: SignInBackoffState, now: number): number {
-  return Math.max(0, state.blockedUntil - now)
+  return Math.min(MAX_SIGN_IN_WAIT_MS, Math.max(0, state.blockedUntil - now))
 }
 
 export function signInBackoffAfterFailure(state: SignInBackoffState, now: number): SignInBackoffState {
   const failures = state.failures + 1
-  const delay = Math.min(60_000, 2_000 * 2 ** (failures - 1))
+  const delay = Math.min(MAX_SIGN_IN_WAIT_MS, 2_000 * 2 ** (failures - 1))
   return { failures, blockedUntil: now + delay }
 }
 

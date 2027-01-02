@@ -17,6 +17,6 @@ export function cappedNotice(provider: string, label: string, now = Date.now()):
   const row = cappedProvider(provider, now)
   if (!row) return null
   return row.reason === 'usage-cap'
-    ? `${label} is at its cap (${formatResetPhrase(row.until, now)}): wait until then, or sign in for company AI in Settings → AI.`
-    : `${label} is out of credit: add credit, or sign in for company AI in Settings → AI.`
+    ? `${label} is at its cap (${formatResetPhrase(row.until, now)}): wait until then, or connect another AI in Settings → AI.`
+    : `${label} is out of credit: add credit, or connect another AI in Settings → AI.`
 }

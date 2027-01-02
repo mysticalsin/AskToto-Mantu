@@ -28,11 +28,11 @@ describe('meeting session', () => {
     expect(meetingSessionNext(stopping, 'drained')).toEqual({ phase: 'review', epoch: 2 })
   })
 
-  it('leaving Review during the drain cancels the recap but still saves the transcript after it', () => {
+  it('leaving Review during the drain keeps the recap, marked as one nobody is looking at', () => {
     const left = run(['start', 'stop', 'leave'])
-    expect(left).toEqual({ phase: 'stopping', recap: 'cancelled', epoch: 2 })
+    expect(left).toEqual({ phase: 'stopping', recap: 'unseen', epoch: 2 })
     expect(stopInProgress(left)).toBe(true)
-    expect(drainAction(left)).toBe('save')
+    expect(drainAction(left)).toBe('recap-unseen')
     expect(meetingSessionNext(left, 'drained')).toEqual({ phase: 'retired', epoch: 2 })
   })
 
@@ -66,6 +66,12 @@ describe('meeting session', () => {
     expect(canStop(reviewed)).toBe(false)
     expect(canStop(run(['start', 'stop', 'drained', 'leave']))).toBe(false)
     expect(canStop(run(['start', 'stop', 'drained', 'leave', 'start']))).toBe(true)
+  })
+
+  it('a meeting kept after an objection is owed its summary like any stopped one', () => {
+    const kept = run(['start', 'hand-off', 'drained', 'keep'])
+    expect(drainAction(kept)).toBe('recap')
+    expect(meetingSessionNext(kept, 'drained').phase).toBe('review')
   })
 
   it('drained is a no-op outside a stopping session', () => {

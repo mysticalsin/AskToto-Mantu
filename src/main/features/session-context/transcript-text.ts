@@ -8,7 +8,7 @@ import type { LedgerUtterance } from '@shared/kernel/transcript-ledger'
 import type { ContextSnapshot } from '@shared/kernel/session-context'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { transcriptToText } from '@shared/transcript-text'
-import { LAST_THEM_SLOT, TRANSCRIPT_SLOT } from '@shared/session-context-request'
+import { LAST_THEM_SLOT, TRANSCRIPT_SLOT, type AskContextRequest } from '@shared/session-context-request'
 
 /**
  * Renders the usable transcript of a SessionContext snapshot as prompt text through the same joiner the renderer used
@@ -34,12 +34,23 @@ export function transcriptTailText(snapshot: ContextSnapshot, maxChars: number):
   return transcriptToText(finalsOf(snapshot).map(lineOf)).slice(-maxChars)
 }
 
-/** The most recent line the other side spoke (the fact-check claim), at most `maxChars` from its end. */
-export function lastThemText(snapshot: ContextSnapshot, maxChars: number): string {
+/** A relay line is named by its utterance id; a line committed on this computer by its time (`local:<t>[:n]`). */
+const isClaimed = (segment: Segment, claim: AskContextRequest['claim']): boolean =>
+  !claim ||
+  (claim.utteranceId
+    ? segment.utteranceId === claim.utteranceId
+    : segment.utteranceId === `local:${claim.t}` || segment.utteranceId.startsWith(`local:${claim.t}:`))
+
+/**
+ * The line the other side spoke that a fact-check is about: the claimed one, or the most recent without a claim.
+ * At most `maxChars` from its end, and empty when there is none.
+ */
+export function lastThemText(snapshot: ContextSnapshot, maxChars: number, claim?: AskContextRequest['claim']): string {
   const segments = finalsOf(snapshot)
   for (let index = segments.length - 1; index >= 0; index -= 1) {
     const segment = segments[index]
-    if (segment?.speakerId === 'THEM' && segment.text.trim()) return segment.text.slice(-maxChars)
+    if (segment?.speakerId === 'THEM' && segment.text.trim() && isClaimed(segment, claim))
+      return segment.text.slice(-maxChars)
   }
   return ''
 }

@@ -6,6 +6,7 @@ import {
   reviewMarkerProps,
   withEditedRecap,
   withGeneratedRecap,
+  withWrittenRecap,
   type PastMeeting
 } from './past-meeting'
 
@@ -44,6 +45,9 @@ describe('past meeting snapshot markers (Q07)', () => {
 
   it('a saved edit marks the notes edited', () => {
     expect(withEditedRecap({ ...meeting, recapEdited: false }, 'Mine').recapEdited).toBe(true)
+    // A speaker rename writes the notes without editing them, and keeps an earlier edit marked.
+    expect(withEditedRecap({ ...meeting, recapEdited: false }, 'Renamed', false).recapEdited).toBeFalsy()
+    expect(withEditedRecap({ ...meeting, recapEdited: true }, 'Renamed', false).recapEdited).toBe(true)
   })
 
   it('a generation clears the flag, but a failed run that wrote the edited text back keeps it', () => {
@@ -52,6 +56,15 @@ describe('past meeting snapshot markers (Q07)', () => {
       recapEdited: false
     })
     expect(withGeneratedRecap(meeting, { text: 'Notes', recapStatus: 'incomplete' }).recapEdited).toBe(true)
+  })
+
+  it('a summary written into a file reaches the open meeting of that file only', () => {
+    const written = { text: 'New summary', recapStatus: 'complete' as const }
+    for (const file of ['a.md', '/synthetic/meetings/a.md', 'C:\\synthetic\\meetings\\a.md']) {
+      expect(withWrittenRecap(meeting, file, written)).toMatchObject({ file: 'a.md', recap: 'New summary' })
+    }
+    expect(withWrittenRecap(meeting, '/synthetic/meetings/b.md', written)).toBe(meeting)
+    expect(withWrittenRecap(null, 'a.md', written)).toBeNull()
   })
 })
 

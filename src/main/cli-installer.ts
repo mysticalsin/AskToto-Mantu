@@ -29,7 +29,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { createHash, randomBytes } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { childProxyEnv } from './net/child-proxy'
+import { spawn } from './infra/process/tracked-child-process'
 import { app } from 'electron'
 import { ensureManagedNode, resolveManagedNode } from './managed-node'
 import { readTarEntries } from './cli-installer-tar'
@@ -46,6 +47,7 @@ import {
   humanizeNpmInstallError,
   npmInstallLooksLikeMissingBinary
 } from '@shared/managed-npm'
+import { renameWhenFree } from './infra/storage/durable-write'
 
 // ─── Public types ──────────────────────────────────────────────────────────────────
 
@@ -110,7 +112,6 @@ class CliInstallAbortError extends Error {
     this.name = 'CliInstallAbortError'
   }
 }
-
 
 /** True for our own cancellation sentinel, a fetch/stream AbortError, or a signal already flagged
  *  aborted by the time the error surfaced — any of these means the caller asked to stop, not a real
@@ -372,7 +373,7 @@ export async function installManagedCli(
 
     throwIfAborted()
     rmSync(versionDir, { recursive: true, force: true }) // clear any stale prior extraction at this version
-    renameSync(tmpDir, versionDir)
+    await renameWhenFree(tmpDir, versionDir, throwIfAborted)
     tmpDir = null // ownership transferred to versionDir — nothing left for the catch block to clean up
 
     const entry = join(versionDir, 'package', spec.binRelPath)
@@ -498,7 +499,7 @@ export function sanitizedSpawnEnv(base: NodeJS.ProcessEnv = process.env): Record
     if (!v) continue
     if (SPAWN_ENV_ALLOW.has(k) || SPAWN_ENV_ALLOW.has(k.toUpperCase())) out[k] = v
   }
-  return out
+  return { ...out, ...childProxyEnv('npm', base) }
 }
 
 /** npm omits a dependency declared in both sections as dev-only. Preserve its runtime range. */

@@ -12,6 +12,7 @@ import { CLOUD_STT_CREDENTIALS_MISSING } from './credentials'
 import { mapCloudFinalsToLines } from '../../shared/cloud-stt-line-map'
 import { normalizeNova3ResultsMessage } from './adapter'
 import { mainLog } from '../logger'
+import { setActiveEgressPolicy } from '../net/egress-policy'
 import {
   createResponsivenessRecorder,
   setResponsivenessRecorderForTest
@@ -132,7 +133,7 @@ class ErrorOnTerminateWs extends MockWs {
 describe('CloudSttLiveSession', () => {
   it.each([
     { provider: 'cloudflare-nova3' as const, failedChannel: 'you' as const },
-    { provider: 'cloudflare-nova3' as const, failedChannel: 'them' as const },
+    { provider: 'cloudflare-nova3' as const, failedChannel: 'them' as const }
   ])('surfaces a synchronous $provider PCM send failure on $failedChannel once and keeps the other track usable', async ({
     provider,
     failedChannel
@@ -945,7 +946,7 @@ describe('CloudSttLiveSession', () => {
         cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         gatewayId: 'default'
       }
-    },
+    }
   ])('refuses $label WebSocket egress outside an explicit managed allowlist', async ({ opts }) => {
     TrackingMockWs.reset()
     const session = new CloudSttLiveSession(
@@ -978,6 +979,47 @@ describe('CloudSttLiveSession', () => {
     await expect(session.start()).resolves.toEqual({ ok: true })
     expect(TrackingMockWs.instances).toHaveLength(2)
     session.close()
+  })
+
+  it('enforces the active managed egress allowlist even when opts.egressAllowlist is omitted', async () => {
+    TrackingMockWs.reset()
+    const restore = setActiveEgressPolicy(['allowed.example'])
+    try {
+      const blocked = new CloudSttLiveSession(
+        {
+          provider: 'cloudflare-nova3',
+          cloudflareToken: 'test-token',
+          cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          gatewayId: 'default',
+          WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket
+        },
+        { onFinal: () => {} }
+      )
+      await expect(blocked.start()).resolves.toMatchObject({ ok: false, code: 'EGRESS' })
+      expect(TrackingMockWs.instances).toHaveLength(0)
+
+      restore()
+      const restoreAllowed = setActiveEgressPolicy(['gateway.ai.cloudflare.com'])
+      try {
+        const allowed = new CloudSttLiveSession(
+          {
+            provider: 'cloudflare-nova3',
+            cloudflareToken: 'test-token',
+            cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            gatewayId: 'default',
+            WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket
+          },
+          { onFinal: () => {} }
+        )
+        await expect(allowed.start()).resolves.toEqual({ ok: true })
+        expect(TrackingMockWs.instances).toHaveLength(2)
+        allowed.close()
+      } finally {
+        restoreAllowed()
+      }
+    } finally {
+      restore()
+    }
   })
 
   it('clears the graceful-close timer when both Nova terminal messages arrive synchronously', async () => {
@@ -1226,7 +1268,6 @@ describe('CloudSttLiveSession', () => {
     tracks.get('them')!.ws.close()
     await expect(stopping).resolves.toEqual({ timedOut: true })
   })
-
 })
 
 describe('first partial transcript latency (G12)', () => {

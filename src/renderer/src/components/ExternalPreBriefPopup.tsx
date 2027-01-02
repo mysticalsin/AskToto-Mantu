@@ -1,18 +1,5 @@
 import { useEffect, useState } from 'react'
-import {
-  Briefcase,
-  Building2,
-  CalendarClock,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  FileText,
-  FolderOpen,
-  Mic,
-  Sparkles,
-  Users,
-  X
-} from 'lucide-react'
+import { Briefcase, Building2, CalendarClock, ExternalLink, Eye, EyeOff, Mic, Sparkles, Users, X } from 'lucide-react'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { overlayRestsHidden, type OverlayLayout } from '@shared/overlay-chrome'
 import { safeHref } from '@shared/safe-url'
@@ -345,23 +332,6 @@ export function ExternalPreBriefPopup({
           </div>
         )}
 
-        {(payload.suggestedTemplate || payload.filingTarget) && (
-          <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px] text-[var(--color-ink-3)]">
-            {payload.suggestedTemplate && (
-              <span className="inline-flex items-center gap-1">
-                <FileText size={11} aria-hidden="true" />
-                <span>Template: {payload.suggestedTemplate.name}</span>
-              </span>
-            )}
-            {payload.filingTarget && (
-              <span className="inline-flex items-center gap-1">
-                <FolderOpen size={11} aria-hidden="true" />
-                <span>Files to: {payload.filingTarget}</span>
-              </span>
-            )}
-          </div>
-        )}
-
         {!hasContext && payload.fallbackLine && (
           <p className="rounded-[var(--radius-md)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3 py-2 text-[12px] text-[var(--color-ink-3)]">
             {payload.fallbackLine}
@@ -382,6 +352,7 @@ export function ExternalPreBriefPopup({
           <button
             type="button"
             onClick={onStartListen}
+            data-metis-meeting-start=""
             className="focus-ring rounded-[var(--radius-control)] border border-[var(--color-re-chip-border)] bg-[var(--color-accent-soft)] px-3 py-1.5 text-[12px] font-semibold text-[var(--color-accent-text)] transition-opacity hover:opacity-90"
           >
             Start Listen

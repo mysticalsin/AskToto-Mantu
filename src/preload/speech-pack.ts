@@ -1,5 +1,7 @@
 import { IPC } from '../shared/ipc'
 import type { WhisperDeviceTierState } from '../shared/whisper-device-tier'
+import { SPEECH_MODELS_CHANNEL, type SpeechModelAction, type SpeechModelsReply } from '../shared/speech-model-cards'
+import type { SpeechModelId } from '../shared/speech-model-table'
 import {
   SpeechPackActionRequestSchema,
   SpeechPackActionResultSchema,
@@ -67,11 +69,15 @@ export function createSpeechPackBridge(transport: {
         if (result.success) callback(result.data)
       })
     },
+    speechModels(request?: { action: SpeechModelAction | 'pace'; id?: SpeechModelId }): Promise<SpeechModelsReply> {
+      return transport.invoke(SPEECH_MODELS_CHANNEL, request) as Promise<SpeechModelsReply>
+    },
     whisperTierState(): Promise<WhisperDeviceTierState> {
       return transport.invoke(IPC.whisperTierState) as Promise<WhisperDeviceTierState>
     },
     whisperTierInstall(options?: {
       target?: 'whisper' | 'voxtral' | 'cohere'
+      automatic?: boolean
     }): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
       const invokeInstall = options
         ? transport.invoke(IPC.whisperTierInstall, options)
@@ -124,6 +130,26 @@ export function createSpeechPackBridge(transport: {
       string | { text: string; name?: string; echo?: boolean; cluster?: string; separation?: 'warming' | 'unavailable' }
     > {
       return transport.invoke(IPC.cohereSherpaFeed, {
+        samples,
+        speaker,
+        startedAt,
+        ...(partial ? { partial: true } : {}),
+        ...(language ? { language } : {})
+      }) as Promise<
+        | string
+        | { text: string; name?: string; echo?: boolean; cluster?: string; separation?: 'warming' | 'unavailable' }
+      >
+    },
+    tinyAsrFeed(
+      samples: Float32Array,
+      speaker: string,
+      startedAt?: number,
+      partial?: boolean,
+      language?: string
+    ): Promise<
+      string | { text: string; name?: string; echo?: boolean; cluster?: string; separation?: 'warming' | 'unavailable' }
+    > {
+      return transport.invoke(IPC.tinyAsrFeed, {
         samples,
         speaker,
         startedAt,

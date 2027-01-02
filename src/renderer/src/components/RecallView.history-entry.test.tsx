@@ -7,11 +7,13 @@ import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BrainStatus } from '@shared/brain'
-import { END_MEETING_LABEL } from '@shared/meeting-labels'
 import { RECALL_SEARCH_MAX_CHARS } from '@shared/recall-search'
 import { resetCallTypes } from './history/call-type-store'
 import { GraphBar } from './history/GraphBar'
 import { RecallView } from './RecallView'
+import { useHistoryList } from './history/use-history-list'
+import { useTransitionView } from '../lib/history-transition'
+import type { RendererView } from '@shared/renderer-view'
 
 vi.mock('thinking-orbs', () => ({
   ThinkingOrb: (props: { state: string; size: number }) =>
@@ -25,7 +27,7 @@ vi.mock('thinking-orbs', () => ({
 }))
 
 const STRIP = 'bg-white/[0.03] px-3 py-2'
-const EMPTY_LINE = `No meetings saved yet. Finish one with ${END_MEETING_LABEL}.`
+const EMPTY_LINE = 'No meetings saved yet. Finish one with Stop meeting.'
 
 const COUNTS = {
   meetings: 17,
@@ -69,7 +71,10 @@ function buttonLabels(html: string): string[] {
   const re = /<button\b([^>]*)>([\s\S]*?)<\/button>/g
   let match: RegExpExecArray | null
   while ((match = re.exec(html))) {
-    const text = match[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+    const text = match[2]
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
     const title = /title="([^"]*)"/.exec(match[1])?.[1] ?? ''
     const aria = /aria-label="([^"]*)"/.exec(match[1])?.[1] ?? ''
     if (/intelligence/i.test(`${text} ${title} ${aria}`)) labels.push(text || aria || title)
@@ -123,8 +128,10 @@ class MiniNode {
   disabled = false
   width = 0
   height = 0
-  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } &
-    Record<string, string>
+  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } & Record<
+    string,
+    string
+  >
   private listeners = new Map<string, Set<(event: MiniEvent) => void>>()
 
   constructor(doc: MiniDoc, name: string, namespace: string | null = null) {
@@ -209,6 +216,22 @@ class MiniNode {
     return this.attributes.has(name)
   }
 
+  /** Runs the document's listeners for an event of `target`, as a scroll reaches a capturing listener. */
+  fire(type: string, target: MiniNode): void {
+    for (const fn of this.listeners.get(type) ?? []) fn(new MiniEvent(type, target))
+  }
+
+  private top = 0
+
+  /** As in a window: only a box that scrolls takes a position. */
+  get scrollTop(): number {
+    return this.top
+  }
+
+  set scrollTop(value: number) {
+    if (this.className.includes('test-scroller')) this.top = value
+  }
+
   addEventListener(type: string, fn: (event: MiniEvent) => void): void {
     const set = this.listeners.get(type) ?? new Set()
     set.add(fn)
@@ -232,7 +255,10 @@ class MiniNode {
   }
 
   querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
     const found: MiniNode[] = []
     const visit = (node: MiniNode): void => {
       if (parts.some((part) => matches(node, part))) found.push(node)
@@ -457,6 +483,295 @@ describe('History search and Intelligence entry (MF-9)', () => {
   })
 })
 
+const meetingNamed = (file: string): typeof MEETING => ({ ...MEETING, file, title: file })
+
+describe('History first page', () => {
+  let root: Root | null = null
+
+  afterEach(() => {
+    act(() => root?.unmount())
+    root = null
+    vi.unstubAllGlobals()
+    resetCallTypes()
+  })
+
+  /** recallList answers the first page (asked with a count) and the full list from two separate gates. */
+  function gates() {
+    const first = gate<unknown[]>()
+    const full = gate<unknown[]>()
+    const recallList = vi.fn((_trace?: unknown, newest?: number) => (newest ? first.promise : full.promise))
+    const doc = installDom({ ...quietToto, recallList, brainStatus: () => new Promise(() => undefined) })
+    return { first, full, recallList, doc }
+  }
+
+  async function answer<T>(to: Gate<T>, value: T): Promise<void> {
+    await act(async () => {
+      to.resolve(value)
+      await to.promise
+    })
+  }
+
+  /** The list's own spinner: other sections have their own waits. */
+  const searching = (host: MiniNode): boolean => markupOf(host).includes('data-agent-status="searching"')
+
+  function mountList(doc: MiniDoc) {
+    const seen = {} as { list: ReturnType<typeof useHistoryList> }
+    function Probe(): null {
+      seen.list = useHistoryList('', { current: '' })
+      return null
+    }
+    root = mount(doc, <Probe />).root
+    return { seen, files: (): string[] => seen.list.items.map((row) => row.file) }
+  }
+
+  it('shows the newest rows while the full list is out, then every meeting', async () => {
+    const { first, full, doc } = gates()
+    const mounted = mount(doc, <RecallView onOpenFolder={() => undefined} />)
+    root = mounted.root
+    expect(searching(mounted.host)).toBe(true)
+    await answer(first, [meetingNamed('newest.md')])
+    expect(mounted.host.textContent).toContain('newest.md')
+    expect(searching(mounted.host)).toBe(false)
+    expect(mounted.host.textContent).not.toContain('Show all')
+    const all = [meetingNamed('newest.md'), ...Array.from({ length: 149 }, (_, i) => meetingNamed(`old-${i}.md`))]
+    await answer(full, all)
+    expect(mounted.host.textContent).toContain('Show all 150 meetings')
+  })
+
+  it('never calls the list empty on the first page alone', async () => {
+    const { first, full, recallList, doc } = gates()
+    const mounted = mount(doc, <RecallView onOpenFolder={() => undefined} />)
+    root = mounted.root
+    await answer(first, [])
+    expect(recallList).toHaveBeenCalledTimes(2)
+    expect(mounted.host.textContent).not.toContain(EMPTY_LINE)
+    expect(searching(mounted.host)).toBe(true)
+    await answer(full, [])
+    expect(mounted.host.textContent).toContain(EMPTY_LINE)
+  })
+
+  it('keeps the first rows and says so when the full list fails', async () => {
+    const { first, full, doc } = gates()
+    const mounted = mount(doc, <RecallView onOpenFolder={() => undefined} />)
+    root = mounted.root
+    await answer(first, [meetingNamed('newest.md')])
+    await act(async () => {
+      full.reject(new Error('offline'))
+      await full.promise.catch(() => undefined)
+    })
+    expect(mounted.host.textContent).toContain('newest.md')
+    expect(mounted.host.textContent).toContain('Could not load your meetings')
+  })
+
+  it('never lets a late first page replace a full list', async () => {
+    const first = gate<unknown[]>()
+    const full = [meetingNamed('a.md'), meetingNamed('b.md')]
+    const doc = installDom({
+      ...quietToto,
+      recallList: (_trace?: unknown, newest?: number) => (newest ? first.promise : Promise.resolve(full))
+    })
+    const { seen, files } = mountList(doc)
+    await act(async () => seen.list.refreshList())
+    expect(files()).toEqual(['a.md', 'b.md'])
+    await answer(first, [meetingNamed('a.md')])
+    expect(files()).toEqual(['a.md', 'b.md'])
+    expect(seen.list.partial).toBe(false)
+  })
+
+  it('keeps the whole list on screen while it is read again, and asks for no first page then', async () => {
+    const { first, full, recallList, doc } = gates()
+    const { seen, files } = mountList(doc)
+    await answer(first, [meetingNamed('a.md')])
+    await answer(full, [meetingNamed('a.md'), meetingNamed('b.md')])
+    await act(async () => seen.list.retryList())
+    expect(files()).toEqual(['a.md', 'b.md'])
+    expect(recallList.mock.calls.map(([, newest]) => newest !== undefined)).toEqual([true, false, false])
+  })
+
+  it('lists again when the window comes back, so a meeting synced meanwhile shows up', async () => {
+    const { first, full, recallList, doc } = gates()
+    const onFocus: Array<() => void> = []
+    Object.assign(window, {
+      addEventListener: (type: string, run: () => void) => {
+        if (type === 'focus') onFocus.push(run)
+      }
+    })
+    const mounted = mount(doc, <RecallView onOpenFolder={() => undefined} />)
+    root = mounted.root
+    await answer(first, [])
+    await answer(full, [meetingNamed('here.md')])
+    recallList.mockResolvedValue([meetingNamed('here.md'), meetingNamed('synced.md')])
+    const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    await act(async () => {
+      for (const run of onFocus) run()
+    })
+    later.mockRestore()
+    expect(mounted.host.textContent).toContain('synced.md')
+  })
+
+  it('lists the meeting that just ended when it is saved after History was opened', async () => {
+    const { first, full, recallList, doc } = gates()
+    const history = (activeFile?: string): ReactElement => (
+      <RecallView onOpenFolder={() => undefined} activeFile={activeFile} />
+    )
+    const mounted = mount(doc, history())
+    root = mounted.root
+    await answer(first, [])
+    await answer(full, [])
+    expect(mounted.host.textContent).toContain(EMPTY_LINE)
+    recallList.mockResolvedValue([meetingNamed('ended.md')])
+    await act(async () => mounted.root.render(history('ended.md')))
+    expect(mounted.host.textContent).toContain('ended.md')
+    await act(async () => mounted.root.render(history('ended.md')))
+    expect(recallList).toHaveBeenCalledTimes(3) // the two of the first load, and one for the save
+  })
+
+  it('keeps a delete and a rename made while the full list was out', async () => {
+    const { first, full, doc } = gates()
+    const { seen, files } = mountList(doc)
+    await answer(first, [meetingNamed('a.md'), meetingNamed('b.md')])
+    expect(seen.list.partial).toBe(true)
+    act(() => {
+      seen.list.edit('a.md', null)
+      seen.list.edit('b.md', 'Renamed')
+    })
+    await answer(full, [meetingNamed('a.md'), meetingNamed('b.md'), meetingNamed('c.md')])
+    expect(files()).toEqual(['b.md', 'c.md'])
+    expect(seen.list.items[0].title).toBe('Renamed')
+  })
+
+  it('keeps a delete made while a first page was out over rows already shown', async () => {
+    const { first, full, recallList, doc } = gates()
+    const { seen, files } = mountList(doc)
+    await answer(first, [meetingNamed('a.md'), meetingNamed('b.md')])
+    await act(async () => {
+      full.reject(new Error('offline'))
+      await full.promise.catch(() => undefined)
+    })
+    const again = gate<unknown[]>()
+    recallList.mockImplementation((_trace, newest) => (newest ? again.promise : new Promise(() => undefined)))
+    await act(async () => seen.list.retryList())
+    act(() => seen.list.edit('a.md', null))
+    await answer(again, [meetingNamed('a.md'), meetingNamed('b.md')])
+    expect(files()).toEqual(['b.md'])
+  })
+
+  /** The window comes back while the full list is still out: a second request is sent for the same rows. */
+  async function refreshWhileOut() {
+    const { first, full, recallList, doc } = gates()
+    const { seen, files } = mountList(doc)
+    await answer(first, [])
+    const again = gate<unknown[]>()
+    recallList.mockImplementation(() => again.promise)
+    await act(async () => seen.list.refreshList())
+    return { full, again, seen, files }
+  }
+
+  async function fail(to: Gate<unknown[]>): Promise<void> {
+    await act(async () => {
+      to.reject(new Error('offline'))
+      await to.promise.catch(() => undefined)
+    })
+  }
+
+  it('is not answered when the full list and the refresh sent after it both fail', async () => {
+    const { full, again, seen } = await refreshWhileOut()
+    await fail(full)
+    await fail(again)
+    expect(seen.list.phase).toBe('failed')
+  })
+
+  it('shows the full list that answers after the refresh sent later failed', async () => {
+    const { full, again, seen, files } = await refreshWhileOut()
+    await fail(again)
+    await answer(full, [meetingNamed('a.md')])
+    expect(files()).toEqual(['a.md'])
+    expect(seen.list.phase).toBe('ready')
+  })
+
+  it('no longer says there are no meetings when listing an empty History again fails', async () => {
+    const { first, full, recallList, doc } = gates()
+    const { seen } = mountList(doc)
+    await answer(first, [])
+    await answer(full, [])
+    expect(seen.list.phase).toBe('ready')
+    const again = gate<unknown[]>()
+    recallList.mockImplementation(() => again.promise)
+    await act(async () => seen.list.refreshList())
+    await fail(again)
+    expect(seen.list.phase).toBe('failed')
+  })
+
+  /** A save lists again while a search is out. Main stops that search, which resolves with no hits. */
+  async function refreshDuringSearch() {
+    vi.useFakeTimers()
+    const searches: Array<Gate<unknown>> = []
+    const doc = installDom({
+      ...quietToto,
+      recallList: () => Promise.resolve([]),
+      recallSearch: () => {
+        const next = gate<unknown>()
+        searches.push(next)
+        return next.promise
+      }
+    })
+    const seen = {} as { list: ReturnType<typeof useHistoryList> }
+    function Probe(): null {
+      seen.list = useHistoryList('budget', { current: 'budget' })
+      return null
+    }
+    root = mount(doc, <Probe />).root
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250)
+    })
+    await act(async () => seen.list.refreshList())
+    vi.useRealTimers()
+    const [search, again] = searches
+    await answer(search, { hits: [], total: 0 })
+    return { again, seen }
+  }
+
+  it('does not take a stopped search for one that found nothing, and reports the failure after it', async () => {
+    const { again, seen } = await refreshDuringSearch()
+    expect(seen.list.phase).toBe('loading')
+    await act(async () => {
+      again.reject(new Error('offline'))
+      await again.promise.catch(() => undefined)
+    })
+    expect(seen.list.phase).toBe('failed')
+  })
+
+  it('shows the hits of the refresh that stopped a search, as the answer to what was typed', async () => {
+    const { again, seen } = await refreshDuringSearch()
+    await answer(again, { hits: [meetingNamed('a.md')], total: 1 })
+    expect(seen.list.items.map((row) => row.file)).toEqual(['a.md'])
+    expect(seen.list.phase).toBe('ready')
+    expect(seen.list.debouncedQ).toBe('budget')
+  })
+
+  it('starts a typed search within 120ms so warm searches meet the 300ms target', async () => {
+    vi.useFakeTimers()
+    const recallSearch = vi.fn(() => Promise.resolve({ hits: [meetingNamed('a.md')], total: 1 }))
+    const doc = installDom({
+      ...quietToto,
+      recallList: () => Promise.resolve([]),
+      recallSearch
+    })
+    const seen = {} as { list: ReturnType<typeof useHistoryList> }
+    function Probe(): null {
+      seen.list = useHistoryList('rareword', { current: 'rareword' })
+      return null
+    }
+    root = mount(doc, <Probe />).root
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120)
+    })
+    vi.useRealTimers()
+    expect(recallSearch).toHaveBeenCalledWith('rareword')
+    expect(seen.list.items.map((row) => row.file)).toEqual(['a.md'])
+  })
+})
+
 describe('History graph status poll (MF-61)', () => {
   let root: Root | null = null
 
@@ -663,5 +978,127 @@ describe('History graph status poll (MF-61)', () => {
     })
     expect(host.textContent).toContain('Status unavailable')
     expect(host.textContent).not.toContain('bad')
+  })
+})
+
+describe('the place in the History list', () => {
+  let root: Root | null = null
+
+  afterEach(() => {
+    act(() => root?.unmount())
+    root = null
+    vi.unstubAllGlobals()
+    resetCallTypes()
+  })
+
+  const all = Array.from({ length: 130 }, (_, i) => meetingNamed(`m-${i}.md`))
+
+  /** History and the other views, switched by the hook App uses. */
+  async function app(): Promise<{ host: MiniNode; go: (view: RendererView) => Promise<void> }> {
+    const doc = installDom({
+      ...quietToto,
+      recallList: () => Promise.resolve(all),
+      recallSearch: () => Promise.resolve({ hits: all.slice(0, 3), total: 3 }),
+      callTypeList: () => Promise.resolve({ 'm-1.md': { needsClassification: true } }),
+      brainStatus: () => new Promise(() => undefined),
+      reportHistoryTransition: () => Promise.resolve()
+    })
+    let setView: (view: RendererView) => void = () => undefined
+    function Shell(): ReactElement {
+      const [view, set] = useTransitionView(() => 'history')
+      setView = set
+      // App's panel is what scrolls, around the list, and it stays while the view changes inside it.
+      return view === 'history' ? (
+        <div className="test-scroller">
+          <RecallView onOpenFolder={() => undefined} />
+        </div>
+      ) : (
+        <p>elsewhere</p>
+      )
+    }
+    const mounted = mount(doc, <Shell />)
+    root = mounted.root
+    const go = async (view: RendererView): Promise<void> => {
+      await act(async () => {
+        setView(view)
+      })
+    }
+    await act(async () => undefined)
+    return { host: mounted.host, go }
+  }
+
+  const panel = (host: MiniNode): MiniNode =>
+    host.querySelectorAll('div').find((node) => node.className.includes('test-scroller'))!
+
+  const scrollTo = (host: MiniNode, top: number): void => {
+    panel(host).scrollTop = top
+    ;(document as unknown as MiniDoc).fire('scroll', panel(host))
+  }
+
+  const showAll = async (host: MiniNode): Promise<void> => {
+    const button = host.querySelectorAll('button').find((node) => node.textContent.includes('Show all'))!
+    const key = Object.keys(button).find((name) => name.startsWith('__reactProps'))!
+    await act(async () => {
+      ;(button as unknown as Record<string, { onClick: () => void }>)[key].onClick()
+    })
+  }
+
+  it('is the same after Back from a meeting, with every row still shown', async () => {
+    const { host, go } = await app()
+    await showAll(host)
+    scrollTo(host, 4200)
+    await go('review')
+    await go('history')
+    expect(host.textContent).toContain('m-129.md')
+    expect(panel(host).scrollTop).toBe(4200)
+  })
+
+  it('is not kept for History opened again from elsewhere', async () => {
+    const { host, go } = await app()
+    await showAll(host)
+    scrollTo(host, 4200)
+    await go('review')
+    await go('answer')
+    await go('history')
+    expect(host.textContent).toContain('Show all 130 meetings')
+    expect(panel(host).scrollTop).toBe(0)
+  })
+
+  /** What React holds for a node: what a person's typing or press reaches. */
+  const reactProps = <T,>(node: MiniNode): T =>
+    (node as unknown as Record<string, T>)[Object.keys(node).find((name) => name.startsWith('__reactProps'))!]
+
+  type Box = { 'aria-label'?: string; value: string; onChange: (event: { target: { value: string } }) => void }
+  const searchBox = (host: MiniNode): Box =>
+    host
+      .querySelectorAll('input')
+      .map((node) => reactProps<Box>(node))
+      .find((props) => props['aria-label'] === 'Search past meetings')!
+
+  type Toggle = { 'aria-pressed'?: boolean; onClick: () => void }
+  const callTypeToggle = (host: MiniNode): Toggle =>
+    reactProps<Toggle>(host.querySelectorAll('button').find((node) => node.textContent.includes('Needs a call type'))!)
+
+  const searchAndFilter = async (host: MiniNode): Promise<void> => {
+    await act(async () => searchBox(host).onChange({ target: { value: 'budget' } }))
+    await act(async () => callTypeToggle(host).onClick())
+  }
+
+  it('keeps the search text and the call type filter for Back from a meeting', async () => {
+    const { host, go } = await app()
+    await searchAndFilter(host)
+    await go('review')
+    await go('history')
+    expect(searchBox(host).value).toBe('budget')
+    expect(callTypeToggle(host)['aria-pressed']).toBe(true)
+  })
+
+  it('starts History empty and unfiltered when it was left another way', async () => {
+    const { host, go } = await app()
+    await searchAndFilter(host)
+    await go('answer')
+    await go('history')
+    expect(searchBox(host).value).toBe('')
+    expect(callTypeToggle(host)['aria-pressed']).toBe(false)
   })
 })

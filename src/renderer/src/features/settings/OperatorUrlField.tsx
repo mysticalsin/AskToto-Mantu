@@ -11,6 +11,7 @@ import { DEFAULT_OPERATOR_URL, embeddedOperatorUrl } from '@shared/operator'
 import type { PublicSettings } from '@shared/ipc'
 import { patchSettingsChecked } from '../../lib/settings-patch-result'
 import { ctl } from '../../ui/ctl'
+import { ManagedNote } from '../../ui/ManagedChip'
 
 export const OPERATOR_URL_INVALID = 'Enter an https:// address, or leave it empty.'
 
@@ -81,6 +82,7 @@ export function OperatorUrlField({
       <label htmlFor={inputId} className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
         Operator URL
       </label>
+      <ManagedNote locked={disabled} />
       <input
         id={inputId}
         value={draft}

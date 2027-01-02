@@ -135,7 +135,7 @@ describe('OptionalComponentsSection browser behavior (G87)', () => {
     const text = (await page.locator('section').innerText()).replace(/\s+/g, ' ')
     expect(text).toContain('Provider of whisper')
     expect(text).toContain('huggingface.co')
-    expect(text).toContain('150 MB download')
+    expect(text).toContain('157 MB download')
     expect(text).toContain('Privacy note of parakeet')
     expect(await page.getByRole('button', { name: /^Remove / }).count()).toBe(1)
     expect(await page.locator('[data-component="local-llm"] button').count()).toBe(0)
@@ -149,15 +149,25 @@ describe('OptionalComponentsSection browser behavior (G87)', () => {
     // Previewing removed nothing.
     expect(await inspect()).toMatchObject({ previews: ['whisper'], confirms: [] })
     expect((await page.getByRole('group', { name: 'Confirm removal' }).innerText()).replace(/\s+/g, ' ')).toContain(
-      'frees about 200 MB'
+      'frees about 210 MB'
     )
     await page.getByRole('button', { name: 'Confirm remove' }).click()
     await page.getByRole('status', { name: 'Removal receipt' }).waitFor()
     expect(await inspect()).toMatchObject({ confirms: ['11111111-1111-4111-8111-111111111111'] })
     const receipt = (await page.getByRole('status', { name: 'Removal receipt' }).innerText()).replace(/\s+/g, ' ')
-    expect(receipt).toContain('Freed 200 MB (measured)')
+    expect(receipt).toContain('Freed 210 MB (measured)')
     expect(receipt).toContain('Files confirmed gone.')
     // The row now reads as not downloaded and offers no Remove.
+    expect(await page.getByRole('button', { name: /^Remove / }).count()).toBe(0)
+  })
+
+  it('reads the cards again when a model was removed elsewhere on the page', async () => {
+    await mount()
+    await page.evaluate(() => {
+      ;(window.__offloadConfig as { removed: boolean }).removed = true
+      window.dispatchEvent(new CustomEvent('metis:speech-tier-changed'))
+    })
+    await page.locator('[data-component="whisper"]').getByText('Not downloaded').waitFor()
     expect(await page.getByRole('button', { name: /^Remove / }).count()).toBe(0)
   })
 

@@ -16,6 +16,7 @@ import { hashOperatorId, operatorHmacHeaders } from './operator-hmac-sign'
 import { getDurableMachineId } from './license'
 import { inspectBundleResponse } from '@shared/bundle-response'
 import { resolveOperatorBaseUrl } from '@shared/operator'
+import { mcpEndpointError } from '@shared/brain-connectors'
 import { operatorManagedCredential } from './operator-seat'
 import {
   parseOperatorIntegrationsResponse,
@@ -65,6 +66,16 @@ export interface OperatorMcpRegistration {
   /** undefined = not discovered yet (or needs rediscovery after a credential/endpoint change); an
    *  actual [] means the server was reached and genuinely declared zero tools. */
   tools?: string[]
+  /** Set when the delivered address would send the key unencrypted: the row is shown, never called. */
+  refused?: string
+}
+
+/** The same address rule as a connection of the user's own that may run on this computer. */
+function addressRefusal(baseUrl: string): string | undefined {
+  if (!mcpEndpointError('bidstack', baseUrl)) return undefined
+  const url = URL.canParse(baseUrl.trim()) ? new URL(baseUrl.trim()) : null
+  const why = !url ? 'is not valid' : url.username || url.password ? 'holds a password' : 'is not https'
+  return `Not used: its address ${why}. Ask your administrator to change it.`
 }
 
 /**
@@ -99,6 +110,8 @@ export function reconcileOperatorMcpRegistry(
       credential: it.credential,
       tools: unchanged ? prev!.tools : undefined
     })
+    const refused = addressRefusal(it.baseUrl)
+    if (refused) next.set(it.id, { ...next.get(it.id)!, tools: [], refused })
   }
   return next
 }
@@ -296,6 +309,7 @@ export async function callOperatorMcpTool(
 ): Promise<McpPushResult> {
   const reg = mcpRegistry.get(id)
   if (!reg) return { ok: false, error: 'This Operator connection is not available.' }
+  if (reg.refused) return { ok: false, error: reg.refused }
   if (reg.tools && !reg.tools.includes(toolName)) {
     return { ok: false, error: `Unknown ${reg.label} tool.` }
   }
@@ -335,6 +349,7 @@ export function operatorCrmCredentialFor(connectionKind: string): OperatorCrmCre
   if (!CRM_OPERATOR_SUBSTITUTABLE_KINDS.has(connectionKind)) return null
   const integration = operatorIntegrationFor(connectionKind as OperatorIntegrationKind)
   if (!integration || !integration.baseUrl || !integration.credential) return null
+  if (addressRefusal(integration.baseUrl)) return null
   const reg = mcpRegistry.get(integration.id)
   return {
     endpointUrl: integration.baseUrl,

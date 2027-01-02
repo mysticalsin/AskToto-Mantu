@@ -11,9 +11,11 @@
  *   saved 'them' transcript line onto clean neural speaker clusters.
  */
 import { cpus, totalmem } from 'node:os'
+import { screenSpeakerEvidence, type ScreenEvidence } from './features/speaker-from-screen/session'
 import type { DiarizationSegment } from './speaker-diarization-offline'
 import { SPEAKER_SAMPLE_RATE } from './speaker-embedding-protocol'
 import { canUpgradeSpeakerLabel, isOverlapSpeakerLabel } from '@shared/speaker-names'
+import { AFTER_STOP_SPOOL_MINUTES } from './speaker-after-stop'
 import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 
 const MIN_REDIARIZE_SAMPLES = SPEAKER_SAMPLE_RATE * 4 // Need >= 4s of remote speech to benefit
@@ -36,16 +38,26 @@ export interface SpooledChunkMeta {
   capturedAtMs: number
   /** Duration of this audio chunk (ms). */
   durationMs: number
+  /** Set on the last chunk when the session reached its recording limit: later speech was not captured. */
+  cut?: boolean
+}
+
+/** One meeting's kept remote speech, with what the screen showed while it was recorded. */
+export interface SpooledRemote {
+  pcm: Float32Array
+  timeline: SpooledChunkMeta[]
+  screen?: ScreenEvidence
 }
 
 interface SessionSpool {
   chunks: Array<{ pcm16: Int16Array; capturedAtMs: number }>
   totalSamples: number
+  cut?: boolean
 }
 
 export interface LiveSpeakerSpool {
   append: (sessionKey: string, samples: Float32Array, capturedAtMs?: number) => void
-  takeForDiarization: (sessionKey: string) => { pcm: Float32Array; timeline: SpooledChunkMeta[] } | null
+  takeForDiarization: (sessionKey: string) => SpooledRemote | null
   clear: (sessionKey?: string) => void
   sizeSamples: (sessionKey: string) => number
 }
@@ -55,7 +67,9 @@ export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): L
   const maxMinutes =
     typeof options.maxMinutes === 'number' && Number.isFinite(options.maxMinutes) && options.maxMinutes > 0
       ? options.maxMinutes
-      : hw.liveSpoolMaxMinutes
+      : hw.ultraLowSpec
+        ? AFTER_STOP_SPOOL_MINUTES
+        : hw.liveSpoolMaxMinutes
   const maxSessions =
     typeof options.maxSessions === 'number' && Number.isFinite(options.maxSessions) && options.maxSessions >= 1
       ? Math.floor(options.maxSessions)
@@ -77,8 +91,9 @@ export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): L
         spools.set(sessionKey, spool)
       }
       const remaining = maxSpoolSamples - spool.totalSamples
-      if (remaining < SPEAKER_SAMPLE_RATE * 0.25) return
       const takeLen = Math.min(samples.length, remaining)
+      if (remaining < SPEAKER_SAMPLE_RATE * 0.25 || takeLen < samples.length) spool.cut = true
+      if (remaining < SPEAKER_SAMPLE_RATE * 0.25) return
       const pcm16 = new Int16Array(takeLen)
       for (let i = 0; i < takeLen; i++) {
         const clamped = samples[i] < -1 ? -1 : samples[i] > 1 ? 1 : samples[i]
@@ -88,7 +103,7 @@ export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): L
       spool.totalSamples += takeLen
     },
 
-    takeForDiarization(sessionKey: string): { pcm: Float32Array; timeline: SpooledChunkMeta[] } | null {
+    takeForDiarization(sessionKey: string): SpooledRemote | null {
       const spool = spools.get(sessionKey)
       spools.delete(sessionKey)
       if (!spool || spool.totalSamples < MIN_REDIARIZE_SAMPLES || spool.chunks.length === 0) {
@@ -120,7 +135,9 @@ export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): L
         if (i + 1 < chunks.length) cursor += CHUNK_GAP_SAMPLES
       }
       chunks.length = 0
-      return { pcm, timeline }
+      if (spool.cut && timeline.length > 0) timeline[timeline.length - 1].cut = true
+      const screen = screenSpeakerEvidence()
+      return screen.events.length > 0 ? { pcm, timeline, screen } : { pcm, timeline }
     },
 
     clear(sessionKey?: string): void {
@@ -143,20 +160,77 @@ export interface RealignableLine {
 }
 
 /**
+ * The diarizer numbers its voices afresh. Give each one the live number most of its lines carried (one number per
+ * voice); a voice with no live number gets one that nothing else uses.
+ */
+function keepLiveNumbers(
+  lines: readonly RealignableLine[],
+  clusters: readonly (string | null)[],
+  retiredLabels: Iterable<string>
+): Map<string, string> {
+  const liveNumber = (line: RealignableLine): string | null => {
+    const name = line.name?.trim() ?? ''
+    return /^Speaker \d+$/.test(name) ? name : null
+  }
+  const votes = new Map<string, { cluster: string; live: string; count: number }>()
+  const taken = new Set<string>(retiredLabels)
+  lines.forEach((line, index) => {
+    const live = liveNumber(line)
+    if (live) taken.add(live)
+    const cluster = clusters[index]
+    if (!live || !cluster) return
+    const key = `${cluster}|${live}`
+    const vote = votes.get(key) ?? { cluster, live, count: 0 }
+    vote.count++
+    votes.set(key, vote)
+  })
+  const byNumber = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true })
+  const labels = new Map<string, string>()
+  const given = new Set<string>()
+  const ordered = [...votes.values()].sort(
+    (a, b) => b.count - a.count || byNumber(a.cluster, b.cluster) || byNumber(a.live, b.live)
+  )
+  for (const { cluster, live } of ordered) {
+    if (labels.has(cluster) || given.has(live)) continue
+    labels.set(cluster, live)
+    given.add(live)
+  }
+  for (const cluster of [...new Set(clusters)].filter((c): c is string => Boolean(c)).sort(byNumber)) {
+    if (labels.has(cluster)) continue
+    let label = cluster
+    for (let n = 1; taken.has(label) || given.has(label); n++) label = `Speaker ${n}`
+    labels.set(cluster, label)
+    given.add(label)
+  }
+  return labels
+}
+
+/**
  * Re-attribute saved live 'them' transcript lines against clean post-stop neural diarization segments
  * by matching each line's wall-clock timestamp `t` to its corresponding spooled remote chunk.
  * - Preserves user-corrected lines (`nameState === 'corrected-by-user'`).
  * - Preserves 'you' lines untouched.
+ * - Never overwrites a real name (screen, roster or person); it only links that name to the neural cluster.
+ * - A voice keeps the number most of its lines had live, so a summary written at Stop still points at the same
+ *   person. A line the recording does not cover keeps its live number, which no other voice is given.
  * - Carries forward any already-resolved real display name (e.g. from live screen OCR / Teams roster)
  *   as a cluster binding candidate for downstream `resolveClusterDisplayNames`.
  */
 export function realignSavedLinesWithDiarization<T extends RealignableLine>(
   lines: readonly T[],
   timeline: readonly SpooledChunkMeta[],
-  segments: readonly DiarizationSegment[]
-): { lines: T[]; updatedCount: number; preservedBindings: Map<string, string> } {
+  segments: readonly DiarizationSegment[],
+  /** Numbers that meant someone earlier and are no longer on any line (renamed since Stop). */
+  retiredLabels: Iterable<string> = []
+): {
+  lines: T[]
+  updatedCount: number
+  preservedBindings: Map<string, string>
+  /** The number each kept window's voice has on the saved lines, and when the window arrived. */
+  voices: { cluster: string; atMs: number }[]
+} {
   if (lines.length === 0 || timeline.length === 0 || segments.length === 0) {
-    return { lines: lines as T[], updatedCount: 0, preservedBindings: new Map() }
+    return { lines: lines as T[], updatedCount: 0, preservedBindings: new Map(), voices: [] }
   }
 
   // Pick dominant diarized speaker for each spooled chunk
@@ -182,6 +256,8 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
   // observed live via screen OCR or Teams roster on those exact timestamps.
   const bindingVotes = new Map<string, Map<string, number>>()
   let updatedCount = 0
+  const last = timeline[timeline.length - 1]
+  const cutAtMs = last.cut ? last.capturedAtMs + 3_000 : Infinity
 
   // Check if timeline is monotonic by capturedAtMs so we can binary-search [t - 12s, t + 12s] in O(log C).
   let isMonotonic = true
@@ -201,8 +277,8 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
     return lo
   }
 
-  const nextLines = lines.map((line) => {
-    if (line.speaker !== 'them' || line.nameState === 'corrected-by-user') return line
+  const clusterOf = (line: T): string | null => {
+    if (line.speaker !== 'them' || line.nameState === 'corrected-by-user' || line.t > cutAtMs) return null
     // Prefer chunks whose capture window [capturedAtMs - durationMs - 500, capturedAtMs + 3000]
     // encloses line.t; fall back to closest capturedAtMs within 12s.
     let bestChunkIdx = -1
@@ -226,8 +302,14 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
         bestChunkIdx = i
       }
     }
-    if (bestChunkIdx < 0 || bestDist > 12_000) return line
-    const neuralSpeaker = chunkSpeakers[bestChunkIdx]
+    return bestChunkIdx < 0 || bestDist > 12_000 ? null : chunkSpeakers[bestChunkIdx]
+  }
+
+  const clusters = lines.map(clusterOf)
+  const labels = keepLiveNumbers(lines, clusters, retiredLabels)
+  const nextLines = lines.map((line, index) => {
+    const cluster = clusters[index]
+    const neuralSpeaker = cluster ? labels.get(cluster) : undefined
     if (!neuralSpeaker) return line
 
     // Remember if live screen OCR / roster already resolved a real human name on this line
@@ -240,6 +322,7 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
         bindingVotes.set(neuralSpeaker, byName)
       }
       byName.set(existingName, (byName.get(existingName) ?? 0) + 1)
+      return line
     }
 
     if (line.name !== neuralSpeaker) updatedCount++
@@ -259,5 +342,9 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
     if (bestName) preservedBindings.set(cluster, bestName)
   }
 
-  return { lines: nextLines, updatedCount, preservedBindings }
+  const voices = timeline.flatMap((chunk, index) => {
+    const cluster = labels.get(chunkSpeakers[index] ?? '')
+    return cluster ? [{ cluster, atMs: chunk.capturedAtMs }] : []
+  })
+  return { lines: nextLines, updatedCount, preservedBindings, voices }
 }

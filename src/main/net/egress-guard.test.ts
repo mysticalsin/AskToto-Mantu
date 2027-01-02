@@ -1,7 +1,14 @@
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { describe, expect, it, vi } from 'vitest'
-import { installEgressGuard, type WebRequestLike } from './egress-guard'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  type EgressGuardHandle,
+  getActiveEgressAllowlist,
+  installEgressGuard,
+  isEgressHostAllowed,
+  type WebRequestLike
+} from './egress-guard'
+import { notifyEgressBlocked, setActiveEgressPolicy } from './egress-policy'
 
 vi.mock('electron', () => ({
   session: {
@@ -51,6 +58,15 @@ function fakeWebRequest(): { webRequest: WebRequestLike; fire: (url: string) => 
   }
 }
 
+const activeHandles: EgressGuardHandle[] = []
+
+afterEach(() => {
+  while (activeHandles.length > 0) {
+    activeHandles.pop()?.restore()
+  }
+  setActiveEgressPolicy(null, null)
+})
+
 function harness(allow: readonly string[] | null) {
   const baseFetch = vi.fn(async () => new Response('ok'))
   let installed: typeof fetch | null = null
@@ -66,17 +82,20 @@ function harness(allow: readonly string[] | null) {
     audit,
     log
   })
+  activeHandles.push(handle)
   return { baseFetch, installed: () => installed, audit, log, wr, handle }
 }
 
 function realFetchGuard(allow: readonly string[]) {
-  return installEgressGuard(allow, {
+  const handle = installEgressGuard(allow, {
     baseFetch: globalThis.fetch,
     setGlobalFetch: () => {},
     webRequest: null,
     audit: () => {},
     log: { info: () => {}, warn: () => {} }
   })
+  activeHandles.push(handle)
+  return handle
 }
 
 describe('installEgressGuard', () => {
@@ -390,5 +409,27 @@ describe('installEgressGuard', () => {
     expect(handle.enforcing).toBe(true)
     expect(log.warn.mock.calls.some((c) => String(c[0]).includes('only main-process fetch'))).toBe(true)
     expect(audit).toHaveBeenCalledWith('net.egress.policy', { hosts: 1, chromiumHook: false })
+    handle.restore()
+  })
+
+  it('exposes active allowlist state, audits websocket blocks, and restores on cleanup', () => {
+    expect(getActiveEgressAllowlist()).toBeNull()
+    expect(isEgressHostAllowed('operator.example')).toBe(true)
+
+    const h = harness(['allowed.example'])
+    try {
+      expect(getActiveEgressAllowlist()).toEqual(['allowed.example'])
+      expect(isEgressHostAllowed('allowed.example')).toBe(true)
+      expect(isEgressHostAllowed('operator.example')).toBe(false)
+
+      notifyEgressBlocked('operator.example', 'websocket')
+      expect(h.audit).toHaveBeenCalledWith('net.egress.blocked', { host: 'operator.example', via: 'websocket' })
+      expect([...h.handle.blocked]).toEqual(['operator.example'])
+    } finally {
+      h.handle.restore()
+    }
+
+    expect(getActiveEgressAllowlist()).toBeNull()
+    expect(isEgressHostAllowed('operator.example')).toBe(true)
   })
 })

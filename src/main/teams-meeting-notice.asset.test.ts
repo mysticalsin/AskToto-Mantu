@@ -42,6 +42,7 @@ const event = (start: string, end: string, joinUrl?: string, extra: Record<strin
   start: { dateTime: naive(start) },
   end: { dateTime: naive(end) },
   onlineMeeting: joinUrl ? { joinUrl } : null,
+  subject: 'Weekly review',
   ...extra
 })
 const ok = (value: unknown) => ({ ok: true, status: 200, json: async () => value }) as unknown as Response
@@ -71,6 +72,7 @@ function scripted(events: unknown[], statuses: number[]) {
   const d: TeamsNoticeDeps = {
     now: () => NOW,
     toldDir,
+    callTitles: async () => ['Weekly review | Microsoft Teams'],
     getToken: vi.fn(async () => 'tok'),
     fetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
@@ -95,6 +97,7 @@ function deps(events: unknown[]) {
   const d = {
     now: () => NOW,
     toldDir,
+    callTitles: async () => ['Weekly review | Microsoft Teams'],
     getToken: vi.fn(async () => 'tok'),
     fetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
@@ -267,6 +270,7 @@ describe('Teams notice card and plain-text fallback', () => {
     const d: TeamsNoticeDeps = {
       now: () => NOW,
       toldDir,
+      callTitles: async () => ['Weekly review | Microsoft Teams'],
       getToken: vi.fn(async () => 'tok'),
       fetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input)

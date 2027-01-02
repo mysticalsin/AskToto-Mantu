@@ -78,8 +78,9 @@ describe('checkCliSession passes the login identity the fake CLI requires', () =
     expect(env.TMPDIR).toBe('/tmp/example')
     expect(env.ANTHROPIC_API_KEY).toBeUndefined()
     expect((probe?.[2] as { timeout?: number }).timeout).toBeLessThanOrEqual(8_000)
-    expect(JSON.stringify(h.execFileImpl.mock.calls)).not.toContain('--disallowedTools')
-    expect(JSON.stringify(h.execFileImpl.mock.calls)).not.toContain('-p')
+    const allArgs = h.execFileImpl.mock.calls.flatMap((call) => (call[1] as string[]) ?? [])
+    expect(allArgs).not.toContain('--disallowedTools')
+    expect(allArgs).not.toContain('-p')
   })
 
   it('an empty USER is not a login, so the same fake CLI stays signed out', async () => {

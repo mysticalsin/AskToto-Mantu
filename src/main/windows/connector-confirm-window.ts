@@ -10,7 +10,7 @@
  * (`window.metisConfirm`) and its own bundled page. It may not navigate, redirect, open windows or retitle itself, and
  * it follows the one "Hide from screen capture" setting like every other visible Métis window (R038).
  */
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, session } from 'electron'
 import { windowPolicy } from '@shared/window-layering'
 import { devToolsEnabled } from '../dev-env'
 import { pinWindowOnAllWorkspaces } from '../overlay-workspace-pinning'
@@ -38,8 +38,12 @@ export interface ConnectorConfirmWindowHandle {
 }
 
 export const CONNECTOR_CONFIRM_WINDOW_SIZE = Object.freeze({ width: 460, height: 520 })
+const CONNECTOR_CONFIRM_PARTITION = 'connector-confirm'
 
 export function createConnectorConfirmWindow(opts: ConnectorConfirmWindowOptions): ConnectorConfirmWindowHandle {
+  const ses = session.fromPartition(CONNECTOR_CONFIRM_PARTITION)
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  ses.setPermissionCheckHandler(() => false)
   const win = new BrowserWindow({
     ...CONNECTOR_CONFIRM_WINDOW_SIZE,
     // A literal so the window-title audit can read it.
@@ -60,7 +64,7 @@ export function createConnectorConfirmWindow(opts: ConnectorConfirmWindowOptions
       webviewTag: false,
       webSecurity: true,
       spellcheck: false,
-      partition: 'connector-confirm',
+      partition: CONNECTOR_CONFIRM_PARTITION,
       devTools: devToolsEnabled()
     }
   })

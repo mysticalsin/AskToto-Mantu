@@ -1,4 +1,5 @@
 import { net, type App, type IpcMain } from 'electron'
+import { appFetch } from '../net/app-request'
 import { policyCapabilityFor } from '@shared/capability-router'
 import type { IntelBrief, IntelTestReply, PrepMemoryItem } from '@shared/live-coach/company-intel'
 import type { MonidMeetingPrepResult } from '@shared/monid-prep'
@@ -11,6 +12,7 @@ import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
 import { buildBrainContextWithSources } from '../brain/context'
 import { syncAgendaMemoryIfDue } from '../brain/agenda-memory'
 import { calendarPastHistoryForBrain } from '../calendar'
+import { isStoredForSales } from '../brain/meeting-notes'
 import { brainLookupFrom, gatherCoachGrounding } from '../features/live-coach/coach-brain-context'
 import { coachScreenTerms, withScreenTerms } from '../features/live-coach/coach-screen-terms'
 import { activeScreenRing } from '../features/screen-ocr/screen-ring'
@@ -77,7 +79,12 @@ export interface LiveCoachWiringDeps {
    * The custom connections the coach may read from, once the person switches one on for it. Without it the coach has
    * no connections and the sources channels are not registered.
    */
-  customMcp?: { registry: Pick<CustomMcpRegistry, 'list'>; service: Pick<CustomMcpService, 'callTool'> }
+  customMcp?: {
+    registry: Pick<CustomMcpRegistry, 'list'>
+    service: Pick<CustomMcpService, 'callTool'>
+    /** The company's rule against servers of a person's own, or null. */
+    ownServersRule(): Promise<string | null>
+  }
   /** Test seam: a stand-in company intel. Without it the production one is built (every source off until switched on). */
   intel?: CompanyIntel
   /** Test seam: a stand-in brief. Without it the production brief and its T-10 timer are built on first need. */
@@ -93,6 +100,14 @@ function normalizePrepCompany(company: string): string {
   return company.trim().toLowerCase().replace(/\s+/g, ' ')
 }
 
+/** Whether news was searched for this answer. Added on the way out, so a cached dossier never carries an old state. */
+function withNewsState(brief: IntelBrief, reply: IntelTestReply): IntelBrief {
+  if (reply.kind === 'off') return { ...brief, news: 'off' }
+  if (reply.kind !== 'empty') return brief
+  if (reply.unasked) return { ...brief, news: 'unasked' }
+  return reply.failed?.length ? { ...brief, unreached: reply.failed } : brief
+}
+
 function compassEgressFetch(): typeof fetch {
   return ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const host = requestHostname(input)
@@ -105,7 +120,9 @@ function compassEgressFetch(): typeof fetch {
     if (!host || !hostAllowed(host, allow)) {
       return Promise.reject(new Error(`Blocked by egressAllowlist: ${host ?? 'unknown'}`))
     }
-    return (net?.fetch ? net.fetch(input as string, init as never) : fetch(input, init)) as ReturnType<typeof fetch>
+    return (
+      typeof net?.fetch === 'function' ? appFetch(input as string, init as never) : fetch(input, init)
+    ) as ReturnType<typeof fetch>
   }) as typeof fetch
 }
 
@@ -114,7 +131,7 @@ function compassEgressFetch(): typeof fetch {
  * `createOwnerSessionWiring`, so index.ts gains no lines. The provider seam is the one live translation uses. Nothing
  * live runs without a recorded yes, and the QA harness exists only in an unpackaged build started with its flag.
  */
-function monidResultToPrepMemory(company: string, res: MonidMeetingPrepResult | null): PrepMemoryItem[] {
+export function monidResultToPrepMemory(company: string, res: MonidMeetingPrepResult | null): PrepMemoryItem[] {
   if (!res?.company) return []
   const c = res.company
   const facts: string[] = []
@@ -127,7 +144,7 @@ function monidResultToPrepMemory(company: string, res: MonidMeetingPrepResult | 
     out.push({
       title: `Monid 360: ${c.name || company}`,
       summary: facts.join(' | ').slice(0, 260),
-      source: 'second-brain'
+      source: 'research'
     })
   }
   const latestPost = c.recentPosts[0]
@@ -135,7 +152,7 @@ function monidResultToPrepMemory(company: string, res: MonidMeetingPrepResult | 
     out.push({
       title: `${c.name || company} latest LinkedIn signal`,
       summary: latestPost.text.slice(0, 260),
-      source: 'second-brain'
+      source: 'research'
     })
   }
   return out
@@ -339,6 +356,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
           sources: createCoachSources({
             registry: deps.customMcp.registry,
             service: deps.customMcp.service,
+            ownServersRule: deps.customMcp.ownServersRule,
             settings: () => {
               const s = deps.providerDeps().getSettings()
               return {
@@ -412,19 +430,14 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
           return null
         }
       })()
-      const brainSearch = async (query: string) => {
-        if (!settings) return []
-        try {
-          const lookup = brainLookupFrom(await buildBrainContextWithSources(settings, query))
-          if (!lookup.ok) return []
-          return lookup.hits.map((hit) => ({
-            text: settings.redactSensitive && callDeps?.redactSecrets ? callDeps.redactSecrets(hit.text) : hit.text,
-            source: hit.source,
-            date: hit.date
-          }))
-        } catch {
-          return []
-        }
+      // Saved meetings are read here for a briefing: only what the memory stored for sales use, redacted.
+      const meetingRead = {
+        meetingsRoot,
+        teamRoots: settings?.teamTranscriptFolders,
+        ...(settings ? { mayRead: (file: string) => isStoredForSales(settings, file) } : {}),
+        ...(settings?.redactSensitive && callDeps?.redactSecrets
+          ? { redact: (text: string) => callDeps.redactSecrets(text) }
+          : {})
       }
       const askFastLlm = (() => {
         if (!settings) return undefined
@@ -481,20 +494,20 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
         if (cached) {
           return {
             kind: 'ready',
-            brief: cached,
+            brief: withNewsState(cached, reply),
             ...(reply.needsContact ? { needsContact: true } : {})
           }
         }
         ;[localMemory, compassHit, monidHit] = await Promise.all([
-          findLocalMemoryContext({ company: cleanCompany, meetingsRoot, brainSearch }).catch(() => []),
+          findLocalMemoryContext({ company: cleanCompany, ...meetingRead }).catch(() => []),
           mantuCompassLookup ? mantuCompassLookup(cleanCompany).catch(() => null) : Promise.resolve(null),
           monidPrep ? monidPrep.lookupCompanyForCoach(cleanCompany).catch(() => null) : Promise.resolve(null)
         ])
       } else {
-        // Cold path: overlap public intel, local Second Brain / meetings, MantuCompass Dust, and Monid 360 in parallel.
+        // Cold path: overlap public intel, saved meetings, MantuCompass Dust, and Monid 360 in parallel.
         ;[reply, localMemory, compassHit, monidHit] = await Promise.all([
           intel.test(company),
-          findLocalMemoryContext({ company: cleanCompany, meetingsRoot, brainSearch }).catch(() => []),
+          findLocalMemoryContext({ company: cleanCompany, ...meetingRead }).catch(() => []),
           mantuCompassLookup ? mantuCompassLookup(cleanCompany).catch(() => null) : Promise.resolve(null),
           monidPrep ? monidPrep.lookupCompanyForCoach(cleanCompany).catch(() => null) : Promise.resolve(null)
         ])
@@ -517,7 +530,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
           rememberCached(briefGenMs, enriched)
           return {
             kind: 'ready',
-            brief: enriched,
+            brief: withNewsState(enriched, reply),
             ...(reply.needsContact ? { needsContact: true } : {})
           }
         }

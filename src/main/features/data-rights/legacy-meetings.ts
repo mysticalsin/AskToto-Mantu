@@ -1,6 +1,7 @@
 import type { Dirent } from 'node:fs'
 import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isOpenAccountName } from '../../memory-partition/item-owner'
 
 export interface LegacyMeetingsDeps {
   /** The pre-rename "AskToto Meetings" folder, a sibling of the resolved meetings folder. */
@@ -28,7 +29,13 @@ export async function eraseLegacyOwnedMeetings(deps: LegacyMeetingsDeps): Promis
   let deleted = 0
   let failed = 0
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.md') || entry.name === 'README.md' || entry.name === 'index.md')
+    if (
+      !entry.isFile() ||
+      !entry.name.endsWith('.md') ||
+      entry.name === 'README.md' ||
+      entry.name === 'index.md' ||
+      !isOpenAccountName(entry.name)
+    )
       continue
     try {
       const owned = await deps.isOwned(deps.folder, entry.name)

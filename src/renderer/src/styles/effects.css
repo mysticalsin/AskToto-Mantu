@@ -1,15 +1,10 @@
 /* Animated rainbow contour — shown around the ask bar while the agent is working (replaces the old
-   stop-square as the "thinking" signal). A rotating conic-gradient is masked to a thin border ring so
+   stop-square as the "thinking" signal). A conic-gradient is masked to a thin border ring so
    only the outline is colored; the input/buttons inside stay untouched. pointer-events:none so it
    never intercepts clicks. */
-@property --rainbow-angle {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
-}
-@keyframes cl-rainbow-spin {
+@keyframes cl-ring-breathe {
   to {
-    --rainbow-angle: 360deg;
+    opacity: 0.45;
   }
 }
 .rainbow-ring {
@@ -21,24 +16,14 @@
   inset: 0;
   border-radius: inherit;
   padding: 1.5px;
-  background: conic-gradient(
-    from var(--rainbow-angle),
-    #ff3b30,
-    #ff9500,
-    #34c759,
-    #32ade6,
-    #007aff,
-    #af52de,
-    #ff2d55,
-    #ff3b30
-  );
+  background: conic-gradient(from 0deg, #ff3b30, #ff9500, #34c759, #32ade6, #007aff, #af52de, #ff2d55, #ff3b30);
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  animation: cl-rainbow-spin 2.6s linear infinite;
-  will-change: background;
+  /* Opacity only: a spinning gradient angle repainted the ring on every vsync for a whole meeting. */
+  animation: cl-ring-breathe 1.3s steps(12) infinite alternate;
   pointer-events: none;
   z-index: var(--z-ring);
 }
@@ -61,10 +46,10 @@
   background-image:
     linear-gradient(var(--glass-fill), var(--glass-fill)),
     linear-gradient(var(--glass-scrim-bar), var(--glass-scrim-bar)),
-    conic-gradient(from var(--rainbow-angle), #ff3b30, #ff9500, #34c759, #32ade6, #007aff, #af52de, #ff2d55, #ff3b30);
+    conic-gradient(#ff3b30, #ff9500, #34c759, #32ade6, #007aff, #af52de, #ff2d55, #ff3b30);
   background-origin: padding-box, padding-box, border-box;
   background-clip: padding-box, padding-box, border-box;
-  animation: cl-rainbow-spin 2.6s linear infinite;
+  /* Still: the ring is a layer of the chip itself, so any motion would repaint or fade the label. */
 }
 
 /* "Hidden from screen sharing" (stealth ON = contentProtection on) indicator — a multi-colour aurora
@@ -99,17 +84,7 @@
   inset: 0;
   border-radius: inherit;
   padding: 2.5px;
-  background: conic-gradient(
-    from var(--rainbow-angle),
-    #ff3b30,
-    #ff9500,
-    #34c759,
-    #32ade6,
-    #007aff,
-    #af52de,
-    #ff2d55,
-    #ff3b30
-  );
+  background: conic-gradient(from 0deg, #ff3b30, #ff9500, #34c759, #32ade6, #007aff, #af52de, #ff2d55, #ff3b30);
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
@@ -515,4 +490,21 @@ html.metis-onboarding-settled .onboard-kinetic-grid {
 }
 .demo-preview input::placeholder {
   opacity: 0.6;
+}
+
+/* Low tier: no endless decorative motion. Any running animation makes the transparent window recomposite, which is
+   the whole cost on software-composited laptops. */
+:root[data-quality-tier="low"] .rainbow-ring::before,
+:root[data-quality-tier="low"] .aw-hidden-rainbow::before {
+  animation: none;
+}
+/* The recording dot is a consent signal, so it moves on every tier: here two held states per cycle, about one
+   update a second. !important outranks the reduced-motion rule in overlay-motion.css. */
+:root[data-quality-tier="low"] .rec-dot {
+  animation: asktoto-loading-pulse 2s steps(1) infinite !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rainbow-ring::before {
+    animation: none;
+  }
 }

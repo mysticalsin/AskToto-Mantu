@@ -1,13 +1,32 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, mkdir, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   importDictationArchive,
   importTranscriptFolder,
   parseDictationSqliteArchive,
   scanZoomRecordings
 } from './external-history-importer'
+import { sweepDictationDatabaseCopies } from './read-dictation-database'
+
+/** Names a listing shows as plain files although they cannot be read, as a cloud-only file does while offline. */
+const unreadable = vi.hoisted(() => new Set<string>())
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  const readdir = async (...args: Parameters<typeof actual.readdir>): Promise<unknown> => {
+    const entries = (await actual.readdir(...args)) as unknown as {
+      name: string
+      isFile(): boolean
+      isDirectory(): boolean
+    }[]
+    return entries.map((entry) =>
+      unreadable.has(entry.name) ? { name: entry.name, isFile: () => true, isDirectory: () => false } : entry
+    )
+  }
+  return { ...actual, readdir }
+})
 
 const tempDirs: string[] = []
 
@@ -56,6 +75,39 @@ describe('scanZoomRecordings', () => {
     expect(second.skipped).toBe(1)
     expect(second.items).toEqual([])
   })
+
+  it('leaves a recording whose transcript gives no answer for the next import, and says so', async () => {
+    const root = await makeTempDir()
+    const meetingDir = join(root, '2026-04-12 14.30.00 Weekly Architecture Review')
+    // A folder where the transcript belongs: listed as a file by the stand-in below, and every read of it fails.
+    await mkdir(join(meetingDir, 'late.vtt'), { recursive: true })
+    await writeFile(join(meetingDir, 'audio_only.m4a'), Buffer.from('fake-m4a-bytes'))
+    unreadable.add('late.vtt')
+
+    const first = await scanZoomRecordings(root)
+    expect(first).toMatchObject({ items: [], scanned: 1, skipped: 0 })
+    expect(first.errors).toEqual([expect.stringContaining('Could not read ')])
+
+    unreadable.clear()
+    await rm(join(meetingDir, 'late.vtt'), { recursive: true })
+    await writeFile(
+      join(meetingDir, 'late.vtt'),
+      'WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n<v Alice Martin>Welcome.</v>\n'
+    )
+    const second = await scanZoomRecordings(root)
+    expect(second.errors).toEqual([])
+    expect(second.items).toMatchObject([{ transcriptText: 'Alice Martin: Welcome.' }])
+  })
+
+  it('names a recording without a usable topic by a word and its date', async () => {
+    const root = await makeTempDir()
+    for (const folder of ['2026-04-12 14.30.00', '2026-04-13 09.00.00 1-1']) {
+      await mkdir(join(root, folder), { recursive: true })
+      await writeFile(join(root, folder, 'meeting_saved_chat.txt'), `Talk of ${folder}`)
+    }
+    const { items } = await scanZoomRecordings(root)
+    expect(items.map((item) => item.title)).toEqual(['Zoom Recording 2026-04-12', 'Zoom Recording 1-1'])
+  })
 })
 
 describe('importTranscriptFolder', () => {
@@ -93,6 +145,14 @@ describe('importTranscriptFolder', () => {
     expect(rerun.items).toEqual([])
     expect(rerun.skipped).toBe(4)
   })
+
+  it('keeps the date of a file that is called only by it, since History drops a title without letters', async () => {
+    const dir = await makeTempDir()
+    await writeFile(join(dir, '2026-05-01.txt'), 'We met.')
+    await writeFile(join(dir, 'short.md'), '# Q3\nWe met again.')
+    const { items } = await importTranscriptFolder(dir)
+    expect(items.map((item) => item.title)).toEqual(['Imported Transcript 2026 05 01', 'Imported Transcript Q3'])
+  })
 })
 
 describe('parseDictationSqliteArchive & importDictationArchive', () => {
@@ -123,7 +183,7 @@ describe('parseDictationSqliteArchive & importDictationArchive', () => {
     expect(first.errors).toEqual([])
     expect(first.scanned).toBe(3)
     expect(first.items).toHaveLength(1)
-    expect(first.skipped).toBe(2)
+    expect(first).toMatchObject({ skipped: 1, empty: 1 })
     expect(first.items[0]).toMatchObject({
       text: 'Send the Q4 forecast before 5 PM.',
       rawText: 'send the q four forecast before five pm',
@@ -136,7 +196,7 @@ describe('parseDictationSqliteArchive & importDictationArchive', () => {
     const existingHashes = new Set(first.items.map((item) => item.contentHash))
     const directRepeat = parseDictationSqliteArchive(rows, { existingHashes })
     expect(directRepeat.items).toEqual([])
-    expect(directRepeat.skipped).toBe(3)
+    expect(directRepeat).toMatchObject({ skipped: 2, empty: 1 })
   })
 
   it('imports JSON and CSV external dictation archives cleanly', async () => {
@@ -164,5 +224,43 @@ describe('parseDictationSqliteArchive & importDictationArchive', () => {
     expect(csvRes.items).toHaveLength(1)
     expect(csvRes.items[0].text).toBe('Reviewed budget, approved phase 2.')
     expect(csvRes.items[0].appName).toBe('Notes')
+  })
+})
+
+describe('the time of a dictation row', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const read = (timestamp: unknown) => parseDictationSqliteArchive([{ text: 'Words.', timestamp }]).items[0]!
+
+  it.each(['0', 0, '20261105'])('takes %j for no time, and still knows the row as it was hashed before', (value) => {
+    const entry = read(value)
+    expect(entry.createdAt).toBeUndefined()
+    const seconds = new Date(Number(value) * 1000).toISOString()
+    expect(entry.contentHash).toBe(
+      createHash('sha256').update(`external-dictation-archive\0${seconds}\0Words.\0`).digest('hex')
+    )
+  })
+
+  it('keeps a date without a time of day on that day, west of Greenwich too', () => {
+    vi.stubEnv('TZ', 'America/Toronto')
+    expect(read('2026-11-05').createdAt).toBe('2026-11-05T05:00:00.000Z')
+  })
+})
+
+describe('a database copy left behind by a quit', () => {
+  it('is removed at the next start, and nothing else is', async () => {
+    const dir = await makeTempDir()
+    const hourAgo = new Date(Date.now() - 3_600_000)
+    for (const name of ['metis-dictation-db-old', 'metis-dictation-db-now', 'someone-else']) {
+      await mkdir(join(dir, name))
+      await writeFile(join(dir, name, 'archive.sqlite'), 'rows')
+      if (name !== 'metis-dictation-db-now') await utimes(join(dir, name), hourAgo, hourAgo)
+    }
+
+    await sweepDictationDatabaseCopies(dir)
+
+    expect((await readdir(dir)).sort()).toEqual(['metis-dictation-db-now', 'someone-else'])
   })
 })

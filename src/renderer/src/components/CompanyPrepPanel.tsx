@@ -7,6 +7,7 @@ import {
   type IntelBullet,
   type IntelTestReply
 } from '@shared/live-coach/company-intel'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { safeHref } from '@shared/safe-url'
 
 export interface RecentMeetingRef {
@@ -20,7 +21,7 @@ export type PrepDossierState =
   | { phase: 'loading'; company: string }
   | { phase: 'needs-sources'; company: string }
   | { phase: 'ready'; company: string; brief: IntelBrief; openers: readonly string[] }
-  | { phase: 'empty'; company: string }
+  | { phase: 'empty'; company: string; failed?: readonly string[]; unasked?: boolean }
   | { phase: 'error'; company: string }
 
 export interface CompanyPrepPanelProps {
@@ -53,6 +54,20 @@ const CITATION_PILL =
   'inline-flex items-center rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-2 py-px text-[11px] text-[color:var(--color-ink-3)]'
 const CITATION_LINK =
   'no-drag cl-focus inline-flex items-center gap-1 rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-2 py-px text-[11px] text-[color:var(--color-ink-2)] transition-colors hover:border-[var(--color-hair-strong)] hover:text-[color:var(--color-ink)]'
+
+const NEWS_OFF = 'Major media sources are currently off for Company Prep.'
+
+const couldNotReach = (sources: readonly string[]): string =>
+  LIVE_COACH_COPY.intel.testFailed.replace('{sources}', sources.join(', '))
+
+/** What a brief without headlines says. "Found none" only where news was searched and the sources answered. */
+function noNewsLine(brief: IntelBrief, company: string): string {
+  if (brief.news === 'off') return NEWS_OFF
+  if (brief.news === 'unasked') return LIVE_COACH_COPY.intel.testUnasked
+  return brief.unreached?.length
+    ? couldNotReach(brief.unreached)
+    : `No recent major-media headlines found for ${company}.`
+}
 
 const FUNDING_RE = /\b(fund(?:ed|ing)|raise[sd]?|series\s+[a-f]|invest(?:ment|ed|ing|or))\b/i
 const MA_RE = /\b(acquir(?:e[sd]?|ing)|acquisition|merger|buyout)\b/i
@@ -127,14 +142,15 @@ export function formatBriefForClipboard(company: string, brief: IntelBrief, open
     } else if (dossier.newsRecap.length > 0) {
       for (const item of dossier.newsRecap) lines.push(`- ${item}`)
     } else {
-      lines.push(`- No recent major-media headlines found for ${title}.`)
+      lines.push(`- ${noNewsLine(brief, title)}`)
     }
 
-    lines.push('', 'Mantu Intelligence & past conversations:')
+    lines.push('', `${memoryHeading(dossier.memoryContext)}:`)
     if (dossier.memoryContext.length > 0) {
       for (const mem of dossier.memoryContext) {
         const datePart = mem.date ? ` (${shortDate(mem.date)})` : ''
-        lines.push(`- ${mem.title}${datePart}: ${mem.summary}`)
+        const tag = mem.source === 'research' ? 'Research, ' : ''
+        lines.push(`- ${tag}${mem.title}${datePart}: ${mem.summary}`)
       }
     } else {
       lines.push(`- No prior meetings or notes found for ${title} yet.`)
@@ -182,6 +198,12 @@ function splitLabeledMove(text: string): { label: string | null; body: string } 
   const m = /^(Opening hook|Discovery angle|Watch-out|Next step):\s*(.+)$/i.exec(text)
   if (!m) return { label: null, body: text }
   return { label: m[1]!, body: m[2]! }
+}
+
+/** Research is named as such: it is not a past conversation with the company. */
+function memoryHeading(items: readonly { source: string }[]): string {
+  const research = items.some((item) => item.source === 'research')
+  return `Mantu Intelligence & past conversations${research ? ', and research' : ''}`
 }
 
 function escapeRegex(text: string): string {
@@ -280,7 +302,7 @@ export function CompanyPrepPanel({
         setState({ phase: 'ready', company: reply.brief.company || company, brief: reply.brief, openers })
         return
       }
-      setState({ phase: 'empty', company })
+      setState({ phase: 'empty', company, failed: reply.failed, unasked: reply.unasked })
     } catch {
       if (!mountedRef.current || attemptRef.current !== attempt) return
       setRefreshing(false)
@@ -443,9 +465,7 @@ export function CompanyPrepPanel({
 
       {state.phase === 'needs-sources' && (
         <div className={cardClass} data-prep-needs-sources>
-          <p className="text-[12px] text-[color:var(--color-ink-2)]">
-            Major media sources are currently off for Company Prep.
-          </p>
+          <p className="text-[12px] text-[color:var(--color-ink-2)]">{NEWS_OFF}</p>
           {onEnableMajorMedia && (
             <div className="pt-1">
               <button
@@ -466,7 +486,11 @@ export function CompanyPrepPanel({
       {state.phase === 'empty' && (
         <div className={cardClass} data-prep-empty>
           <p className="text-[12px] text-[color:var(--color-ink-2)]">
-            {`No recent verified coverage found for ${state.company}.`}
+            {state.failed?.length
+              ? couldNotReach(state.failed)
+              : state.unasked
+                ? LIVE_COACH_COPY.intel.testUnasked
+                : `No recent verified coverage found for ${state.company}.`}
           </p>
         </div>
       )}
@@ -583,13 +607,13 @@ export function CompanyPrepPanel({
                   </ul>
                 ) : (
                   <p className="text-[12px] text-[color:var(--color-ink-2)]">
-                    {`No recent major-media headlines found for ${state.company}.`}
+                    {noNewsLine(state.brief, state.company)}
                   </p>
                 )}
               </div>
 
               <div className={cardClass} data-prep-section="memory">
-                <h3 className={SECTION_HEADING}>Mantu Intelligence &amp; past conversations</h3>
+                <h3 className={SECTION_HEADING}>{memoryHeading(dossier.memoryContext)}</h3>
                 {dossier.memoryContext.length > 0 ? (
                   <ul className={`m-0 flex list-none flex-col p-0 ${compact ? 'gap-1.5' : 'gap-2'}`}>
                     {dossier.memoryContext.map((item, idx) => (
@@ -598,7 +622,11 @@ export function CompanyPrepPanel({
                           <span className="text-[12px] font-medium text-[color:var(--color-ink)]">{item.title}</span>
                           {item.date && <span className={CITATION_PILL}>{shortDate(item.date)}</span>}
                           <span className={CITATION_PILL}>
-                            {item.source === 'meeting' ? 'Meeting' : 'Mantu Intelligence'}
+                            {item.source === 'meeting'
+                              ? 'Meeting'
+                              : item.source === 'research'
+                                ? 'Research'
+                                : 'Mantu Intelligence'}
                           </span>
                         </div>
                         <p className="m-0 text-[12px] leading-snug text-[color:var(--color-ink-2)]">{item.summary}</p>

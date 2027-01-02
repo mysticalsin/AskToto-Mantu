@@ -91,10 +91,11 @@ function clip(value: string, max: number): string {
   const text = value.replace(/\s+/g, ' ').trim()
   return text.length <= max ? text : text.slice(0, max).trimEnd()
 }
+/** A file name reads as words; a meeting title stands as it is. */
 function displaySource(source: string): string {
+  if (!/\.md$/i.test(source)) return source
   const file = source.split(/[/\\]/).pop() ?? source
-  const bare = file.replace(/\.[a-z0-9]{1,8}$/i, '')
-  return bare.replace(/[-_]+/g, ' ').trim() || 'Notes'
+  return file.slice(0, -3).replace(/[-_]+/g, ' ').trim() || 'Notes'
 }
 /** Last inline cite on one sentence. Nothing else is allowed to name the meeting. */
 function inlineCite(text: string): { source: string; date: string | null } | null {
@@ -105,9 +106,10 @@ function inlineCite(text: string): { source: string; date: string | null } | nul
     if (match[2]) found.push({ at, source: match[2].trim(), date: (match[3] ?? '').trim() })
     else {
       const inner = (match[1] ?? '').trim()
-      const dated = /^([^,]+),\s*([^,]+)$/.exec(inner)
-      if (dated) found.push({ at, source: displaySource(dated[1]), date: dated[2].trim() })
-      else if (inner && !inner.includes(',')) {
+      // The date is at the end, so a title may hold commas. A date written another way needs the only comma.
+      const dated = /^(.+),\s*(\d{4}-\d{2}-\d{2})$/.exec(inner) ?? /^([^,]+),\s*([^,]+)$/.exec(inner)
+      if (dated) found.push({ at, source: displaySource(dated[1].trim()), date: dated[2].trim() })
+      else if (inner) {
         found.push({ at, source: displaySource(inner), date: null })
       }
     }
@@ -130,7 +132,8 @@ export function brainLookupFrom(result: {
   for (const raw of body.split('\n')) {
     const line = raw.trim()
     if (!line || line.startsWith('(')) continue
-    for (const piece of line.split(/(?<=[.!?])\s+/)) {
+    // A stop inside a cite ("Dr. Lee") does not end the sentence.
+    for (const piece of line.split(/(?<=[.!?])\s+(?![^[\]]*\])/)) {
       const text = piece.trim()
       const cite = inlineCite(text)
       if (cite) hits.push({ text, source: cite.source, date: cite.date })

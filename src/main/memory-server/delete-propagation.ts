@@ -1,5 +1,6 @@
 import { editMeetingIndex, removeMeetingFile } from '../meeting-files'
 import { removeMeetingRecordEdits } from '../features/meeting-record'
+import { meetingWithdrawn } from '../infra/meeting-withdrawn'
 import { defaultRecordEditsDeps } from '../features/meeting-record/default-deps'
 import { meetingAudioDeleted } from '../features/meetings/meeting-audio-lifecycle'
 import { deleteMemoryForLocalMeeting } from './meeting-deletion'
@@ -37,4 +38,5 @@ export async function deleteMeetingWithMemoryPropagation(
 export async function propagateMeetingMemoryDeletion(file: string): Promise<void> {
   await deleteMemoryForLocalMeeting(file)
   await meetingAudioDeleted(file) // the temporary audio and any running careful pass go with the meeting
+  await meetingWithdrawn() // saved answers made from meetings go too
 }

@@ -6,13 +6,14 @@ import { app } from 'electron'
 import { join } from 'node:path'
 import {
   PARAKEET_TDT_V3_INT8,
+  PARAKEET_ULTRA_INT8,
   WHISPER_BASE_Q8,
-  resolveSpeechPack,
+  resolveInstalledSpeechPack,
   type SpeechPackComponentId,
   type SpeechPackReadiness
 } from './features/components'
 import { selectedAsrEngine } from './asr-selected-engine'
-import { speechBackupStatus, speechBackupUsable } from './speech-backup-status'
+import { speechBackupQueued, speechBackupStatus, speechBackupUsable } from './speech-backup-status'
 
 export interface LeanPackProfile {
   profile: 'full' | 'lean' | 'development' | null
@@ -27,7 +28,7 @@ export const ASR_SPEECH_PROFILE_INVALID =
  * only `ready` makes Parakeet usable, so this is only asked when it is not.
  */
 export function asrSpeechBackupMissingMessage(status = speechBackupStatus()): string {
-  switch (status?.state) {
+  switch (status === null && speechBackupQueued() ? 'waiting' : status?.state) {
     case 'waiting':
     case 'downloading':
     case 'verifying':
@@ -67,6 +68,8 @@ export function userDataSpeechPackRoot(): string {
   return join(app.getPath('userData'), 'speech-packs')
 }
 
+const previousParakeet = (engine: string) => (engine === 'parakeet' ? PARAKEET_ULTRA_INT8 : undefined)
+
 export async function resolveSelectedSpeechPack(engine = selectedAsrEngine()): Promise<{
   componentId: SpeechPackComponentId | null
   readiness: SpeechPackReadiness | null
@@ -79,12 +82,13 @@ export async function resolveSelectedSpeechPack(engine = selectedAsrEngine()): P
   const component = engine === 'whisper' ? WHISPER_BASE_Q8 : engine === 'parakeet' ? PARAKEET_TDT_V3_INT8 : null
   if (!component) return none
   const root = userDataSpeechPackRoot()
-  const readiness = await resolveSpeechPack(root, component)
+  const installed = await resolveInstalledSpeechPack(root, component, previousParakeet(engine))
+  const { readiness } = installed
   if (engine === 'parakeet' ? !speechBackupUsable() : selectedAsrEngine() !== engine) return none
   return {
     componentId: component.id,
     readiness,
-    path: readiness.status === 'ready' ? join(root, component.id, component.version) : null
+    path: readiness.status === 'ready' ? join(root, component.id, installed.component.version) : null
   }
 }
 

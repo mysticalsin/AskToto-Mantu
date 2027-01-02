@@ -14,8 +14,7 @@ const VALID = new Set(['current', 'mac', 'win', 'all'])
 const cliArgs = process.argv.slice(2)
 const positional = cliArgs.filter((arg) => !arg.startsWith('-'))
 const target = positional[0] || 'current'
-const useFullProfile =
-  cliArgs.includes('--full') || process.env.METIS_PACKAGE_PROFILE === 'full'
+const useFullProfile = cliArgs.includes('--full') || process.env.METIS_PACKAGE_PROFILE === 'full'
 const archFlag = cliArgs.find((arg) => arg.startsWith('--arch='))?.slice('--arch='.length)
 if (!VALID.has(target)) {
   console.error('Usage: node scripts/build-installers.mjs [current|mac|win|all] [--full] [--arch=arm64|x64]')
@@ -123,8 +122,7 @@ if (!useFullProfile) {
   if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true })
 
   run('node', ['scripts/check-no-dynamic-import.mjs'])
-  run('node', ['scripts/embed-cloudflare-key.mjs'])
-  run('node', ['scripts/check-cloudflare-key-valid.mjs'])
+  run('node', ['scripts/check-no-cloudflare-key.mjs'])
   run('node', ['scripts/embed-operator-enroll-token.mjs'])
   if (requestedTargets.includes('mac')) run('node', ['scripts/check-xcode-tools.mjs'])
   if (requestedTargets.includes('mac')) run('node', ['scripts/provision-mac-natives.mjs'])
@@ -137,6 +135,7 @@ if (!useFullProfile) {
   for (const target of requestedTargets) run('node', ['scripts/fetch-llama-server.mjs', target])
   for (const target of requestedTargets) run('node', ['scripts/check-llama-sidecar.mjs', target])
   for (const target of requestedTargets) run('node', ['scripts/fetch-managed-node.mjs', target])
+  if (requestedTargets.includes('win')) run('node', ['scripts/build-win-helper.mjs'])
   // metis-mac-helper Swift sidecar: must exist before a mac package or electron-builder only WARNS about
   // the missing extraResources dir and ships a silently degraded app (no Vision OCR, no frontmost watcher).
   if (requestedTargets.includes('mac')) {
@@ -207,7 +206,12 @@ if (!useFullProfile) {
           'never'
         ])
       )
-      run('node', ['scripts/check-packaged-runtime.mjs', 'win', join(outDir, 'win-unpacked', 'resources'), '--post-sign'])
+      run('node', [
+        'scripts/check-packaged-runtime.mjs',
+        'win',
+        join(outDir, 'win-unpacked', 'resources'),
+        '--post-sign'
+      ])
       run('node', ['scripts/check-update-metadata.mjs', join(outDir, 'latest.yml')])
       if (verifyWindowsSignature) run('node', ['scripts/verify-signing.mjs', outDir])
       const executable = join(outDir, 'win-unpacked', 'Metis.exe')
@@ -216,7 +220,7 @@ if (!useFullProfile) {
     }
   }
 
-  run('node', ['scripts/check-embedded-cloudflare-key.mjs', outDir])
+  run('node', ['scripts/check-no-cloudflare-key.mjs', outDir])
   run('node', ['scripts/check-embedded-operator-enroll.mjs', outDir])
   run('node', ['scripts/check-release.mjs'], { env: { ...process.env, ASKTOTO_ARTIFACTS_DIR: outDir } })
   printInstallHelp(artifactFiles())

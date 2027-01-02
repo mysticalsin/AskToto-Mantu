@@ -5,12 +5,15 @@ import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 import { ImportRetentionBlockedError } from './import-retention-policy'
 import { StaleImportJobWriteError } from './import-job-retention-coordinator'
 import { isErasureFenced } from './memory-partition/erasure-fence'
+import { localMark } from './memory-partition/item-owner'
 import { alignTranscriptWithDiarization } from './speaker-vbx'
 import { resolveClusterDisplayNames } from './speaker-name-resolver'
 import type { ImportJob, ImportJobManagerDeps, ImportSpeakerAttempt } from './import-job-types'
 
 const SAMPLE_RATE = 16_000
 const LANGUAGE_VOTE_PROBES = 5
+/** The longest span a VAD window can cover (shared/vad.ts default). */
+const MAX_WINDOW_SEC = 15
 
 export interface ImportJobPipelineAttempt {
   identity: ImportSpeakerAttempt
@@ -72,8 +75,11 @@ export async function reportImportProgress(host: ImportProgressHost, job: Import
 }
 
 export function prepareImportCheckpoint(job: ImportJob): void {
+  // Nothing transcribed yet: every cursor from here on counts chunks cut at pauses, so it can be resumed.
+  if (job.cursor === 0) job.slabCut = 'pause'
   const oldVad = job.pipeline === 'vad-v1'
-  const oldSlabs = !job.pipeline && job.chunkSec !== IMPORT_CHUNK_SECONDS
+  const oldSlabs =
+    !job.pipeline && (job.chunkSec !== IMPORT_CHUNK_SECONDS || (job.cursor > 0 && job.slabCut !== 'pause'))
   if (!oldVad && !oldSlabs) return
   // MQA-309: pause-aware segmentation changes window indices, so never apply a vad-v1 cursor to v2.
   // Already-saved meetings are handled before this boundary and must not be imported twice.
@@ -84,6 +90,7 @@ export function prepareImportCheckpoint(job: ImportJob): void {
   job.progressPct = undefined
   job.durationMs = undefined
   job.chunkSec = IMPORT_CHUNK_SECONDS
+  job.slabCut = 'pause'
 }
 
 export function hasMemoryHeavyImportWork(
@@ -220,8 +227,13 @@ export async function consumeVadPcm(
             job.lines.map((line, idx) => {
               const startSec = Math.max(0, (line.t - job.sourceMtimeMs) / 1000)
               const nextLine = job.lines[idx + 1]
-              const nextStartSec = nextLine ? Math.max(startSec + 0.5, (nextLine.t - job.sourceMtimeMs) / 1000) : startSec + 6.0
-              const endSec = Math.min(pcm.length / SAMPLE_RATE, Math.max(startSec + 0.5, Math.min(nextStartSec, startSec + 6.0)))
+              const nextStartSec = nextLine
+                ? Math.max(startSec + 0.5, (nextLine.t - job.sourceMtimeMs) / 1000)
+                : startSec + MAX_WINDOW_SEC
+              const endSec = Math.min(
+                pcm.length / SAMPLE_RATE,
+                Math.max(startSec + 0.5, Math.min(nextStartSec, startSec + MAX_WINDOW_SEC))
+              )
               return { startSec, endSec, text: line.text, speaker: line.name }
             }),
             segments,
@@ -275,7 +287,8 @@ export async function finalizeImportJob(
 ): Promise<void> {
   // G82: a job enqueued before the owner erased their data must not write its meeting afterwards.
   const writeAllowed = (): void => {
-    if (isErasureFenced(job.createdAt)) throw new StaleImportJobWriteError()
+    // A job of another account never writes its meeting: its checkpoint waits for that account.
+    if (isErasureFenced(job.createdAt) || (job.accountMark ?? '') !== localMark()) throw new StaleImportJobWriteError()
     host.assertJobWriteAllowed(job, attempt)
   }
   try {
@@ -343,12 +356,13 @@ export async function finalizeImportJob(
     if (await host.stopIfPolicyHeld(job, attempt)) return
 
     const duration = meetingDurationMinutes(job)
-    if (recapPersisted) host.deps.recordMeetingSummarized?.(duration)
+    const counted = recapPersisted ? host.deps.recordMeetingSummarized?.(duration) : undefined
     const words = wordsFromTexts(...job.lines.map((line) => line.text))
     if (estimateNoteTakingMinutes(words) > 0) host.deps.recordTimeSavedNote?.(words, file)
 
     job.progressPct = 100
-    job.state = 'done'
+    job.state = 'done' // from here on a cancel cannot delete the meeting, which is counted already
+    await counted
     await host.persist(job, attempt)
     if (await host.stopIfPolicyHeld(job, attempt)) return
     await host.removeCheckpoint(job.jobId)

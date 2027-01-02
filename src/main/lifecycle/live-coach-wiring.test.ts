@@ -1,11 +1,15 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { COMPANY_INTEL_IPC, type IntelTestReply } from '@shared/live-coach/company-intel'
+import { MeetingExtractionSchema } from '@shared/brain'
 import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
 import type { BriefResult } from '@shared/live-coach/brief'
 import { QA_CHANNELS } from '@shared/live-coach/qa'
+import { extractionSlug } from '../brain/inputs'
+import { writeMeetingExtraction } from '../brain/store'
+import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { noteRecording } from '../features/live-coach/recording-session'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { bootstrapLiveCoach } from './live-coach-wiring'
@@ -428,6 +432,14 @@ describe('bootstrapLiveCoach', () => {
 
   describe('company intel prep dossier enrichment & caching', () => {
     const tempDirs: string[] = []
+    beforeEach(() => useStorageForTests())
+    /** What the memory holds for a saved meeting once it has read it. */
+    const stored = (meetingsFolder: string, file: string, category?: 'recruiting') =>
+      writeMeetingExtraction(
+        { meetingsFolder } as never,
+        extractionSlug(file),
+        MeetingExtractionSchema.parse(category ? { call_type: { category, source: 'mode' } } : {})
+      )
     afterEach(async () => {
       while (tempDirs.length > 0) await rm(tempDirs.pop()!, { recursive: true, force: true })
     })
@@ -440,6 +452,8 @@ describe('bootstrapLiveCoach', () => {
         '---\ntitle: "Airbus Steering Sync"\ndate: "2026-12-01"\n---\n# Airbus Steering Sync\n## Next steps\n- Confirm Toulouse engineering pod budget.',
         'utf8'
       )
+
+      await stored(meetingsDir, '2026-12-01_100000-airbus-steering.md')
 
       const intelTest = vi.fn(async (): Promise<IntelTestReply> => ({ kind: 'off', brief: null }))
       const intelReset = vi.fn()
@@ -489,6 +503,8 @@ describe('bootstrapLiveCoach', () => {
       const first = await runPrep('Airbus')
       expect(first.kind).toBe('ready')
       expect(first.brief?.dossier?.memoryContext[0]?.title).toBe('Airbus Steering Sync')
+      // No news source ran, and the brief says so: the page must not report a search that found nothing.
+      expect(first.brief?.news).toBe('off')
 
       // 2. Delete the local file on disk: repeat Prep open within 10 minutes hits the dossier cache (<5ms)
       //    and returns the cached brief without rescanning disk.
@@ -498,12 +514,67 @@ describe('bootstrapLiveCoach', () => {
       expect(Date.now() - t0).toBeLessThan(50)
       expect(cached.kind).toBe('ready')
       expect(cached.brief?.dossier?.memoryContext[0]?.title).toBe('Airbus Steering Sync')
+      expect(cached.brief?.news).toBe('off')
+
+      // Sources that could not be reached travel with the brief too.
+      intelTest.mockResolvedValueOnce({ kind: 'empty', brief: null, failed: ['Wikipedia'] })
+      expect((await runPrep('Airbus')).brief?.unreached).toEqual(['Wikipedia'])
+      intelTest.mockResolvedValueOnce({ kind: 'empty', brief: null, unasked: true })
+      expect((await runPrep('Airbus')).brief?.news).toBe('unasked')
 
       // 3. Sign-out calls intel.reset() and clears the PrepDossier cache: subsequent Prep sees 'off'.
       revoked({}, 'sign-out')
       expect(intelReset).toHaveBeenCalledTimes(1)
       const afterReset = await runPrep('Airbus')
       expect(afterReset.kind).toBe('off')
+    })
+
+    it('quotes only a meeting the memory stored for sales use: no interview, and none it has not stored', async () => {
+      const meetingsDir = await mkdtemp(join(tmpdir(), 'metis-wiring-prep-'))
+      tempDirs.push(meetingsDir)
+      const save = (file: string, title: string) =>
+        writeFile(join(meetingsDir, file), `---\ntitle: "${title}"\ndate: "2026-12-01"\n---\nContoso came up.`, 'utf8')
+      await save('2026-12-01_100000-sales.md', 'Sales review')
+      await stored(meetingsDir, '2026-12-01_100000-sales.md')
+      await save('2026-12-01_110000-interview.md', 'Interview')
+      await stored(meetingsDir, '2026-12-01_110000-interview.md', 'recruiting')
+      await save('2026-12-01_120000-unread.md', 'Not stored')
+      const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
+      bootstrapLiveCoach({
+        brief: briefStub(),
+        intel: {
+          sources: vi.fn(() => []),
+          test: vi.fn(async (): Promise<IntelTestReply> => ({ kind: 'off', brief: null })),
+          cues: vi.fn(() => null),
+          held: vi.fn(() => null),
+          prefetch: vi.fn(),
+          reset: vi.fn(),
+          end: vi.fn()
+        } as never,
+        ipcMain: { handle: vi.fn((channel: string, fn: never) => void handlers.set(channel, fn)) },
+        authorizeSender: (() => null) as unknown as AuthorizeSender,
+        requireAuth: () => true,
+        providerDeps: () =>
+          ({
+            getSettings: () => ({ meetingsFolder: meetingsDir, redactSensitive: false }),
+            redactSecrets: (s: string) => s
+          }) as never,
+        coachingAllowed: () => true,
+        coachingOff: () => false,
+        host: {
+          app: { getPath: () => meetingsDir, isPackaged: true },
+          ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null }
+        },
+        consent: { get: async () => 'unset', set: async () => false },
+        env: {}
+      })
+
+      const reply = (await handlers.get(COMPANY_INTEL_IPC.test)!(
+        { sender: { id: 1 } },
+        { company: 'Contoso' }
+      )) as IntelTestReply
+
+      expect(reply.brief?.dossier?.memoryContext.map((m) => m.title)).toEqual(['Sales review'])
     })
   })
 })

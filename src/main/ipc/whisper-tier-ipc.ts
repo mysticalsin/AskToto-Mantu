@@ -2,6 +2,8 @@
  * IPC handlers for hardware-aware offline Whisper tiers (sherpa-onnx).
  * Kept separate from src/main/ipc/asr-feed-ipc.ts to preserve exact handler ordering contracts.
  */
+import { voiceNamesAfterStop } from '../speaker-after-stop'
+import { wordsUnlessCancelled } from '../parakeet-cancelled'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { IPC } from '@shared/ipc'
@@ -14,6 +16,7 @@ import type { InstalledCohereTier } from '../cohere-device-provisioner'
 import type { InstalledWhisperTier } from '../whisper-device-provisioner'
 import type { InstalledVoxtralFiles } from '../voxtral-provisioner'
 import type { CohereSherpaFiles, WhisperSherpaFiles } from '../parakeet'
+import type { TinyAsrOptions } from '../tiny-asr'
 
 interface WhisperFeedPayload {
   samples?: unknown
@@ -41,7 +44,8 @@ export interface WhisperTierIpcDependencies {
   requireAuth(): boolean
   takeHotPath(bucket: 'asr-feed'): boolean
   getTierState(): Promise<WhisperDeviceTierState>
-  installRecommendedTier(): Promise<InstalledWhisperTier | null>
+  /** `automatic` is a meeting start asking; a click in Settings is not. */
+  installRecommendedTier(automatic: boolean): Promise<InstalledWhisperTier | null>
   removeModels(): Promise<void>
   getVoxtralState?(): Promise<VoxtralDeviceState>
   installVoxtral?(): Promise<InstalledVoxtralFiles | null>
@@ -55,6 +59,8 @@ export interface WhisperTierIpcDependencies {
     files: CohereSherpaFiles,
     options?: { language?: string }
   ): Promise<string>
+  /** Throws when TinyASR cannot run the window. */
+  tinyAsrTranscribe?(samples: Float32Array, options?: TinyAsrOptions): Promise<string>
   bestInstalledTier(): Promise<InstalledWhisperTier | null>
   whisperSherpaTranscribe(
     samples: Float32Array,
@@ -110,6 +116,12 @@ function unavailableState(): WhisperDeviceTierState {
   }
 }
 
+/**
+ * The speech models on disk changed outside the handlers below. A running meeting loads the new model on its next
+ * window; speech captured meanwhile waits in the renderer's queue.
+ */
+export let speechModelsChanged: () => void = () => {}
+
 /** Register hardware-aware Whisper tier state/install/remove and live Sherpa Whisper feed IPC. */
 export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
   const {
@@ -128,6 +140,7 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     removeCohere,
     bestInstalledCohere,
     cohereSherpaTranscribe,
+    tinyAsrTranscribe,
     bestInstalledTier,
     whisperSherpaTranscribe,
     getSettings,
@@ -149,6 +162,7 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     cachedWhisperInstalled = null
     cachedCohereInstalled = null
   }
+  speechModelsChanged = invalidateCaches
 
   const readCombinedState = async (options?: { bypassCache?: boolean }): Promise<WhisperDeviceTierState> => {
     const bypass = options?.bypassCache === true
@@ -214,7 +228,8 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
         }
         return { ok: true, state }
       }
-      const installed = await installRecommendedTier()
+      const automatic = (raw as { automatic?: unknown } | null | undefined)?.automatic === true
+      const installed = await installRecommendedTier(automatic)
       invalidateCaches()
       const state = await readCombinedState({ bypassCache: true })
       if (!installed && !state.ready) {
@@ -292,7 +307,7 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
   const handleSherpaFeed = async (
     e: IpcMainInvokeEvent,
     payload: unknown,
-    engine: 'whisper' | 'cohere'
+    engine: 'whisper' | 'cohere' | 'tinyasr'
   ): Promise<
     string | { text: string; echo?: true; name?: string; cluster?: string; separation?: 'warming' | 'unavailable' }
   > => {
@@ -306,8 +321,12 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     if (!assertCloudOnlyAllowsEngine(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {}), engine).ok) {
       return ''
     }
-    const resolved = await resolveInstalledForFeed(engine)
-    if (!resolved) return ''
+    // TinyASR looks its files up by language, on every window.
+    const resolved = engine === 'tinyasr' ? null : await resolveInstalledForFeed(engine)
+    // Not '': the renderer reads that as silence, and the speech would vanish without being counted.
+    if (engine === 'tinyasr' ? !tinyAsrTranscribe : !resolved) {
+      throw new Error('No installed speech model can decode this window.')
+    }
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     const partial = p.partial === true
     const labeling = !partial && p.speaker === 'them'
@@ -318,12 +337,21 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
         : typeof p.language === 'string' && p.language.trim() && p.language.trim() !== 'auto'
           ? p.language.trim()
           : sessionLang
-    const decode =
-      engine === 'cohere'
-        ? cohereSherpaTranscribe
-          ? cohereSherpaTranscribe(p.samples, resolved.files, { language })
-          : Promise.resolve('')
-        : whisperSherpaTranscribe(p.samples, resolved.files, { language })
+    const decode = wordsUnlessCancelled(
+      engine === 'tinyasr'
+        ? // The setting alone: an automatic language is detected, never pinned by the page's locale hint.
+          tinyAsrTranscribe!(p.samples, {
+            language: sessionLang || 'auto',
+            side: p.speaker === 'them' ? 'them' : 'you',
+            partial
+          })
+        : engine === 'cohere'
+          ? cohereSherpaTranscribe
+            ? cohereSherpaTranscribe(p.samples, resolved!.files, { language })
+            : Promise.resolve('')
+          : whisperSherpaTranscribe(p.samples, resolved!.files, { language }),
+      p
+    )
     const labelTask = (labeling ? labelThemAudio(p.samples, speakerKey, 'live') : Promise.resolve(null)).catch(
       () => null
     )
@@ -336,7 +364,7 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     ])
     const label = raced.label
     if (label?.echo) return { text: '', echo: true as const }
-    const sepEnabled = settings.speakerId?.enabled === true
+    const sepEnabled = settings.speakerId?.enabled === true && !voiceNamesAfterStop()
     if (labeling && sepEnabled && text) {
       const visible = systemSpeakerFeed(label, raced.timedOut)
       if (visible.kind === 'name') return { text, name: visible.name, ...voiceCluster(label, visible.name) }
@@ -348,4 +376,5 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
 
   ipcMain.handle(IPC.whisperSherpaFeed, (e, payload: unknown) => handleSherpaFeed(e, payload, 'whisper'))
   ipcMain.handle(IPC.cohereSherpaFeed, (e, payload: unknown) => handleSherpaFeed(e, payload, 'cohere'))
+  ipcMain.handle(IPC.tinyAsrFeed, (e, payload: unknown) => handleSherpaFeed(e, payload, 'tinyasr'))
 }

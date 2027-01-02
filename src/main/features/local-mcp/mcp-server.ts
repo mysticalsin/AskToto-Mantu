@@ -65,7 +65,8 @@ export const LOCAL_MCP_TOOLS: readonly ToolDescriptor[] = [
   },
   {
     name: 'get_person_brief',
-    description: 'Retrieve a read-only summary brief for a person from Metis Brain.',
+    description:
+      'Retrieve a read-only summary brief for a person from Metis Brain. Several matching names are listed, none is picked.',
     inputSchema: schemaObj({ name: { type: 'string' } }, ['name'])
   },
   {

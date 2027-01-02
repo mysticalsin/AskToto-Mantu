@@ -58,6 +58,12 @@ function localClockTime(t: number): string {
   return `${hh}:${mm}:${ss}`
 }
 
+/** `## Scratchpad notes`: the person's own words, one line each, kept also when only the summary is. */
+export function notesSection(notes: readonly string[]): string {
+  if (notes.length === 0) return ''
+  return `## Scratchpad notes\n\n${notes.map((note) => `- ${note}`).join('\n')}\n\n`
+}
+
 /** `## Marked moments`: one line per mark, local clock time then the note. Never for a summary-only meeting. */
 export function marksSection(marks: readonly MeetingMark[], summaryOnly: boolean): string {
   if (summaryOnly || marks.length === 0) return ''
@@ -78,6 +84,8 @@ export function marksSection(marks: readonly MeetingMark[], summaryOnly: boolean
 export function buildMeetingSaveDocument(input: {
   meeting: SaveMeeting
   title: string
+  /** The title is the meeting's own first words: the summary may replace it. */
+  titleFromSpeech?: boolean
   mode: string
   started: number
   durationMin: number
@@ -87,8 +95,14 @@ export function buildMeetingSaveDocument(input: {
   transcript: string
   /** Present only when the meeting continued on the on-device backup (LS-2); older meetings carry no such line. */
   speechRoute?: SpeechRoute
+  /** The calendar event the recording was booked as when it started, by its name in the calendar memory. */
+  calendarEvent?: string
   /** Moments the owner marked during the meeting; the section is absent when there are none. */
   marks?: readonly MeetingMark[]
+  /** The meeting's scratchpad. Ahead of the summary, so it is never part of what is sent or published as one. */
+  notes?: readonly string[]
+  /** Opaque marks that let owners come back once the voices are named (recap-task-owners.ts). */
+  taskLines?: string | null
 }): string {
   const { meeting: m, title, mode, started, durationMin, participants, tags, summaryOnly, transcript } = input
   const minutes = yamlDuration(durationMin)
@@ -103,6 +117,7 @@ export function buildMeetingSaveDocument(input: {
     ...modesUsedFrontmatter(m.modesUsed),
     `date: ${new Date(started).toISOString()}`,
     `title: "${yamlSafe(title)}"`,
+    ...(input.titleFromSpeech ? ['title_from: speech'] : []),
     `participants: [${participants.map(yamlSafe).join(', ')}]`,
     `duration_min: ${minutes}`,
     ...(measuredMs !== undefined ? [`duration_ms: ${yamlDuration(measuredMs)}`] : []),
@@ -111,16 +126,21 @@ export function buildMeetingSaveDocument(input: {
     ...(m.recapStatus ? [`recap_status: ${m.recapStatus}`] : []),
     ...(tags.length ? [`topics: [${tags.map(yamlSafe).join(', ')}]`] : []),
     ...(summaryOnly ? ['retention: summary-only'] : []),
+    ...(input.calendarEvent ? [`calendar_event: "${input.calendarEvent}"`] : []),
     ...(input.speechRoute ? [`speech_route: "${serializeSpeechRoute(input.speechRoute)}"`] : []),
     ...savedRevisionFrontmatter(started, summaryOnly),
+    ...(input.taskLines ? [`task_lines: ${input.taskLines}`] : []),
     'status: ready-for-followup',
     '---',
     ''
   ].join('\n')
-  const recap = m.lines.some((line) => line.speech) ? escapeSpeechMarkers(m.recap) : m.recap
+  const speaks = m.lines.some((line) => line.speech)
+  const recap = speaks ? escapeSpeechMarkers(m.recap) : m.recap
+  const pad = notesSection(input.notes ?? [])
   return (
     frontmatter +
     `# ${headingTitle}\n\n_${new Date(started).toLocaleString()} · ${savedMode} · ${minutes} min · Métis_\n\n` +
+    (speaks ? escapeSpeechMarkers(pad) : pad) +
     (recap ? `## Notes & follow-ups\n\n${recap}\n\n` : '') +
     marksSection(input.marks ?? [], summaryOnly) +
     (summaryOnly

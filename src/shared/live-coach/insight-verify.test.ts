@@ -180,21 +180,24 @@ describe('verifyInsight', () => {
     }
     expect(run({ evidenceQuote: 'the renewal is in may this year' }, { sent: [punctLine] })?.type).toBe('answer')
 
+    // Long but within 16 words: kept whole. No name or day in it, since none was said.
     const sharpSay =
-      'Ask Claire whether the May renewal unlocks the platform expansion budget so legal can review terms before Friday.'
+      'Confirm the accountable procurement representative countersigning expansion documentation before renewal discussions.'
     const sharpWhy =
       'Your kickoff notes and open deal pipeline both tie expansion sign-off directly to the May renewal.'
     const kept = run({ say: sharpSay, why: sharpWhy })
     expect(kept?.say).toBe(sharpSay)
     expect(kept?.why).toBe(sharpWhy)
 
-    const tooLongSay = 'Please confirm the renewal owner and exact scope '.repeat(4)
-    const tooLongWhy = 'Because legal and procurement both need signed terms '.repeat(4)
+    const tooLongSay = 'internationalisation responsibilities documentation '.repeat(4)
+    const tooLongWhy = 'because legal and procurement both need signed terms '.repeat(4)
     const capped = run({ say: tooLongSay, why: tooLongWhy })
     expect(capped?.say.length).toBeLessThanOrEqual(140)
     expect(capped?.why.length).toBeLessThanOrEqual(120)
     expect(capped?.say.length).toBeGreaterThan(90)
     expect(capped?.why.length).toBeGreaterThan(90)
+    // More than a person can read while talking is not shown at all.
+    expect(run({ say: 'Please confirm the renewal owner and exact scope '.repeat(3) })).toBeNull()
 
     const ctxSource: InsightSource = {
       ref: 'C2',
@@ -224,9 +227,9 @@ describe('verifyInsight', () => {
   })
 
   it('rejects a rephrased repeat at Jaccard 0.55 or more against the last shown cues', () => {
-    const say = 'Ask them to confirm the budget before Monday.'
+    const say = 'Ask them to confirm the budget owner.'
     const why = 'It is the open point.'
-    const previous = cueTokens('Ask them to confirm the budget before Friday. It is the open point.')
+    const previous = cueTokens('Ask them to confirm the budget approver. It is the open point.')
     const mine = cueTokens(`${say} ${why}`)
     expect(jaccardSimilarity(mine, previous)).toBeGreaterThanOrEqual(0.55)
     expect(run({ kind: 'next-move', say, why, sourceRef: undefined }, { recentTokens: [previous] })).toBeNull()
@@ -237,10 +240,186 @@ describe('verifyInsight', () => {
     expect(jaccardSimilarity(cueTokens('zebra quilt'), cueTokens('budget monday'))).toBeLessThan(0.55)
   })
 
+  it('lets a line name the source it cites, but takes no date word from that name', () => {
+    const sources: InsightSource[] = [{ ...SOURCE, source: 'Friday sync' }]
+    const named = run({ say: 'The fee is 12%, per the Friday sync.' }, { sources })
+    expect(named?.citation).toBe('[Friday sync, 10 Nov]')
+    expect(run({ say: 'Send the proposal by Friday.' }, { sources })).toBeNull()
+    expect(run({ say: 'Per the Friday sync, send it Friday.' }, { sources })).toBeNull()
+  })
+
   it('drops an empty line, a short quote and a quote that was never said', () => {
     expect(run({ say: '   ', why: '   ' })).toBeNull()
     expect(run({ evidenceQuote: 'may this' })).toBeNull()
     expect(run({ evidenceQuote: 'nothing like this was said here' })).toBeNull()
     expect(run({ evidenceQuote: 'the renewal is in may this year extra words' })).toBeNull()
+  })
+})
+
+describe('verifyInsight: a line rests on what was said', () => {
+  const said = (text: string): CoachSentLine[] => [{ speaker: 'them', text, t: NOW - 2_000 }]
+  const move = (say: string, text: string, quote: string) =>
+    run(
+      { kind: 'next-move', say, why: 'Keeps it moving.', evidenceQuote: quote, sourceRef: undefined },
+      { sent: said(text) }
+    )
+  const EN = 'The price is well over what we set aside'
+  const FR = 'Ils veulent une réponse avant vendredi sinon tout est décalé'
+
+  it('rejects a line over 16 words and keeps one of 16', () => {
+    const sixteen = 'We could start with the first phase now and look at the rest after the pilot'
+    expect(sixteen.split(' ')).toHaveLength(16)
+    expect(move(sixteen, EN, 'well over what we set aside')).not.toBeNull()
+    expect(move(`${sixteen} ends`, EN, 'well over what we set aside')).toBeNull()
+  })
+
+  it.each([
+    ['a weekday', "On vous répond d'ici jeudi, cela vous convient ?"],
+    ['a month', 'On peut tout livrer en septembre pour vous ?'],
+    ['a number word', 'On peut réduire à deux phases pour vous ?'],
+    ['a name', 'Peut-on voir cela avec Camille cette semaine ?']
+  ])('rejects %s nobody said', (_what, say) => {
+    expect(move(say, FR, 'ils veulent une réponse avant vendredi')).toBeNull()
+  })
+
+  it.each([
+    'Dana already approved the budget for us.',
+    'Dana signed it off.',
+    'Dana wants a pilot first.',
+    'Dana will confirm the date.',
+    "Dana's team approved it.",
+    'Dana has the budget.',
+    'Camille confirmera le budget.',
+    'Camille a validé le budget.',
+    'Camille veut un pilote.',
+    "Camille n'est pas d'accord."
+  ])('rejects a claim about a person nobody named, at the start of a sentence: %s', (line) => {
+    const lang = line.startsWith('Camille') ? FR : EN
+    const quote = lang === FR ? 'ils veulent une réponse avant vendredi' : 'well over what we set aside'
+    expect(move(line, lang, quote)).toBeNull()
+    const why = run(
+      { kind: 'next-move', say: 'Ask who decides.', why: line, evidenceQuote: quote, sourceRef: undefined },
+      { sent: said(lang) }
+    )
+    expect(why).toBeNull()
+  })
+
+  it.each([
+    'Ask who decides.',
+    'Maybe start with the price.',
+    'Offer a phased rollout.',
+    'Confirm agreed owners.',
+    'Propose a smaller first step.',
+    'Who has the final say?',
+    "Let's agree a date.",
+    'Does a pilot help?',
+    'What is missing for you?',
+    'It is worth asking why.'
+  ])('keeps an ordinary sentence: %s', (say) => {
+    expect(move(say, EN, 'well over what we set aside')).not.toBeNull()
+  })
+
+  it.each([
+    'Demandez qui décide.',
+    'Peut-être commencer par le prix ?',
+    'Qui a le dernier mot ?',
+    "C'est possible pour vous ?"
+  ])('keeps an ordinary French sentence: %s', (say) => {
+    expect(move(say, FR, 'ils veulent une réponse avant vendredi')).not.toBeNull()
+  })
+
+  it.each([
+    'Camille ne veut pas de ce budget.',
+    'Camille l’a validé.',
+    "Camille m'a demandé un pilote.",
+    'Camille y travaille déjà.',
+    'Camille nous confirme la date.',
+    'Camille officiellement valide le budget.',
+    'Dana personally approved the budget.'
+  ])('rejects such a claim behind a negation, a pronoun or an adverb: %s', (say) => {
+    const lang = say.startsWith('Dana') ? EN : FR
+    const quote = lang === FR ? 'ils veulent une réponse avant vendredi' : 'well over what we set aside'
+    expect(move(say, lang, quote)).toBeNull()
+  })
+
+  it.each([
+    'Personne n’a confirmé la date ?',
+    'Rien n’est décidé ?',
+    'Tout est prêt pour vous ?',
+    'Chacun a son rôle ?',
+    'Aucun n’est prévu ?',
+    'Clarifiez l’échéance avec eux.',
+    "Vérifiez s'ils ont un budget.",
+    'Précisez leur rôle.'
+  ])('keeps a French sentence that names nobody: %s', (say) => {
+    expect(move(say, FR, 'ils veulent une réponse avant vendredi')).not.toBeNull()
+  })
+
+  it('keeps a claim about a person who was named', () => {
+    expect(move('Dana wants a pilot first.', `Dana said ${EN}`, 'well over what we set aside')).not.toBeNull()
+  })
+
+  it('keeps a weekday that was said', () => {
+    expect(
+      move("Je vous réponds avant vendredi, d'accord ?", FR, 'ils veulent une réponse avant vendredi')
+    ).not.toBeNull()
+  })
+
+  it('reads an English month in the why as the French one that was said, not as a name', () => {
+    const text = "L'équipe est prise jusqu'à fin février avec la migration"
+    const insight = {
+      kind: 'risk' as const,
+      say: 'Qui peut reprendre ce sujet avant fin février ?',
+      why: 'Data team busy until February.',
+      evidenceQuote: "prise jusqu'à fin février",
+      sourceRef: undefined
+    }
+    expect(run(insight, { sent: said(text) })).not.toBeNull()
+  })
+
+  it('rejects an English line in a French call', () => {
+    expect(move('What would you need to see from us?', FR, 'ils veulent une réponse avant vendredi')).toBeNull()
+  })
+})
+
+describe('verifyInsight: no mood is read and no words are put in a mouth', () => {
+  const heard: CoachSentLine[] = [{ speaker: 'them', text: 'the price is too high for this year', t: NOW - 2_000 }]
+  const move = (say: string, sent: CoachSentLine[] = heard) =>
+    run(
+      {
+        kind: 'next-move',
+        say,
+        why: 'They raised the price.',
+        evidenceQuote: 'the price is too high',
+        sourceRef: undefined
+      },
+      { sent }
+    )
+
+  it('drops a feeling nobody named, in English and French', () => {
+    expect(move('I hear you are frustrated about the price.')).toBeNull()
+    expect(move('You sound unsure about the price.')).toBeNull()
+    const french: CoachSentLine[] = [{ speaker: 'them', text: 'le prix est trop cher cette année', t: NOW - 2_000 }]
+    const line = {
+      kind: 'next-move',
+      why: 'Le prix bloque.',
+      evidenceQuote: 'le prix est trop cher',
+      sourceRef: undefined
+    } as const
+    expect(run({ ...line, say: 'Quel prix vous semble juste ?' }, { sent: french })).not.toBeNull()
+    expect(run({ ...line, say: 'Je vois que vous êtes inquiet du prix.' }, { sent: french })).toBeNull()
+  })
+
+  it('keeps a feeling somebody said, and an offer that starts with happy to', () => {
+    const said: CoachSentLine[] = [
+      { speaker: 'them', text: 'the price is too high and we are worried', t: NOW - 2_000 }
+    ]
+    expect(move('You said you are worried about the price.', said)).not.toBeNull()
+    expect(move('Happy to walk through the price with you.')).not.toBeNull()
+  })
+
+  it('keeps quoted words that were said and drops invented ones', () => {
+    expect(move('You said "too high for this year", what would fit?')).not.toBeNull()
+    expect(move('You said "the budget is gone", what would fit?')).toBeNull()
   })
 })

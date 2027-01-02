@@ -118,7 +118,7 @@ const TITLE_MODE_RULES: ReadonlyArray<{ re: RegExp; mode: TitleMode }> = [
   },
   { re: /\b(?:proposition commerciale|proposta|negotiation)\b/, mode: 'sales' },
   {
-    re: /\b(?:presentation|1[:/ -]?1|one[- ]on[- ]one|team sync|stand-?up|weekly sync)\b/,
+    re: /\b(?:presentation|1(?:[:/-]|[- ]?on[- ]?)1|one[- ]on[- ]one|team sync|stand-?up|weekly sync)\b/,
     mode: 'meeting'
   },
   { re: /\b(?:sprint planning|all[- ]hands|training|formation|treinamento)\b/, mode: 'meeting' },
@@ -156,11 +156,10 @@ const STORED_MODE_ID = /^[A-Za-z0-9_.-]{1,64}$/
  * wins over the title. General and Meeting do not: a title that names sales, cold-call, interview,
  * or (for General) Meeting replaces them. Then the calendar title, then General.
  */
-export function classifyMeetingMode(input: {
-  mode?: string | null
-  title?: string | null
-  label?: string | null
-}): { mode: string; source: MeetingModeSource } {
+export function classifyMeetingMode(input: { mode?: string | null; title?: string | null; label?: string | null }): {
+  mode: string
+  source: MeetingModeSource
+} {
   const fromLabel = modeFromCallTypeLabel(input.label)
   if (fromLabel) return { mode: fromLabel, source: 'label' }
   const raw = typeof input.mode === 'string' ? input.mode.trim() : ''

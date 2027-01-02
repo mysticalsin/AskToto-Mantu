@@ -97,6 +97,8 @@ describe('brain ingest — local last-resort index fallback', () => {
     }
     setSettings({
       meetingsFolder,
+      // A picked model keeps today's route: these cases are about failover and retry, not about which model reads first.
+      providerModels: { anthropic: 'claude-sonnet-4-6' },
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-0.8b',

@@ -120,9 +120,9 @@ export type CaptureStartFailureInput = {
 
 function micFailureDetail(name: string | null | undefined, windows: boolean): string {
   if (name === 'NotReadableError' || name === 'AbortError')
-    return "Couldn't start the microphone because another app is using it. Close that app or choose another microphone in Settings → Audio, then try again."
+    return "Couldn't start the microphone because another app is using it. Close that app or choose another microphone in Settings → Speech & dictation, then try again."
   if (name === 'NotFoundError' || name === 'OverconstrainedError')
-    return 'No microphone was found. Connect one or choose another in Settings → Audio, then try again.'
+    return 'No microphone was found. Connect one or choose another in Settings → Speech & dictation, then try again.'
   return windows
     ? 'Could not start the microphone. Check that Windows microphone access is allowed for Métis and that a mic is connected.'
     : "Couldn't start the microphone. Check Microphone access in System Settings → Privacy & Security → Microphone."
@@ -133,7 +133,7 @@ function systemFailureMessage(sysPermDenied: boolean, windows: boolean): string 
     return 'Could not capture system audio. Make sure the meeting plays through your default output device and no other app has it exclusively, or switch Listen to your microphone in Settings, Audio tab.'
   return sysPermDenied
     ? 'System audio needs Screen Recording permission. Grant it in System Settings → Privacy & Security → Screen Recording, then restart Listen.'
-    : "Couldn't capture system audio. Grant Screen Recording in System Settings, or switch Listen to your microphone in Settings → Audio."
+    : "Couldn't capture system audio. Grant Screen Recording in System Settings, or switch Listen to your microphone in Settings → Speech & dictation."
 }
 
 /** Banner for a start where nothing came up, classified by cause instead of always blaming permissions. */
@@ -155,7 +155,8 @@ export type SpeechBackupCopy = { state: string; pct: number | null } | null | un
 export const ON_DEVICE_FALLBACK_NOTE = "Using on-device speech: cloud speech isn't available right now."
 
 /** Live note when the selected offline engine is not part of this install and Listen switched to the ready on-device one. */
-export const RUNTIME_FALLBACK_NOTE = 'The offline speech engine is not included in this install, so Listen is using on-device speech.'
+export const RUNTIME_FALLBACK_NOTE =
+  'The offline speech engine is not included in this install, so Listen is using on-device speech.'
 
 const backupSuffix = (backup: SpeechBackupCopy): string | null => {
   if (!backup || backup.state === 'not-applicable' || backup.state === 'ready') return null
@@ -178,18 +179,18 @@ export function cloudSpeechStartMessage(code: string | null | undefined, backup?
     case 'EGRESS':
       return suffix
         ? `Couldn't reach cloud speech. ${suffix}`
-        : "Couldn't reach the cloud speech service. Check your connection and try again, or choose on-device speech in Settings → Audio."
+        : "Couldn't reach the cloud speech service. Check your connection and try again, or choose on-device speech in Settings → Speech & dictation."
     case 'CREDENTIALS':
     case 'UNCONFIGURED':
       return suffix
         ? `Cloud speech isn't set up on this device. ${suffix}`
-        : "Cloud speech isn't set up on this device. Choose on-device speech in Settings → Audio, or ask your administrator."
+        : "Cloud speech isn't set up on this device. Choose on-device speech in Settings → Speech & dictation, or ask your administrator."
     case 'CLOUD_ONLY':
       return "Your organization requires cloud speech, and it isn't available right now. Try again later."
     default:
       return suffix
         ? `Cloud speech couldn't start. ${suffix}`
-        : "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Audio."
+        : "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Speech & dictation."
   }
 }
 

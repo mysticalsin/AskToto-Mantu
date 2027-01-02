@@ -1,12 +1,14 @@
 import { AccountEntitySchema, PersonEntitySchema, type AccountEntity, type PersonEntity } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
+import { localDay } from '@shared/brain-decision-labels'
 import type { MonidMeetingPrepResult } from '@shared/monid-prep'
-import { readAliasMap, resolveEntitySlug } from '../../brain/corrections'
+import { loadAliasMap } from '../../brain/alias-map-load'
+import { resolveEntitySlug } from '../../brain/corrections'
 import { isSuppressed } from '../../brain/forget-suppress'
 import { markBrainChanged } from '../../brain/ingest'
 import {
   cloneEntity,
-  indexUnavailable,
+  indexUnavailableAsync,
   readAccount,
   readGraph,
   readPerson,
@@ -22,10 +24,6 @@ const HUMAN_LOCKED_STATES = new Set(['pinned', 'edited', 'verified'])
 
 function isHumanLocked(state: string | undefined): boolean {
   return Boolean(state && HUMAN_LOCKED_STATES.has(state))
-}
-
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10)
 }
 
 export interface MonidBrainUpsertResult {
@@ -44,7 +42,7 @@ export async function upsertMonidPrepIntoBrain(
   prep: MonidMeetingPrepResult
 ): Promise<MonidBrainUpsertResult> {
   const access = await resolveMemoryAccess().catch(() => ({ status: 'locked' as const }))
-  if (access.status !== 'ok' || indexUnavailable(s)) {
+  if (access.status !== 'ok' || (await indexUnavailableAsync(s))) {
     return { accountsUpserted: 0, peopleUpserted: 0 }
   }
 
@@ -56,10 +54,10 @@ export async function upsertMonidPrepIntoBrain(
 
   let accountsUpserted = 0
   let peopleUpserted = 0
-  const date = todayIso()
+  const date = localDay()
 
   await withEntityLock(async () => {
-    const aliasMap = readAliasMap(s)
+    const aliasMap = await loadAliasMap(s)
     const graph = cloneEntity(readGraph(s))
     const nodeIds = new Set(graph.nodes.map((n) => n.id))
     const edgeKeys = new Set(graph.edges.map((e) => `${e.from}|${e.rel}|${e.to}`))

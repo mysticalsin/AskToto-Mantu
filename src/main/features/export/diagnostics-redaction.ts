@@ -51,8 +51,10 @@ const CONTENT_KEYS = new Set([
 ])
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
-const POSIX_HOME_RE = /(\/(?:Users|home)\/)[^/\s"'\\]+/g
-const WIN_HOME_RE = /([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s"']+/gi
+/** An account name can hold spaces and apostrophes: up to the next separator or closing quote, else one word. */
+const ACCOUNT_NAME = String.raw`(?:[^\\/:"<>|*?\r\n]{1,64}(?=[\\/"]|\r?$)|[^\\/\s"']+)`
+const POSIX_HOME_RE = new RegExp(String.raw`(\/(?:Users|home)\/)${ACCOUNT_NAME}`, 'g')
+const WIN_HOME_RE = new RegExp(String.raw`([A-Za-z]:[\\/]+Users[\\/]+)${ACCOUNT_NAME}`, 'gi')
 const URL_CRED_RE = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@"']+@/gi
 const URL_QUERY_RE = /(\bhttps?:\/\/[^\s"'?#]+)\?[^\s"'#]*/gi
 /** A `.md` file name in a log line: the directory is kept, the name (which carries a meeting title) is not. */

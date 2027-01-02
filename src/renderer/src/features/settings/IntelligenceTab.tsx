@@ -11,6 +11,7 @@ import {
   Network,
   RefreshCw
 } from 'lucide-react'
+import { graphifyRefusalReason, refusalFor } from '@shared/graph-refusal'
 import type { GraphStatus, MeetingSummary, PublicSettings } from '@shared/ipc'
 import { HISTORY_LABEL } from '@shared/meeting-labels'
 import type { BrainStructureView } from '@shared/brain-structure'
@@ -26,6 +27,7 @@ import {
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
 import { LocalToolsSection } from './LocalToolsSection'
+import { useAdminSettings } from './settings-visibility'
 import { openGraphMessage } from '../../lib/open-outcome-copy'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { TimeSavedSettings } from './TimeSavedSettings'
@@ -67,8 +69,12 @@ export function IntelligenceTab({
 }): JSX.Element {
   const showIntelligence = section === 'all' || section === 'intelligence'
   const showConnections = section === 'all' || section === 'connections'
+  // Local AI tools are for administrators (specs/006-settings-focus, D-5).
+  const admin = useAdminSettings()
   const initialLayout = layoutSnapshot()
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(null)
+  // The list was asked for and its folder did not answer: unknown, which is not the same as none.
+  const [meetingsUnread, setMeetingsUnread] = useState(false)
   const [brainLine, setBrainLine] = useState(initialLayout.line)
   const [brainOk, setBrainOk] = useState(initialLayout.ok)
   const [brainItems, setBrainItems] = useState<string[]>([])
@@ -155,18 +161,33 @@ export function IntelligenceTab({
   useEffect(() => {
     if (!showIntelligence) return
     let alive = true
-    void window.toto
-      .recallList()
-      .then((list) => {
-        if (alive) {
+    let unread = false
+    const load = (): void => {
+      unread = false
+      void window.toto
+        .recallList()
+        .then((list) => {
+          if (!alive) return
           setMeetings(list)
-        }
-      })
-      .catch(() => {
-        if (alive) setMeetings([])
-      })
+          setMeetingsUnread(false)
+        })
+        .catch(() => {
+          if (!alive) return
+          unread = true
+          setMeetingsUnread(true)
+        })
+    }
+    const onReturn = (): void => {
+      if (unread && !document.hidden) load()
+    }
+    load()
+    // The app's own window never says it was hidden: coming back to it is a focus.
+    window.addEventListener?.('focus', onReturn)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onReturn)
     return () => {
       alive = false
+      window.removeEventListener?.('focus', onReturn)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onReturn)
     }
   }, [showIntelligence])
   const recent = (meetings ?? []).slice(0, 6)
@@ -266,8 +287,14 @@ export function IntelligenceTab({
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Intelligence dashboard</div>
                 <div className="truncate text-[11px] text-[color:var(--cl-muted-foreground)]">
-                  Graphs and insights from {meetings === null ? 'your' : meetings.length} indexed meeting
-                  {meetings !== null && meetings.length === 1 ? '' : 's'}.
+                  {meetings === null && meetingsUnread ? (
+                    'Your meetings could not be read.'
+                  ) : (
+                    <>
+                      Graphs and insights from {meetings === null ? 'your' : meetings.length} indexed meeting
+                      {meetings !== null && meetings.length === 1 ? '' : 's'}.
+                    </>
+                  )}
                 </div>
               </div>
               <button
@@ -285,7 +312,11 @@ export function IntelligenceTab({
 
           <Section title="Meetings & follow-up" icon={FolderOpen}>
             <div className="flex flex-col gap-1.5">
-              {meetings === null ? (
+              {meetings === null && meetingsUnread ? (
+                <div role="status" className="cl-card px-3 py-2.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
+                  Your meetings could not be read. Métis tries again when you come back to this window.
+                </div>
+              ) : meetings === null ? (
                 <div className="cl-card px-3 py-2.5">
                   <AgentStatus kind="searching" size="inline" caption />
                 </div>
@@ -395,7 +426,7 @@ export function IntelligenceTab({
             {settings.publishBrainPages && (
               <div className="cl-card mt-2 px-3 py-2.5">
                 <div className="flex items-center gap-2">
-                  <FolderOpen size={15} className="shrink-0 text-[color:var(--cl-primary)]" />
+                  <FolderOpen size={15} className="shrink-0 text-[color:var(--color-accent-text)]" />
                   <span className="min-w-0 flex-1 text-[12px] text-[color:var(--cl-foreground)]">
                     Give Claude your second brain
                   </span>
@@ -420,9 +451,11 @@ export function IntelligenceTab({
         <>
           <BrainConnectionsSection settings={settings} patch={patch} />
           <OperatorMcpServersSection />
-          <ExpandableSection title="Power & integrations">
-            <LocalToolsSection />
-          </ExpandableSection>
+          {admin && (
+            <ExpandableSection title="Power & integrations">
+              <LocalToolsSection />
+            </ExpandableSection>
+          )}
         </>
       ) : null}
     </div>
@@ -436,7 +469,9 @@ export function IntelligenceTab({
  * informational only: there is nothing to configure here, Operator owns the credential and endpoint.
  */
 export function OperatorMcpServersSection(): JSX.Element | null {
-  const [servers, setServers] = useState<Array<{ id: string; kind: string; label: string; tools: string[] }>>([])
+  const [servers, setServers] = useState<
+    Array<{ id: string; kind: string; label: string; tools: string[]; refused?: string }>
+  >([])
   useEffect(() => {
     let cancelled = false
     const refresh = (): void => {
@@ -485,7 +520,7 @@ export function OperatorMcpServersSection(): JSX.Element | null {
               </span>
             </div>
             <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              {s.tools.length > 0 ? `Tools: ${s.tools.join(', ')}` : 'Tools not listed yet.'}
+              {s.refused ?? (s.tools.length > 0 ? `Tools: ${s.tools.join(', ')}` : 'Tools not listed yet.')}
             </span>
           </div>
         ))}
@@ -505,6 +540,8 @@ export function GraphSection({
   const [busy, setBusy] = useState(false)
   const [rebuildErr, setRebuildErr] = useState<string | null>(null)
   const [statusErr, setStatusErr] = useState(false)
+  // Asked of the settings as they are, so it goes the moment they allow a graph.
+  const refusal = graphifyRefusalReason(settings)
   // Only the newest read may paint. A slower rejection must not replace a status that already arrived.
   const refreshGen = useRef(0)
   const refresh = (): void => {
@@ -526,7 +563,8 @@ export function GraphSection({
     return () => {
       refreshGen.current += 1
     }
-  }, [settings.graphifyEnabled])
+    // Publishing builds from another folder, and turning it off removes the graph.
+  }, [settings.graphifyEnabled, settings.publishBrainPages])
   useEffect(() => {
     if (!status?.building) return
     let cancelled = false
@@ -593,7 +631,7 @@ export function GraphSection({
             <Network
               size={15}
               className={
-                status?.installed ? 'text-[color:var(--cl-primary)]' : 'text-[color:var(--cl-muted-foreground)]'
+                status?.installed ? 'text-[color:var(--color-accent-text)]' : 'text-[color:var(--cl-muted-foreground)]'
               }
             />
             {statusErr ? (
@@ -622,6 +660,10 @@ export function GraphSection({
             ) : !status.backend ? (
               <span className="text-[color:var(--cl-muted-foreground)]">
                 Connect Claude Code, or add a Claude or OpenAI key in Settings, AI tab, to build the graph.
+              </span>
+            ) : refusal ? (
+              <span className="text-[color:var(--cl-muted-foreground)]">
+                {refusalFor(refusal, settings.managedKeys)}
               </span>
             ) : status.error && !status.hasGraph ? (
               <span className="text-[color:var(--color-danger)]">{status.error}</span>
@@ -675,12 +717,12 @@ export function GraphSection({
             <button
               type="button"
               onClick={rebuild}
-              disabled={busy || status?.building || !status?.installed || !status?.backend}
+              disabled={busy || status?.building || !status?.installed || !status?.backend || !!refusal}
               className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] bg-[var(--cl-primary)] px-3 py-2 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
             >
               {busy || status?.building ? <InlineOrb kind="loading" /> : <RefreshCw size={13} />} Rebuild now
             </button>
-            {status?.hasGraph && (
+            {status?.hasGraph && !refusal && (
               <button
                 type="button"
                 onClick={openGraph}
@@ -693,6 +735,13 @@ export function GraphSection({
           {rebuildErr && (
             <div className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-danger)]">
               <AlertCircle size={12} /> {rebuildErr}
+            </div>
+          )}
+          {/* With no older graph, the status line above already says why. */}
+          {status?.error && status.hasGraph && !refusal && !status.building && !busy && (
+            <div role="alert" className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-danger)]">
+              <AlertCircle size={12} className="shrink-0" /> The last rebuild failed, so the graph shown is the older
+              one. {status.error}
             </div>
           )}
         </div>

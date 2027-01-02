@@ -9,7 +9,7 @@ import { IndexDocSchema, TurnDocSchema, type IndexDoc, type Turn, type TurnDoc }
 export interface ConversationStoreDeps {
   /** One sealed index file per partition, and one sealed turn file per conversation (`name` is its id). */
   indexIo: SealedScopedIo
-  turnIo: SealedScopedIo
+  turnIo: SealedScopedIo & { remove(partitionId: string, name: string): Promise<void> }
   seal(plain: string): Buffer
   open(sealed: Buffer): string
   scope(): SealedScope | null
@@ -20,11 +20,14 @@ export interface ConversationStore {
   index: SealedScopedStore<IndexDoc>
   /** The turns of one conversation: `transact(fn, scope, conversationId)`. */
   turns: SealedScopedStore<TurnDoc>
+  /** Unlinks one conversation's turn file. A file that is not there is not an error. */
+  removeTurns(scope: SealedScope, conversationId: string): Promise<void>
 }
 
 export function createConversationStore(deps: ConversationStoreDeps): ConversationStore {
   const { seal, open, scope } = deps
   return {
+    removeTurns: (at, conversationId) => deps.turnIo.remove(at.partitionId, conversationId),
     index: createSealedScopedStore<IndexDoc>({
       schema: IndexDocSchema,
       empty: (s) => ({ v: 1, ...s, conversations: [], drafts: [] }),

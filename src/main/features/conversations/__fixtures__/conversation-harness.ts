@@ -23,7 +23,11 @@ export const open = (sealed: Buffer): string => {
   return Buffer.from(sealed.map((byte) => byte ^ 0x5a)).toString('utf8')
 }
 
-export function memoryIo(): SealedScopedIo & { files: Map<string, Buffer>; writes: number } {
+export function memoryIo(): SealedScopedIo & {
+  files: Map<string, Buffer>
+  writes: number
+  remove(partitionId: string, name?: string): Promise<void>
+} {
   const files = new Map<string, Buffer>()
   const io = {
     files,
@@ -34,6 +38,9 @@ export function memoryIo(): SealedScopedIo & { files: Map<string, Buffer>; write
     async write(partitionId: string, data: Buffer, name?: string) {
       io.writes += 1
       files.set(`${partitionId}/${name ?? 'index'}`, data)
+    },
+    async remove(partitionId: string, name?: string) {
+      files.delete(`${partitionId}/${name ?? 'index'}`)
     }
   }
   return io
@@ -52,6 +59,7 @@ export function harness(scope: SealedScope | null = scopeOf(KEY_A, TENANT_1)) {
     { id: 'sys-general', archived: false, name: 'General' }
   ]
   const meetings: string[] = ['m1.md']
+  const meetingsFolder = { answers: true }
   const remote = { epoch: 1, active: false, ttlMs: 7_200_000 }
   const audits: Array<{ phase: ConversationAuditPhase; detail: object }> = []
   const store = () => createConversationStore({ indexIo, turnIo, seal, open, scope: () => current.scope })
@@ -62,7 +70,7 @@ export function harness(scope: SealedScope | null = scopeOf(KEY_A, TENANT_1)) {
       now: () => clock.now,
       saveEnabled: () => settings.saveConversations,
       assistants: async () => assistants,
-      meetings: async () => meetings,
+      meetings: async () => (meetingsFolder.answers ? meetings : null),
       remote: () => remote,
       audit: (phase, detail) => audits.push({ phase, detail })
     })
@@ -73,7 +81,7 @@ export function harness(scope: SealedScope | null = scopeOf(KEY_A, TENANT_1)) {
       scope: () => current.scope,
       now: () => clock.now,
       assistants: async () => assistants,
-      meetings: async () => meetings,
+      meetings: async () => (meetingsFolder.answers ? meetings : null),
       remote: () => remote,
       audit: (phase, detail) => wsAudits.push({ phase, detail })
     })
@@ -87,6 +95,7 @@ export function harness(scope: SealedScope | null = scopeOf(KEY_A, TENANT_1)) {
     settings,
     assistants,
     meetings,
+    meetingsFolder,
     remote,
     audits,
     store,

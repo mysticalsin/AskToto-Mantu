@@ -26,7 +26,7 @@
  *     script text (see resolveBin).
  */
 
-import { spawn, execFile } from 'node:child_process'
+import { execFile, spawn, spawnUntracked } from './infra/process/tracked-child-process'
 import { promisify } from 'node:util'
 import { extraPosixNodeBinCandidates, extraWindowsNodeBinCandidates } from './cli-bin-candidates'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -37,13 +37,13 @@ import { app, shell } from 'electron'
 import { existsSync, statSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import type { StreamCacheUsage } from '@shared/operator'
-import type { ProviderId } from '@shared/providers'
-import { PROVIDERS } from '@shared/providers'
+import { resetModelMemory } from '@shared/model-ladder'
+import { CODEX_BASE_MODEL, PROVIDERS, type ProviderId } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import type { CliConfig } from './cli-config'
 import { EXTRA_CLI_CONFIGS, scrubExtraCliEnv } from './cli-extra-adapters'
-import { childEnv, providerLoginEnv, withCliSearchPath } from './child-env'
+import { childEnv, providerChildEnv, redactUrlCredentials, withCliSearchPath } from './child-env'
 import { resolveComSpec, resolveLoginShell, system32Path } from './windows-system-root'
 import { classifyExhaustion } from './llm/exhaustion'
 import { noteCliProbe } from './llm/cli-limit-park'
@@ -301,7 +301,7 @@ function managedBinFallback(bin: string): string | null {
  *  non-essential traffic, so `claude -p` uses the user's login. Codex drops the OpenAI key
  *  and base URL. Other CLIs drop vendor credentials. Login dirs are named per provider. */
 export function cliEnv(provider: ProviderId): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = childEnv(providerLoginEnv(provider))
+  const env: NodeJS.ProcessEnv = childEnv(providerChildEnv(provider))
   if (provider === 'claude-cli') {
     for (const k of Object.keys(env)) {
       if (/^CLAUDE_CODE/i.test(k) || k === 'CLAUDECODE' || k === 'CLAUDE_AGENT_SDK_VERSION' || k === 'CLAUDE_TMPDIR') {
@@ -449,7 +449,7 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
       // '-p' with no positional arg puts claude in print/non-interactive mode reading from stdin.
       // system + prompt are written to child.stdin after spawn — never exposed in argv.
       // '--model' is unconditional: an empty model must never silently inherit the user's own CLI
-      // default (which can be a premium model) — floor to Sonnet instead.
+      // default (which can be a premium model): floor to Haiku instead.
       return [
         '-p',
         '--output-format',
@@ -464,7 +464,7 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
         '*',
         ...LEAN_CLAUDE_ARGS,
         '--model',
-        model || 'sonnet'
+        model || PROVIDERS['claude-cli'].fastModel
       ]
     },
     parseLine(line) {
@@ -598,7 +598,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
     const absBin = await resolveBin(cfg.bin)
     if (!absBin) {
       wd.clear()
-      return fail(`${label} CLI not found. Set it up in Settings → CLI Integration.`)
+      return fail(`${label} CLI not found. Set it up in Settings → AI Models.`)
     }
 
     // Both CLIs need a throwaway working directory so they never touch the user's project.
@@ -751,7 +751,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
       if (code === 0) {
         done()
       } else {
-        const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
+        const stderr = redactUrlCredentials(Buffer.concat(stderrChunks).toString('utf8').trim())
         fail(stderr.slice(-500) || `${label}: exited with code ${code}`)
       }
     })
@@ -792,10 +792,8 @@ export async function detectCli(provider: ProviderId): Promise<CliActionResult> 
   if (!absBin) return { ok: false, error: `${label} not installed` }
 
   // Windows .cmd shims must go through cmd.exe (see resolveSpawnTarget) — the same EINVAL landmine
-  // as the spawn() call sites below, just reached via execFile here instead. This must be its OWN
-  // try/catch: a resolveSpawnTarget throw (unsafe shim path) is a real failure and must not be
-  // swallowed by the --version catch below, which is only meant for "binary present but --version
-  // errored" and would otherwise misreport a broken CLI as connected.
+  // as the spawn() call sites below. Its OWN try/catch: an unsafe shim path is a real failure that the
+  // --version catch below (binary present but --version errored or hung) would report as connected.
   let spawnTarget: { command: string; args: string[]; env?: Record<string, string>; windowsVerbatimArguments?: boolean }
   try {
     spawnTarget = resolveSpawnTarget(absBin, ['--version'])
@@ -806,6 +804,7 @@ export async function detectCli(provider: ProviderId): Promise<CliActionResult> 
     const { stdout } = await execFileAsync(spawnTarget.command, spawnTarget.args, {
       windowsHide: true,
       windowsVerbatimArguments: spawnTarget.windowsVerbatimArguments,
+      timeout: 10_000,
       env: cliEnv(provider)
     })
     return { ok: true, version: stdout.trim().slice(0, 40) }
@@ -978,7 +977,7 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
   const cfg = CLI_CONFIGS[provider]
   const label = PROVIDERS[provider]?.label ?? provider
   if (!cfg) return { ok: false, error: `${label}: unsupported CLI provider.` }
-
+  resetModelMemory() // a connection test follows a changed login: it may now be allowed a refused model
   const absBin = await resolveBin(cfg.bin)
   if (!absBin) return { ok: false, error: `${label} not installed` }
 
@@ -988,12 +987,12 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
 
   if (provider === 'claude-cli') {
     // '-p' with no positional arg reads the prompt from stdin (consistent with runCliStream).
-    // The lockdown flags and '--model' are not optional here either (MQA-086): this spawn hits the
-    // same live CLI login as a real ask, and '--allowedTools ""' alone is not a deny-all — Claude
-    // Code's allow list is additive over the user's own settings.json, so a bypassPermissions config
-    // would leave their auto-approved tools live for this turn. An absent '--model' is the same
-    // premium-default inheritance buildArgs floors to sonnet, and it would also report "connected"
-    // for a model the interactive path (which is pinned to Sonnet) never actually uses.
+    // The lockdown flags and '--model' are not optional here either (MQA-086): this spawn hits the same live
+    // CLI login as a real ask, and '--allowedTools ""' alone is not a deny-all (Claude Code's allow list is
+    // additive over the user's own settings.json). An absent '--model' would inherit a premium default, and
+    // the probe asks the model a normal question asks.
+    //
+    // The model id comes from the registry, so it follows the ladder.
     testArgs = [
       '-p',
       '--output-format',
@@ -1005,7 +1004,7 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
       '--disallowedTools',
       '*',
       '--model',
-      'sonnet'
+      PROVIDERS['claude-cli'].fastModel
     ]
   } else {
     // codex-cli: needs a throwaway cwd so the probe never runs in — or writes to — the user's project.
@@ -1018,7 +1017,7 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
       return { ok: false, error: `${label}: could not create a sandbox working directory.` }
     }
     // 'exec' with no positional arg reads the prompt from stdin (consistent with runCliStream).
-    testArgs = ['exec', '--skip-git-repo-check', '-c', 'features.shell_tool=false']
+    testArgs = ['exec', '--skip-git-repo-check', '-c', 'features.shell_tool=false', '-m', CODEX_BASE_MODEL]
   }
 
   let spawnTarget: { command: string; args: string[]; env?: Record<string, string>; windowsVerbatimArguments?: boolean }
@@ -1088,7 +1087,7 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
           }
         }
         const stdout = Buffer.concat(stdoutChunks).toString('utf8').trim()
-        const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
+        const stderr = redactUrlCredentials(Buffer.concat(stderrChunks).toString('utf8').trim())
         if (code === 0 && stdout.length > 0) {
           resolve({ ok: true })
         } else {
@@ -1403,14 +1402,14 @@ export async function installCli(provider: ProviderId, onProgress: (line: string
     // pkg is a compile-time constant — no user input is interpolated here.
     const child =
       process.platform === 'win32'
-        ? spawn(resolveComSpec(), ['/d', '/s', '/c', 'npm', 'i', '-g', pkg], {
+        ? spawnUntracked(resolveComSpec(), ['/d', '/s', '/c', 'npm', 'i', '-g', pkg], {
             env: childEnv(),
             shell: false,
             // Avoid a flashing console window for the cmd.exe install step.
             windowsHide: true,
             stdio: ['ignore', 'pipe', 'pipe']
           })
-        : spawn(loginShell, ['-lc', `npm i -g ${pkg}`], {
+        : spawnUntracked(loginShell, ['-lc', `npm i -g ${pkg}`], {
             env: childEnv(),
             shell: false,
             stdio: ['ignore', 'pipe', 'pipe']
@@ -1423,7 +1422,7 @@ export async function installCli(provider: ProviderId, onProgress: (line: string
       rl.on('line', (line) => {
         const trimmed = line.trim()
         if (!trimmed) return
-        onProgress(trimmed)
+        onProgress(redactUrlCredentials(trimmed))
       })
     }
 
@@ -1433,7 +1432,7 @@ export async function installCli(provider: ProviderId, onProgress: (line: string
       const trimmed = line.trim()
       if (!trimmed) return
       stderrLines.push(trimmed)
-      onProgress(trimmed)
+      onProgress(redactUrlCredentials(trimmed))
     })
 
     readLines(child.stdout!)
@@ -1466,7 +1465,7 @@ export async function installCli(provider: ProviderId, onProgress: (line: string
         })
         return
       }
-      const stderrText = stderrLines.join('\n')
+      const stderrText = redactUrlCredentials(stderrLines.join('\n'))
       // Detect npm-not-found: the login shell prints 'command not found' (mac/Linux); cmd.exe prints
       // "'npm' is not recognized as an internal or external command..." (Windows).
       if (/command not found|not recognized as an internal/i.test(stderrText)) {

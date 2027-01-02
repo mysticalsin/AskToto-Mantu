@@ -46,6 +46,7 @@ import { app } from 'electron'
 import { z } from 'zod'
 import { createMacOcrSession, MAC_OCR_SERVE_ARGS, type MacOcrPayload } from './features/screen-ocr/mac-ocr-session'
 import { formatScreenText, type ScreenText } from './features/screen-ocr/screen-layout'
+import { knownToExist } from './infra/storage/known-files'
 import { mainLog } from './logger'
 import { isHelperQuarantined } from './update/helper-quarantine'
 
@@ -91,7 +92,7 @@ export interface ProcessIdentity {
   args: string[]
 }
 
-function findRepoRoot(startDir: string): string {
+export function findRepoRoot(startDir: string): string {
   let dir = startDir
   for (let i = 0; i < 6; i++) {
     if (existsSync(join(dir, 'package.json'))) return dir
@@ -107,8 +108,7 @@ function findRepoRoot(startDir: string): string {
 export function macHelperPath(options?: { isPackaged?: boolean; resourcesPath?: string }): string {
   const resPath = options?.resourcesPath ?? (typeof process.resourcesPath === 'string' ? process.resourcesPath : '')
   const packaged =
-    options?.isPackaged ??
-    (Boolean(app?.isPackaged) || (resPath.length > 0 && existsSync(join(resPath, 'app.asar'))))
+    options?.isPackaged ?? (Boolean(app?.isPackaged) || (resPath.length > 0 && existsSync(join(resPath, 'app.asar'))))
   if (packaged && resPath.length > 0) return join(resPath, 'mac-helper', 'metis-mac-helper')
   return join(findRepoRoot(__dirname), 'resources', 'mac-helper', 'metis-mac-helper')
 }
@@ -116,7 +116,7 @@ export function macHelperPath(options?: { isPackaged?: boolean; resourcesPath?: 
 /** G86: `underVerification` lets post-update re-verification use the helper while it is still held back. */
 export function macHelperPresent(platform: NodeJS.Platform = process.platform, underVerification = false): boolean {
   // G86: helpers stay unspawned while post-update re-verification is pending or has failed.
-  return platform === 'darwin' && (underVerification || !isHelperQuarantined()) && existsSync(macHelperPath())
+  return platform === 'darwin' && (underVerification || !isHelperQuarantined()) && knownToExist(macHelperPath())
 }
 
 /** Spawn spec for the darwin foreground watcher, or null when the helper isn't available (the watcher
@@ -307,7 +307,8 @@ export function runHelperOnce<T>(
   parse: (stdout: string) => T | null,
   timeoutMs: number,
   /** Written to the helper's stdin (never argv, which any local process can read). Omitted: stdin is closed. */
-  input?: string
+  input?: string,
+  onTimeout?: () => void
 ): Promise<T | null> {
   return new Promise((resolve) => {
     if (!spec) {
@@ -336,6 +337,7 @@ export function runHelperOnce<T>(
     }
     const timer = setTimeout(() => {
       proc.kill('SIGKILL')
+      onTimeout?.()
       settle(null)
     }, timeoutMs)
     let stdout = ''
@@ -369,13 +371,15 @@ export function getCodeIdentity(path: string): Promise<HelperCodeIdentity | null
 /**
  * G86 post-update re-verification only: the same read-only `code-identity` call, allowed while helpers are held
  * back pending that very check (macHelperPresent() is false then). The caller has already passed
- * `codesign --verify` on this binary before trusting its answer.
+ * `codesign --verify` on this binary before trusting its answer. `'timeout'` is not an answer either way.
  */
-export function getCodeIdentityUnderVerification(path: string): Promise<HelperCodeIdentity | null> {
+export async function getCodeIdentityUnderVerification(path: string): Promise<HelperCodeIdentity | 'timeout' | null> {
   const spec = macHelperPresent(process.platform, true)
     ? { command: macHelperPath(), args: ['code-identity', path] }
     : null
-  return runHelperOnce(spec, parseCodeIdentity, IDENTITY_TIMEOUT_MS)
+  let late = false
+  const identity = await runHelperOnce(spec, parseCodeIdentity, IDENTITY_TIMEOUT_MS, undefined, () => (late = true))
+  return late ? 'timeout' : identity
 }
 
 /** Every installed copy of a bundle id, or null without a helper. */

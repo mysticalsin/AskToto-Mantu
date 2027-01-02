@@ -23,12 +23,10 @@ vi.mock('electron', () => electron)
 vi.mock('./logger', () => ({ mainLog: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
 const onDevice = vi.hoisted(() => ({
   requireAuth: vi.fn(() => false),
-  getSettings: vi.fn(
-    (): { asrEntityBias: boolean; asrCorrections: { to?: string }[]; asrLanguage?: string } => ({
-      asrEntityBias: false,
-      asrCorrections: []
-    })
-  ),
+  getSettings: vi.fn((): { asrEntityBias: boolean; asrCorrections: { to?: string }[]; asrLanguage?: string } => ({
+    asrEntityBias: false,
+    asrCorrections: []
+  })),
   loadEntityDisplayNames: vi.fn(async () => ({ names: [] as string[] }))
 }))
 
@@ -514,56 +512,83 @@ describe('Parakeet utilityProcess client', () => {
   it('does not fork when release wins during async model-path resolution', async () => {
     const racing = api.parakeetTranscribe(speechChunk(16))
     const releasing = api.parakeetRelease()
-    await expect(racing).rejects.toThrow(/cancelled/i)
+    // Named, so a speech feed can tell an end on purpose from a failure.
+    await expect(racing).rejects.toMatchObject({ name: 'ParakeetCancelledError' })
     await releasing
     expect(child.postMessage).not.toHaveBeenCalled()
     expect(child.kill).not.toHaveBeenCalled()
     expect(electron.utilityProcess.fork).not.toHaveBeenCalled()
   })
 
-  it('reports an unconfirmed termination and never risks a second native recognizer', async () => {
-    vi.useFakeTimers()
+  /** A helper that has loaded and answered once, then ignores the request to end. */
+  async function answeredChild(target: FakeChild, pid: number): Promise<void> {
+    Object.assign(target, { pid })
     const status = api.parakeetAddonError()
-    const probe = await waitForRequest(child, 'probe')
-    child.emit('message', { type: 'result', id: probe.id })
+    const probe = await waitForRequest(target, 'probe')
+    target.emit('message', { type: 'result', id: probe.id })
     await status
-    child.kill.mockReturnValue(false)
+  }
 
-    const releasing = api.parakeetRelease()
-    const releaseAssertion = expect(releasing).rejects.toThrow(/could not confirm/i)
-    await vi.advanceTimersByTimeAsync(5_001)
-    await releaseAssertion
-
-    await expect(api.parakeetTranscribe(speechChunk(16))).rejects.toThrow(/could not confirm/i)
-    expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(1)
+  it('forces a helper that ignores the end request, keeps the waiting audio and starts a new one', async () => {
+    vi.useFakeTimers()
+    await answeredChild(child, 424242)
+    const kill = vi.spyOn(process, 'kill').mockImplementation(((_pid: number, signal?: string | number) => {
+      if (signal === 'SIGKILL') child.emit('exit', 137)
+      return true
+    }) as typeof process.kill)
+    try {
+      const releasing = api.parakeetRelease()
+      const secondChild = new FakeChild()
+      electron.utilityProcess.fork.mockReturnValue(secondChild)
+      const waiting = api.parakeetTranscribe(speechChunk(16))
+      expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(5_001)
+      await releasing
+      expect(kill).toHaveBeenCalledWith(424242, 'SIGKILL')
+      const sent = await waitForRequest(secondChild, 'transcribe')
+      secondChild.emit('message', { type: 'result', id: sent.id, text: 'next meeting' })
+      await expect(waiting).resolves.toBe('next meeting')
+    } finally {
+      kill.mockRestore()
+    }
   })
 
-  it('does not let a stale released-child exit clear a newer generation termination failure', async () => {
+  it('leaves behind a helper that never confirms, even when forced, and never blocks the next one', async () => {
     vi.useFakeTimers()
-    const firstStatus = api.parakeetAddonError()
-    const firstProbe = await waitForRequest(child, 'probe')
-    child.emit('message', { type: 'result', id: firstProbe.id })
-    await firstStatus
-    const firstRelease = api.parakeetRelease()
+    await answeredChild(child, 424242)
+    const kill = vi.spyOn(process, 'kill').mockImplementation((() => true) as typeof process.kill)
+    try {
+      const releaseAssertion = expect(api.parakeetRelease()).rejects.toThrow(/could not confirm/i)
+      await vi.advanceTimersByTimeAsync(5_001)
+      await releaseAssertion
+      expect(kill).toHaveBeenCalledWith(424242, 'SIGKILL')
+
+      const secondChild = new FakeChild()
+      electron.utilityProcess.fork.mockReturnValue(secondChild)
+      const next = api.parakeetTranscribe(speechChunk(16))
+      const sent = await waitForRequest(secondChild, 'transcribe')
+      // The old helper finally ending, or still talking, must not touch the new one.
+      child.emit('message', { type: 'result', id: sent.id, text: 'stale' })
+      child.emit('exit', 0)
+      secondChild.emit('message', { type: 'result', id: sent.id, text: 'fresh' })
+      await expect(next).resolves.toBe('fresh')
+      expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(2)
+    } finally {
+      kill.mockRestore()
+    }
+  })
+
+  it('ends a helper that was still starting when it was told to end', async () => {
+    child.kill.mockReturnValue(false)
+    const pending = api.parakeetAddonError()
+    await waitForRequest(child, 'probe')
+    const releasing = api.parakeetRelease()
+    child.kill.mockReturnValue(true)
+    child.emit('spawn')
+    expect(child.kill).toHaveBeenCalledTimes(2)
     child.emit('exit', 0)
-    await firstRelease
-
-    const secondChild = new FakeChild()
-    electron.utilityProcess.fork.mockReturnValue(secondChild)
-    const secondStatus = api.parakeetAddonError()
-    const secondProbe = await waitForRequest(secondChild, 'probe')
-    secondChild.emit('message', { type: 'result', id: secondProbe.id })
-    await secondStatus
-    secondChild.kill.mockReturnValue(false)
-
-    const secondRelease = api.parakeetRelease()
-    const releaseAssertion = expect(secondRelease).rejects.toThrow(/could not confirm/i)
-    await vi.advanceTimersByTimeAsync(5_001)
-    await releaseAssertion
-    child.emit('exit', 0)
-
-    await expect(api.parakeetTranscribe(speechChunk(16))).rejects.toThrow(/could not confirm/i)
-    expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(2)
+    await releasing
+    await pending
   })
 
   it('forwards terms from registered read-only vocabulary providers and explicit options to the host', async () => {
@@ -772,12 +797,64 @@ describe('Parakeet utilityProcess client', () => {
     child.emit('exit', 0)
   })
 
+  it('loads the Whisper model for an empty window, ahead of the first words', async () => {
+    const files = { encoder: 'encoder.onnx', decoder: 'decoder.onnx', tokens: 'tokens.txt' }
+    const work = api.whisperSherpaTranscribe(new Float32Array(0), files, { language: 'fr' })
+    const req = await waitForRequest(child, 'warmup')
+    expect(req).toMatchObject({ files: { kind: 'whisper', ...files }, language: 'fr' })
+    child.emit('message', { type: 'result', id: req.id })
+    await expect(work).resolves.toBe('')
+  })
+
   it('shrinks idle unload to 15s on <=4 GB / <=2-core hosts and keeps 90s on >=8 GB hosts', () => {
     const GIB = 1024 ** 3
     expect(api.parakeetIdleUnloadMs(4, 4 * GIB, 'win32')).toBe(15_000)
     expect(api.parakeetIdleUnloadMs(2, 8 * GIB, 'win32')).toBe(15_000)
     expect(api.parakeetIdleUnloadMs(4, 8 * GIB, 'win32')).toBe(90_000)
     expect(api.parakeetIdleUnloadMs(10, 32 * GIB, 'darwin')).toBe(90_000)
+  })
+
+  it('keeps the helper loaded past the idle timer while a meeting is recording', async () => {
+    const { holdParakeetWhile } = await import('./parakeet-hold')
+    let recording = true
+    holdParakeetWhile(() => recording)
+    const first = api.parakeetTranscribe(speechChunk(16))
+    const req = await waitForRequest(child, 'transcribe')
+    vi.useFakeTimers()
+    child.emit('message', { type: 'result', id: req.id, text: 'one' })
+    await expect(first).resolves.toBe('one')
+
+    await vi.advanceTimersByTimeAsync(10 * 90_000)
+    expect(child.kill).not.toHaveBeenCalled()
+
+    recording = false
+    const second = api.parakeetTranscribe(speechChunk(16))
+    await vi.waitFor(() => expect(child.postMessage).toHaveBeenCalledTimes(2))
+    const next = child.postMessage.mock.calls[1]![0] as { id: string }
+    child.emit('message', { type: 'result', id: next.id, text: 'two' })
+    await expect(second).resolves.toBe('two')
+    await vi.advanceTimersByTimeAsync(90_001)
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+  })
+
+  it('does not reclaim the helper for memory while a meeting holds it', async () => {
+    const { holdParakeetWhile } = await import('./parakeet-hold')
+    let recording = true
+    holdParakeetWhile(() => recording)
+    const first = api.parakeetTranscribe(speechChunk(16))
+    const req = await waitForRequest(child, 'transcribe')
+    child.emit('message', { type: 'result', id: req.id, text: 'one' })
+    await first
+
+    await api.parakeetReleaseIfIdle()
+    expect(child.kill).not.toHaveBeenCalled()
+
+    recording = false
+    const released = api.parakeetReleaseIfIdle()
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+    await released
   })
 
   it('parakeetReleaseIfIdle reclaims an idle helper without interrupting an active transcription', async () => {

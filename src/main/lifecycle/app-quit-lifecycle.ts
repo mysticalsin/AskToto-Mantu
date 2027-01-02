@@ -1,3 +1,4 @@
+import { holdQuitForWaitingSpeech } from './quit-waiting-speech'
 import type { QuitTrace } from './quit-trace'
 import { subscribeBeforeQuit, subscribeWillQuit, type BeforeQuitEvent } from './quit-listeners'
 
@@ -94,6 +95,16 @@ export function installAppQuitLifecycle(
     app.quit()
   }
 
+  /**
+   * Quits again once a gate has let go, always in a later task. macOS (Cmd+Q, logging out, shutting down) and a
+   * termination signal ask from native code, which runs our promise callbacks before it notes that this request was
+   * refused. A quit called in there is forgotten with that note: the windows close, will-quit never comes, and the app
+   * stays without a window.
+   */
+  const quitAgain = (): void => {
+    setImmediate(() => app.quit())
+  }
+
   const onWindowAllClosed = (): void => {
     deps.quitTrace.mark('WINDOW_ALL_CLOSED')
     // Overlay app: stay alive in tray; quit only via tray/menu.
@@ -102,11 +113,13 @@ export function installAppQuitLifecycle(
   const onBeforeQuit = (event: BeforeQuitEvent): void => {
     deps.quitTrace.requestQuit()
     deps.quitTrace.mark('BEFORE_QUIT_ENTER')
+    // Asked before anything is torn down, so keeping Métis open leaves the meeting as it was.
+    if (holdQuitForWaitingSpeech(event, deps.window(), deps.meetingFlushPending, quitAgain)) return
     if (!inputShutdownBegun) {
       inputShutdownBegun = true
       deps.beginInputShutdown()
     }
-    deps.speechPackDesktop()?.beforeQuit(event, () => app.quit(), deps.meetingFlushPending())
+    deps.speechPackDesktop()?.beforeQuit(event, quitAgain, deps.meetingFlushPending())
 
     // A flush already asked the renderer. A later quit (speech-pack's own resume, a second
     // app.quit()) must not walk past that wait: isQuitFlushDone is set when the flush STARTS.
@@ -139,7 +152,7 @@ export function installAppQuitLifecycle(
         speechCeiling = null
         deps.quitTrace.mark(outcome === 'settled' ? 'SPEECH_DISPOSE_SETTLED' : 'SPEECH_DISPOSE_REJECTED')
         deps.quitTrace.mark('SPEECH_QUIT_RESUME')
-        deps.quitTrace.call('SPEECH_RESUME', () => app.quit())
+        deps.quitTrace.call('SPEECH_RESUME', quitAgain)
         if (error !== undefined) throw error
       }
       // dispose() has no deadline of its own. Without this ceiling a hung worker holds quit forever.

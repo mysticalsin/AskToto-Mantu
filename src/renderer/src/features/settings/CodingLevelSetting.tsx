@@ -31,7 +31,7 @@ export function CodingLevelSetting({
             className={[
               'no-drag cl-focus flex-1 rounded-[8px] border px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-55',
               level === id
-                ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] text-[color:var(--cl-primary)]'
+                ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] text-[color:var(--color-accent-text)]'
                 : 'border-[var(--cl-border)] bg-white/[0.02] text-[color:var(--cl-foreground)] hover:bg-white/[0.05]'
             ].join(' ')}
           >

@@ -6,8 +6,10 @@ import type { ProviderId } from '@shared/providers'
 import { classifyExhaustion } from './exhaustion'
 import { recordExhausted, resetProviderHealth, unhealthyProviders } from './provider-health'
 
-const isParked = (p: ProviderId, now: number): boolean =>
-  unhealthyProviders(now).some((u) => u.provider === p && u.reason === 'usage-cap')
+/** When the login's usage-limit park lifts, or undefined while it has none. */
+const parkedUntil = (p: ProviderId, now: number): number | undefined =>
+  unhealthyProviders(now).find((u) => u.provider === p && u.reason === 'usage-cap')?.until
+const isParked = (p: ProviderId, now: number): boolean => parkedUntil(p, now) !== undefined
 
 /** A session probe that finds the login capped (`weekly-limit`) parks it, honouring a stated reset. Any other
  *  verdict changes nothing. A park already on record is kept unless the text states a new reset, so repeated probes
@@ -25,7 +27,10 @@ export function parkCliLimit(p: ProviderId, session: string, text: string, now =
 }
 
 const lastIdentity = new Map<ProviderId, string>()
-const probeParked = new Set<ProviderId>()
+/** The parks the probe made itself, by the reset each carries. A park with another reset came from somewhere else
+ *  (a failed ask, or the limit saved before a restart) and is not the probe's to lift. */
+const probeParked = new Map<ProviderId, number>()
+const madeByProbe = (p: ProviderId, now: number): boolean => probeParked.get(p) === parkedUntil(p, now)
 
 export function resetCliProbeMemory(): void {
   lastIdentity.clear()
@@ -48,12 +53,13 @@ export function noteCliProbe(p: ProviderId, session: string, text: string, now =
   const previous = lastIdentity.get(p)
   if (id) lastIdentity.set(p, id)
   const changed = !!id && previous !== undefined && previous !== id
-  if (isParked(p, now) && (changed || (session === 'live' && probeParked.has(p)))) {
+  if (isParked(p, now) && (changed || (session === 'live' && madeByProbe(p, now)))) {
     resetProviderHealth(p)
     probeParked.delete(p)
   }
   if (session === 'weekly-limit') {
-    if (!isParked(p, now)) probeParked.add(p)
+    const own = !isParked(p, now) || madeByProbe(p, now)
     parkCliLimit(p, session, text, now)
+    if (own) probeParked.set(p, parkedUntil(p, now)!)
   }
 }

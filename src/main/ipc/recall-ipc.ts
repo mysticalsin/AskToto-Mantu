@@ -32,15 +32,25 @@ import {
 import { getSettings } from '../store'
 import { mainLog, auditLog } from '../logger'
 import { auditMeetingRef } from '../audit-meeting-ref'
-import { acknowledgeMetadataEdit, enqueueIngest, exciseDeletedMeeting, requestSourceRefresh } from '../brain/ingest'
+import {
+  acknowledgeMetadataEdit,
+  enqueueIngest,
+  exciseDeletedMeeting,
+  meetingSourceVersion,
+  requestSourceRefresh,
+  updateIndex
+} from '../brain/ingest'
 import { publishAll, publishMeetingCard, removeWiki } from '../brain/publish'
-import { retractMeeting } from '../brain/retract-meeting'
+import { pendingRetractions, pruneWarnings, retractMeeting } from '../brain/retract-meeting'
 import { reingestAfterUnflag } from '../brain/call-type-wiring'
 import { liveCallTypePort } from '../brain/call-type-port'
 import { purgeBrain } from '../brain/store'
+import { eraseHoldingOkfRuns, OKF_DIR_NAME, okfLeftNote } from '../brain/okf-mirror'
 import { safeMeetingBasename } from '../meeting-path'
+import { RENAME_SPEAKER_IPC, RenameSpeakerPayloadSchema, renameSpeakerLines } from '@shared/speaker-rename'
 import { resolveMeetingsFolder, appendDebrief } from '../transcripts'
 import { exportFailureMessage, readSavedMeeting } from '../history-actions'
+import { forgetCachedMeeting } from '../history-cache'
 import { listMeetings } from '../history-read'
 import { isOwnedMeetingFile } from '../meeting-privacy'
 import {
@@ -49,14 +59,17 @@ import {
   deleteMeeting,
   renameMeeting,
   updateMeetingRecap,
+  updateMeetingTranscript,
   setMeetingConfidential,
   setMeetingCrmPushed,
   setMeetingPushMarker,
   deleteAllMeetings
 } from '../recall'
+import { meetingWithdrawn } from '../infra/meeting-withdrawn'
 import { pruneDeletedMeetingFromGraph, purgeGraphArtifacts, scheduleRebuild } from '../graphify'
 import type { ExportService } from '../features/export/export-service'
 import { eraseDeleteAllResidue } from '../features/data-rights/erasers'
+import { forgetMeetingPeople } from '../features/speaker-attribution/active-meeting-state'
 import { brainDir } from '../brain/brain-root'
 import { memoryAccess, onMemoryPartitionChange } from '../memory-partition/memory-access'
 
@@ -73,14 +86,31 @@ export interface RecallIpcDependencies {
   backfillSpeakerNames: (file: string) => Promise<{ ok: boolean; named?: number; error?: string }>
 }
 
+/** The file's version ahead of a write, for acknowledgeEdit: null when the disk does not say. */
+async function versionOf(s: Settings, file: string): Promise<string | null> {
+  return (await meetingSourceVersion(join(resolveMeetingsFolder(s), basename(file))).catch(() => undefined)) ?? null
+}
+
 /** Records a metadata-only write as already ingested, so the drift tick never re-extracts it. Never throws. */
-async function acknowledgeEdit(s: Settings, file: string): Promise<void> {
+async function acknowledgeEdit(s: Settings, file: string, before?: string | null): Promise<void> {
   try {
-    await acknowledgeMetadataEdit(s, join(resolveMeetingsFolder(s), basename(file)))
+    await acknowledgeMetadataEdit(s, join(resolveMeetingsFolder(s), basename(file)), before)
   } catch (error) {
     mainLog.warn(
       `[brain] could not acknowledge a metadata edit: ${error instanceof Error ? error.message : String(error)}`
     )
+  }
+}
+
+const leftBehindDetail = (s: Settings): string =>
+  `Some copies could not be removed, usually because a file is locked or not on this device. Métis tries again the next time it starts. The plain-text copies are in ${join(brainDir(s), OKF_DIR_NAME)}. ${okfLeftNote(brainDir(s))}`.trim()
+
+/** True while the retraction of `file` is still recorded as unfinished. */
+function retractionUnfinished(s: Parameters<typeof pendingRetractions>[0], file: string): boolean {
+  try {
+    return pendingRetractions(s).some((p) => p.file === file)
+  } catch {
+    return true
   }
 }
 
@@ -96,6 +126,26 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       (event) => e.sender.send(IPC.recallHydration, event),
       (options) => recallRead(String(file ?? ''), options)
     )
+  })
+
+  ipcMain.handle(RENAME_SPEAKER_IPC, async (e, raw: unknown): Promise<{ ok: boolean; error?: string }> => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
+    const parsed = RenameSpeakerPayloadSchema.safeParse(raw)
+    const file = parsed.success ? safeMeetingBasename(parsed.data.file) : null
+    if (!parsed.success || !file) return { ok: false, error: 'That name cannot be used.' }
+    const read = await recallRead(file)
+    if (!read.ok || !read.lines) return { ok: false, error: read.error || 'Meeting file not found.' }
+    const { lines, renamed } = renameSpeakerLines(read.lines, parsed.data.from, parsed.data.to)
+    if (!renamed) return { ok: false, error: 'No line has that speaker.' }
+    const settings = getSettings()
+    const result = await updateMeetingTranscript(settings, file, lines)
+    if (result.ok) {
+      auditLog('transcript.speakers_backfilled', { named: renamed, source: 'user' })
+      // Decisions and tasks are attributed by name, so the second brain reads the meeting again.
+      void enqueueIngest(join(resolveMeetingsFolder(settings), file), { force: true, reingest: true }).catch(() => {})
+    }
+    return result
   })
 
   // Recall export: a user-initiated DECRYPTED markdown copy of ONE saved meeting, so an external tool —
@@ -160,20 +210,21 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (result.ok) {
       auditLog('transcript.deleted', { meetingRef: auditMeetingRef(safeName) })
       // The published note card is derived from a file that no longer exists — publishMeetingCard unlinks
-      // it in exactly that case (and no-ops when publishing is off). Done here rather than left to the
-      // next rebuild: requestSourceRefresh below bails on a busy queue, a pending replay, or a profile
-      // with no usable provider, which would leave the deleted meeting's plaintext card on disk for good.
+      // it in exactly that case (and no-ops when publishing is off). Done here rather than left to a
+      // rebuild, which bails on a busy queue, a pending replay, or a profile with no usable provider and
+      // would leave the deleted meeting's plaintext card on disk for good.
       await publishMeetingCard(getSettings(), safeName).catch((error) => {
         const detail = error instanceof Error ? error.message : String(error)
         mainLog.warn(`[publish] could not remove the note card for a deleted meeting: ${detail}`)
       })
       // MQA-230: the deleted meeting's own extraction JSON + ledger row need no provider to remove —
-      // erase them NOW rather than leaving them to the refresh below, which no-ops while no provider is
-      // usable. Best-effort like the card removal above: a locked file must not fail the delete the user
-      // already confirmed, but it is logged so the residue is never silent.
+      // erase them NOW. Best-effort like the card removal above: a locked file must not fail the delete the
+      // user already confirmed, but it is logged so the residue is never silent.
+      let complete = false
       await exciseDeletedMeeting(getSettings(), safeName)
-        .then(({ gone }) => {
-          if (!gone) mainLog.warn(`[brain] extraction for a deleted meeting could not be removed: ${safeName}`)
+        .then((removed) => {
+          complete = removed.complete
+          if (!removed.gone) mainLog.warn(`[brain] extraction for a deleted meeting could not be removed: ${safeName}`)
         })
         .catch((error) => {
           const detail = error instanceof Error ? error.message : String(error)
@@ -189,7 +240,18 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         const detail = error instanceof Error ? error.message : String(error)
         mainLog.warn(`[graphify] rebuild after a meeting delete failed: ${detail}`)
       })
-      await requestSourceRefresh(getSettings())
+      // An exact removal leaves nothing to read again. The refresh empties the dashboard and has the AI read every
+      // other meeting once more, so only a removal that could not finish asks for it.
+      if (!complete) await requestSourceRefresh(getSettings())
+      if (retractionUnfinished(getSettings(), safeName)) {
+        await showMessageBox({
+          type: 'warning' as const,
+          title: 'Delete meeting',
+          message: 'The meeting was deleted, but some Mantu Intelligence copies of it remain.',
+          detail: leftBehindDetail(getSettings()),
+          buttons: ['OK']
+        })
+      }
     }
     return result
   })
@@ -229,17 +291,27 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = UpdateRecapPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid edit request.' }
-    const result = await updateMeetingRecap(getSettings(), parsed.data.file, parsed.data.recap, parsed.data.recapStatus)
+    const before = await versionOf(getSettings(), parsed.data.file)
+    const { ticksOnly, ...result } = await updateMeetingRecap(
+      getSettings(),
+      parsed.data.file,
+      parsed.data.recap,
+      parsed.data.recapStatus
+    )
     if (result.ok) {
       auditLog('transcript.recap_edited', { meetingRef: auditMeetingRef(parsed.data.file) })
-      await enqueueIngest(join(resolveMeetingsFolder(getSettings()), basename(parsed.data.file)), {
-        force: true,
-        reingest: true
-      })
-      void scheduleRebuild().catch((error) => {
-        const detail = error instanceof Error ? error.message : String(error)
-        mainLog.warn(`[graphify] rebuild after a recap edit failed: ${detail}`)
-      })
+      // A tick is no new fact: nothing is read again.
+      if (ticksOnly) await acknowledgeEdit(getSettings(), parsed.data.file, before)
+      else {
+        await enqueueIngest(join(resolveMeetingsFolder(getSettings()), basename(parsed.data.file)), {
+          force: true,
+          reingest: true
+        })
+        void scheduleRebuild().catch((error) => {
+          const detail = error instanceof Error ? error.message : String(error)
+          mainLog.warn(`[graphify] rebuild after a recap edit failed: ${detail}`)
+        })
+      }
     }
     return result
   })
@@ -261,17 +333,31 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         meetingRef: auditMeetingRef(parsed.data.file),
         confidential: parsed.data.confidential
       })
+      // Search keeps nothing of a confidential meeting's text: drop what it read before the flag.
+      if (parsed.data.confidential) forgetCachedMeeting(join(resolveMeetingsFolder(s), basename(parsed.data.file)))
       // Q04b / D8-1: a flag write changes the file's version but nothing the extraction read.
       await acknowledgeEdit(s, parsed.data.file)
       // BRAIN-S1 (plan D3): a confidential meeting is not part of the brain. Flagging it retracts what was already
       // derived from it (entities, journal, marks, graph, copies, wiki pages) now, with no provider needed; the
       // transcript itself stays. The ledger row stays too, so a rescan does not ingest it again.
+      let unfinished = false
       if (parsed.data.confidential) {
-        await retractMeeting(s, parsed.data.file, { reason: 'confidential' }).catch((error) => {
+        await meetingWithdrawn() // saved answers that quote it are removed, not only refused
+        const receipt = await retractMeeting(s, parsed.data.file, { reason: 'confidential' }).catch((error) => {
           mainLog.warn(`[confidential] retraction failed: ${error instanceof Error ? error.message : String(error)}`)
+          return null
         })
+        // A retraction that could not even record itself leaves nothing pending, so its receipt is asked too.
+        unfinished = !receipt?.complete || retractionUnfinished(s, parsed.data.file)
         await pruneDeletedMeetingFromGraph(parsed.data.file, s).catch((error) => {
           mainLog.warn(`[confidential] graph prune failed: ${error instanceof Error ? error.message : String(error)}`)
+        })
+        // Open dashboards reload only on a new revision; index notes that name what was removed go too.
+        await updateIndex(s, (idx) => {
+          idx.warnings = pruneWarnings(idx.warnings, receipt?.warningNeedles ?? [])
+          idx.revision += 1
+        }).catch((error) => {
+          mainLog.warn(`[confidential] index update failed: ${error instanceof Error ? error.message : String(error)}`)
         })
       } else {
         // The mirror image: unflagging puts the meeting back in the brain, so it is extracted again (S3a).
@@ -298,6 +384,9 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
           flagSaved: true
         }
       }
+      if (unfinished) {
+        return { ok: false, error: `Flag saved, but some copies remain. ${leftBehindDetail(s)}`, flagSaved: true }
+      }
     }
     return result
   })
@@ -312,8 +401,9 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     const parsed = SetCrmPushedPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
     const s = getSettings()
+    const before = await versionOf(s, parsed.data.file)
     const result = await setMeetingCrmPushed(s, parsed.data.file, parsed.data.key)
-    if (result.ok) await acknowledgeEdit(s, parsed.data.file)
+    if (result.ok) await acknowledgeEdit(s, parsed.data.file, before)
     return result
   })
 
@@ -325,9 +415,10 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     const parsed = SetPushMarkerPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
     const s = getSettings()
+    const before = await versionOf(s, parsed.data.file)
     const result = await setMeetingPushMarker(s, parsed.data.file, parsed.data.field, parsed.data.key)
     // A marker is a metadata-only write: acknowledge it like the CRM flag, never rebuild the brain (Q04b).
-    if (result.ok) await acknowledgeEdit(s, parsed.data.file)
+    if (result.ok) await acknowledgeEdit(s, parsed.data.file, before)
     return result
   })
 
@@ -410,6 +501,8 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     deleteAllWindow = e.sender
     deleteAllOrphaned = false
     moveDeleteAll({ phase: 'running' })
+    // Until the meetings have been wiped, a folder that stops answering means nothing was deleted.
+    let wiped = false
     try {
       // Count what the wipe will actually remove: deleteAllMeetings leaves files that are not Métis meetings
       // in place, so the number the person confirms must not include them. A file that cannot be read yet is
@@ -429,7 +522,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
           ? `Delete all ${meetingCount} saved meeting${meetingCount === 1 ? '' : 's'}?`
           : 'Delete all Métis data on this device?',
         detail:
-          'This permanently removes every saved transcript, note, and the knowledge graph from this device. This cannot be undone.',
+          'This permanently removes every saved transcript, note, conversation, assistant, remembered preference and the knowledge graph from this device. This cannot be undone.',
         buttons: ['Delete everything', 'Cancel'],
         defaultId: 1,
         cancelId: 1
@@ -440,16 +533,20 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         return { ok: false, error: 'cancelled' }
       }
       const wipeEverything = async (): Promise<RecallDeleteAllResult> => {
+        forgetMeetingPeople()
         const result = await deleteAllMeetings()
+        wiped = true
         purgeGraphArtifacts() // legacy userData/graph artifacts + the runner's graphify-out/ manifest
         const settings = getSettings()
-        const brainPurge = purgeBrain(settings, { mode: 'erase' }) // the `.brain/` knowledge store — entities, quotes, graph
+        // A running organizer is stopped and waited for first, so it cannot write anything back.
+        const brainPurge = await eraseHoldingOkfRuns(() => purgeBrain(settings, { mode: 'erase' })) // the `.brain/` knowledge store (entities, quotes, graph)
         // The wiki mirror is that same derived knowledge in CLEARTEXT (publish.ts writes it with
         // `encrypt: false` by design), so an erasure that skipped it would leave a readable copy of every
         // meeting, person and open commitment behind — and, with the brain gone, one nothing can ever prune.
         // Unconditional, not gated on publishBrainPages: a mirror survives the publish OFF edge whenever that
         // removal failed, and this promise is "everything", not "everything currently enabled".
-        const wiki = removeWiki(getSettings())
+        const wiki = await removeWiki(getSettings(), { copies: true })
+        const answersRemoved = await meetingWithdrawn(true) // saved answers, also after meetings were deleted by hand
         // The Métis-owned brain backup (.backup-v1, in the synced meetings folder), voiceprints, import jobs, the
         // time-saved log and the live-meeting journal live outside the folders above and used to survive this wipe.
         let residue: { ok: boolean; failed: string[] }
@@ -463,6 +560,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         } catch {
           residue = { ok: false, failed: ['unknown'] }
         }
+        if (!answersRemoved) residue = { ok: false, failed: [...residue.failed, 'general-answer-cache'] }
         auditLog('transcript.deleted', {
           bulk: true,
           deleted: result.deleted,
@@ -492,7 +590,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
             ...result,
             ok: false,
             error:
-              'Deleted the transcripts, but some other Métis data (a knowledge-store backup, voice signatures, import jobs or activity logs) could not be removed. Close anything using the meetings folder, then try again.'
+              'Deleted the transcripts, but some other Métis data (conversations, assistants, memory, a knowledge-store backup, voice signatures, import jobs or activity logs) could not be removed. Close anything using the meetings folder, then try again.'
           }
         }
         return result
@@ -506,7 +604,11 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         ok: false,
         deleted: 0,
         failed: [],
-        error: 'Could not delete everything. Try again.'
+        error:
+          // history-read's sentence for a folder that did not answer.
+          !wiped && error instanceof Error && error.message === 'The meetings folder did not answer.'
+            ? 'The meetings folder does not answer, so nothing was deleted. Reconnect it or choose another folder in Settings, then try again.'
+            : 'Could not delete everything. Try again.'
       }
       settleDeleteAll({ phase: 'done', result: deleteAllOutcome(result) })
       return result

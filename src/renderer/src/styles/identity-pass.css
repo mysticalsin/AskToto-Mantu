@@ -19,7 +19,7 @@
 .metis-pass-flip {
   position: relative;
   z-index: 2;
-  margin-top: -12px;
+  margin-top: 8px;
   border: 1px solid color-mix(in oklab, var(--pass-ink) 28%, transparent);
   border-radius: 999px;
   padding: 4px 10px;
@@ -120,7 +120,7 @@
   color: var(--pass-ink-3);
 }
 .metis-pass-num {
-  font-family: ui-monospace, 'Geist Mono', SFMono-Regular, monospace;
+  font-family: ui-monospace, "Geist Mono", SFMono-Regular, monospace;
   font-size: 28px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -159,7 +159,7 @@
   justify-content: space-between;
   gap: 10px;
   margin-top: 6px;
-  font-family: ui-monospace, 'Geist Mono', SFMono-Regular, monospace;
+  font-family: ui-monospace, "Geist Mono", SFMono-Regular, monospace;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }

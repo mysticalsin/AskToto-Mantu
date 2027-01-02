@@ -11,13 +11,19 @@ import { activePillStyle, OPERATOR_ENTITLEMENT_LABELS, primaryBtnStyle } from '.
  * successful activate — the desktop keeps the token, but there's nothing more to type or re-paste.
  * Polls IPC.operatorStatus (local settings + in-memory state only, no network) rather than reading off
  * `settings` directly, since tier/entitlements/integrations live outside the normal settings push here.
+ *
+ * `keyEntry="on-request"` (Account, administrator settings off; specs/006-settings-focus D-2): the card states the
+ * seat in one sentence and shows the key field only after "I have a licence key". Most seats are enrolled by the
+ * build or by IT, so the key field and the entitlement grid are for administrators.
  */
 export function OperatorLicenseCard({
   refreshSettings,
-  showIdentity = false
+  showIdentity = false,
+  keyEntry = 'always'
 }: {
   refreshSettings: () => Promise<void>
   showIdentity?: boolean
+  keyEntry?: 'always' | 'on-request'
 }): JSX.Element {
   const [status, setStatus] = useState<{
     configured: boolean
@@ -34,6 +40,7 @@ export function OperatorLicenseCard({
   })
 
   const [plan, setPlan] = useState<OperatorPlan | null>(null)
+  const [askedForKey, setAskedForKey] = useState(false)
 
   const refresh = (): void => {
     void window.toto
@@ -76,6 +83,14 @@ export function OperatorLicenseCard({
   const checking = !!plan && plan.state === 'checking'
   const waitingForOperator = hasLicense && (checking || !status?.tier)
   const copy = plan ? describeOperatorPlan(plan, Date.now()) : null
+  const brief = keyEntry === 'on-request'
+  const showKeyField = !brief || askedForKey
+  const seatLine =
+    status === null
+      ? "Checking this device's Métis seat…"
+      : hasLicense
+        ? 'Provided by your organisation.'
+        : 'Not activated on this device. If your company provides Métis, your IT team activates it.'
 
   return (
     <>
@@ -83,35 +98,49 @@ export function OperatorLicenseCard({
         <IdentitySection managedTier={checking ? (plan?.lastKnownTier ?? null) : (status?.tier ?? null)} />
       )}
       <div className="mt-2 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
-        <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Métis licence</span>
+        <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">
+          {brief ? 'Métis seat' : 'Métis licence'}
+        </span>
         <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-          Activate the licence your administrator provided. Métis verifies this device and connects managed AI
-          automatically; no personal API key is needed.
+          {brief
+            ? seatLine
+            : 'Activate the licence your administrator provided. Métis verifies this device and connects managed AI automatically; no personal API key is needed.'}
         </p>
-        <div className="flex gap-2">
-          <input
-            type="password"
-            aria-label="Métis licence key"
-            value={input}
-            onChange={(e) => {
-              setInput(e.target.value)
-              setState({ phase: 'idle', error: null })
-            }}
-            spellCheck={false}
-            autoComplete="off"
-            placeholder="METIS-OP-1...."
-            className={`${ctl} w-full`}
-          />
+        {showKeyField ? null : (
           <button
             type="button"
-            onClick={() => void activate()}
-            disabled={!input.trim() || state.phase === 'saving'}
-            className={primaryBtnStyle}
+            onClick={() => setAskedForKey(true)}
+            className="no-drag cl-focus w-fit text-[11px] text-[color:var(--cl-muted-foreground)] underline underline-offset-2 hover:text-[color:var(--cl-foreground)]"
           >
-            {state.phase === 'saving' ? <InlineOrb kind="loading" /> : <Check size={12} />}
-            {state.phase === 'saving' ? 'Verifying…' : 'Activate'}
+            {hasLicense ? 'Use a different licence key' : 'I have a licence key'}
           </button>
-        </div>
+        )}
+        {showKeyField ? (
+          <div className="flex gap-2">
+            <input
+              type="password"
+              aria-label="Métis licence key"
+              value={input}
+              onChange={(e) => {
+                setInput(e.target.value)
+                setState({ phase: 'idle', error: null })
+              }}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="METIS-OP-1...."
+              className={`${ctl} w-full`}
+            />
+            <button
+              type="button"
+              onClick={() => void activate()}
+              disabled={!input.trim() || state.phase === 'saving'}
+              className={primaryBtnStyle}
+            >
+              {state.phase === 'saving' ? <InlineOrb kind="loading" /> : <Check size={12} />}
+              {state.phase === 'saving' ? 'Verifying…' : 'Activate'}
+            </button>
+          </div>
+        ) : null}
         {state.phase === 'error' && state.error && (
           <div className="flex items-start gap-1.5 text-[11px] text-[color:var(--cl-destructive)]">
             <AlertCircle size={13} className="mt-px shrink-0" />
@@ -125,14 +154,16 @@ export function OperatorLicenseCard({
                 Ending {status?.licenseLast4}
                 {status?.licenseExpiresAt ? `, expires ${new Date(status.licenseExpiresAt).toLocaleDateString()}` : ''}
               </span>
-              <button
-                type="button"
-                onClick={() => void activate(true)}
-                disabled={state.phase === 'saving'}
-                className="no-drag cl-focus text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-destructive)]"
-              >
-                Clear
-              </button>
+              {showKeyField ? (
+                <button
+                  type="button"
+                  onClick={() => void activate(true)}
+                  disabled={state.phase === 'saving'}
+                  className="no-drag cl-focus text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-destructive)]"
+                >
+                  Clear
+                </button>
+              ) : null}
             </div>
             {waitingForOperator ? (
               <div className="flex items-center gap-1.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
@@ -153,25 +184,29 @@ export function OperatorLicenseCard({
                     ? 'Licence active. Managed AI is ready.'
                     : 'Licence active. Your administrator needs to enable a managed AI provider, or you can connect your own provider in AI settings.'}
                 </span>
-                {copy?.meterLines.map((line) => (
-                  <span key={line} className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-                    {line}
-                  </span>
-                ))}
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                  {Object.entries(OPERATOR_ENTITLEMENT_LABELS).map(([key, label]) => {
-                    const on = status?.entitlements?.[key] === true
-                    return (
-                      <span
-                        key={key}
-                        className={`flex items-center gap-1 text-[11px] ${on ? 'text-[color:var(--cl-foreground)]' : 'text-[color:var(--cl-muted-foreground)]'}`}
-                      >
-                        {on ? <CircleCheck size={12} className="text-[color:var(--cl-success)]" /> : <X size={12} />}
-                        {label}
+                {brief
+                  ? null
+                  : copy?.meterLines.map((line) => (
+                      <span key={line} className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+                        {line}
                       </span>
-                    )
-                  })}
-                </div>
+                    ))}
+                {brief ? null : (
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                    {Object.entries(OPERATOR_ENTITLEMENT_LABELS).map(([key, label]) => {
+                      const on = status?.entitlements?.[key] === true
+                      return (
+                        <span
+                          key={key}
+                          className={`flex items-center gap-1 text-[11px] ${on ? 'text-[color:var(--cl-foreground)]' : 'text-[color:var(--cl-muted-foreground)]'}`}
+                        >
+                          {on ? <CircleCheck size={12} className="text-[color:var(--cl-success)]" /> : <X size={12} />}
+                          {label}
+                        </span>
+                      )
+                    })}
+                  </div>
+                )}
               </>
             )}
           </div>

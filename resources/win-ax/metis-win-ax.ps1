@@ -33,7 +33,7 @@ function Emit-Snapshot($status, $s) {
     status = $status; pid = $null; bundleId = $null; processStartMs = $null; windowId = $null; role = $null
     subrole = $null; token = $null; secure = $false; editable = $false; terminal = $false; valueHash = $null
     valueLength = $null; valueTooLarge = $false; selection = $null; caretRect = $null
-    beforeCaret = $null; afterCaret = $null; secureInputApp = $null
+    beforeCaret = $null; afterCaret = $null; secureInputApp = $null; windowTitle = $null
   }
   if ($null -ne $s) { foreach ($k in @($o.Keys)) { if ($s.ContainsKey($k)) { $o[$k] = $s[$k] } } }
   Emit $o
@@ -517,6 +517,7 @@ function Resolve-Focus() {
     editable = $false; terminal = [bool]$terminal
     valueHash = $null; valueLength = $null; valueTooLarge = $false; selection = $null; caretRect = $null
     beforeCaret = $null; afterCaret = $null; secureInputApp = $null; text = $null; opaque = $false
+    windowTitle = $null
     rangeReadOnly = $false
   }
   # A field that names itself a password is secure even when the app does not set IsPassword.
@@ -525,6 +526,12 @@ function Resolve-Focus() {
     if ($label.Length -le 160 -and $label -match '(?i)pass(word|code|phrase)|\bpin\b|secret|\bcvv\b|security code|card number') { $s.secure = $true }
   }
   if ($s.secure) { return $s }   # a password field is never read
+  # The window title chooses the writing style only; a title that cannot be read is left out.
+  try {
+    $title = [string][System.Windows.Automation.AutomationElement]::FromHandle($fg).Current.Name
+    if ($title.Length -gt 300) { $title = $title.Substring(0, 300) }
+    $s.windowTitle = $title
+  } catch { }
   $f = Read-Field $element $fgThreadId
   $s.valueTooLarge = $f.tooLarge
   $s.selection = $f.selection

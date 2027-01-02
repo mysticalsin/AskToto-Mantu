@@ -1,25 +1,21 @@
-# Embedded product-key rotation
+# Embedded product-key revocation
 
-Installer-embedded `METIS_PROXY_KEY` (`src/main/embedded-cloudflare-key.ts`) is a **disclosed, scoped, revocable product key**. `npx asar extract` recovers it. That is the documented residual on audit item 2, not a hidden leak.
+The app no longer reads an installer-embedded Cloudflare key, and no build embeds one. This applies only to
+installers built before that change.
 
-It must never become:
+Such an installer carries a **disclosed, scoped, revocable product key**: `npx asar extract` and the shipped
+decryption material recover it. To revoke it:
 
-- the Cloudflare **account** token (`CLOUDFLARE_API_TOKEN`)
-- the operator's own `METIS_PROXY_KEY`
-- a license admin token, Graph token, or MCP bearer
+1. Take the other labeled keys from the team's secret store. `secret put` replaces the whole value, and the old
+   value cannot be read back from Cloudflare.
+2. Run `npx wrangler@4 secret put METIS_PROXY_KEYS --name <worker name>` and enter every labeled key except the
+   `embedded-default:` entry. The Worker's project is not in this repository; its name is in the Cloudflare
+   dashboard under Workers.
 
-The Cahê pilot edition, which used to embed a Kimi key the same way, was retired on 2026-09-26 (ticket M2-0214) and removed from the repository entirely.
+Old installers then stop at the Worker.
 
-## One command
+A release stops if a bundle from an older build is still present (`scripts/check-no-cloudflare-key.mjs`).
+See [`docs/CLOUDFLARE.md`](../CLOUDFLARE.md).
 
-```sh
-npm run rotate:embedded-keys
-```
-
-That writes a new gitignored `build/cloudflare-embed/key.json` and prints the Worker update. Then:
-
-1. `cd cloudflare-proxy && npx wrangler@4 secret put METIS_PROXY_KEYS` — keep every other labeled key; replace only the `embedded-default:` entry with the printed value.
-2. Drop the previous `embedded-default` entry. Old installers stop at the Worker. New installs get the new key.
-3. Rebuild the installer with `METIS_EMBED_CLOUDFLARE_KEY=1`.
-
-See `docs/CLOUDFLARE.md` and `scripts/rotate-embedded-keys.mjs`.
+The Cahê pilot edition, which used to embed a Kimi key the same way, was retired on 2026-09-26 (ticket M2-0214)
+and removed from the repository entirely.

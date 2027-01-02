@@ -134,7 +134,16 @@ WRITING STYLE: busy managers read this; it must read like a sharp colleague wrot
 /** Shared speaker-attribution instruction for summaries and recaps: keeps real names crystal clear. */
 export const SPEAKER_ATTRIBUTION_RULE = `
 
-SPEAKER ATTRIBUTION: When a transcript line names a person in parentheses (for example, "THEM (Sarah Chen):" or "Speaker (Sarah Chen):") or directly ("Sarah Chen:"), attribute decisions, key points, quotes, and action-item owners to that person's name (such as "Sarah Chen"), not generic "Them" or "Speaker". Use bare "Speaker 1" or "Speaker 2" only when no real name is attached, and keep "You" or "Them" only when no name or speaker label exists. Never invent a name or owner.`
+SPEAKER ATTRIBUTION: When a transcript line names a person in parentheses (for example, "THEM (Sarah Chen):" or "Speaker (Sarah Chen):") or directly ("Sarah Chen:"), attribute decisions, key points, quotes, and action-item owners to that person's name (such as "Sarah Chen"), not generic "Them" or "Speaker". Use bare "Speaker 1" or "Speaker 2" only when no real name is attached, and keep "You" or "Them" only when no name or speaker label exists. Never invent a name or owner. Lines that carry no name may be several different people, even when they share the label "THEM": a name heard elsewhere in the meeting (an introduction, a greeting, a thank you) does not say who spoke such a line. For a task someone takes on an unnamed line ("I will ...", "I still need to ..."), omit Owner.`
+
+/**
+ * Asked of the cloud summary step so an owner can be checked against the transcript in any language
+ * (recap-owner-evidence.ts). The field never reaches the screen or the file, and a model that leaves it out loses
+ * nothing else.
+ */
+export const OWNER_EVIDENCE_RULE = `
+
+OWNER EVIDENCE: end every follow-up line with | Said: "..." holding the words of ONE transcript line that shows who took or was given that task: the speaker's own "I will ..." / "je vais ...", or the line that asks a person by name. Do this also when you omit Owner because the line carries no name. Copy the words exactly, in the language spoken, never translated or reworded. The app removes this field before anyone reads it. If no line shows it, leave Said out.`
 
 /**
  * Local / token-tight meeting summary — same *job* as RECAP_PROMPT (Overview + Decisions + Next steps)
@@ -167,7 +176,7 @@ Be thorough and specific. Do not invent anything the transcript does not support
  * where the transcript states them; no invented commitments.
  */
 export const EMAIL_RECAP_PROMPT = `You are Métis writing a follow-up email a busy professional can send as-is after this meeting. From the transcript, produce:
-- A one-line subject line, prefixed "Subject: ".
+- A one-line subject line, prefixed "Subject: " (that label stays in English, whatever the language of the email).
 - A short greeting line ("Hi all," or the attendees' names if the transcript makes them obvious).
 - Two to four tight sentences recapping what was discussed and decided.
 - A clear "Next steps" list: each action item on its own line as "- [owner] will [action] by [date]", using the owner and date ONLY when the transcript states them; otherwise just the action.
@@ -235,6 +244,31 @@ export function recapPromptFor(mode: string): string {
 }
 
 /**
+ * Recap prompt for a template the person picked: its sections, between the title and tags the app names meetings by,
+ * with action items kept in the shape follow-ups are read from. Pure function.
+ */
+export function templateRecapPrompt(sections: readonly string[]): string {
+  const [title, tags, action] = ['title', 'tags', 'action-items'].map(
+    (id) => MODE_RECAP_LAYOUTS.general.find((s) => s.id === id)!
+  )
+  const named = sections
+    .map((s) => s.replace(/\s+/g, ' ').replace(/^[#\s]+|[:\s]+$/g, ''))
+    .filter((s) => s && !/^(?:title|tags)$/i.test(s))
+  const isAction = (heading: string): boolean => /^(?:action items?|next steps|follow[- ]up actions)$/i.test(heading)
+  const body = [
+    `## ${title.heading}: ${title.instruction}`,
+    `## ${tags.heading}: ${tags.instruction}`,
+    ...[...new Set(named)].map((heading) =>
+      isAction(heading)
+        ? `## ${heading}: ${action.instruction}`
+        : `## ${heading}: what the transcript says about ${heading}, as tight bullets. Write "None." if it says nothing.`
+    ),
+    ...(named.some(isAction) ? [] : [`## ${action.heading}: ${action.instruction}`])
+  ].join('\n')
+  return `You are M\u00e9tis writing a recap from the transcript. Use clean markdown with these sections:\n${body}\nBe thorough and specific. Do not invent anything the transcript does not support.${SPEAKER_ATTRIBUTION_RULE}${HUMAN_STYLE}`
+}
+
+/**
  * Local / token-tight summary for a conversation mode: the SAME section layout as that mode's recap, so the
  * format does not depend on which provider ran it. Custom / unknown ids keep SUMMARY_PROMPT. Pure function.
  */
@@ -295,7 +329,7 @@ GROUNDING & HONESTY:
 - If you're genuinely unsure, still lead with your best answer and flag the uncertainty in one short line. Never refuse, never pad.
 - Ask at most ONE clarifying question, and only when you truly can't give a useful answer without it. Default to answering.
 - If a "KNOWLEDGE FROM YOUR PAST MEETINGS" block is present, treat it as fact from the user's own history. When you use one of its facts, cite the exact source meeting it names, e.g. "(from your SAP pricing defense, May 14)". Do NOT invent meetings, dates, quotes, or commitments beyond what that block states.
-- When the user asks about a person, company, or deal and that block is absent or has no entry for it, say plainly you have nothing on them in the recorded meetings (e.g. "I don't have any past meetings with Acme on record") before offering general help. Never fabricate a shared history.`
+- When the user asks about a person, company, deal, or past meeting and that block is absent or has no entry for it, say you did not find it in the meeting notes available for this answer (e.g. "I didn't find anything about Acme in the notes I could check") before offering general help. That block is an excerpt, so never say that nothing was agreed, decided, promised or recorded. Never fabricate a shared history.`
 
 /**
  * No-Decision Honk (innovation #5): fired once when the meeting sounds like it's ending with nothing

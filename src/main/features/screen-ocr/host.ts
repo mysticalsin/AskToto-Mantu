@@ -1,4 +1,6 @@
 import { app, type NativeImage } from 'electron'
+import { cpus, totalmem } from 'node:os'
+import { adaptiveDeviceBudget, marketedRamGB } from '../../../shared/device-budget'
 import type { DiagnosticsIdentity } from '../../infra/observability/diagnostics-summary'
 import { ocrFrames } from '../../infra/process/ocr-frame-parent'
 import { describeOcrEngine, ocrEngineLabel } from '../../../shared/ocr-engine'
@@ -11,7 +13,14 @@ import { decodeMainFrame, mainFingerprintBase64, mainNativeOps } from './main-na
 import { createCpuSample } from './read-cadence'
 import { createReaderGates } from './reader-gates'
 import { formatOcrScreenFallback } from './ocr-screen-summary'
-import { askedForScreen, createScreenTextMemory, followUpVerdict, groundScreenAsk, imageBytes } from './screen-ask'
+import {
+  askedForScreen,
+  createScreenTextMemory,
+  followUpVerdict,
+  groundScreenAsk,
+  PICTURE_UNSEEN_NOTE
+} from './screen-ask'
+import { NO_SCREEN_TEXT_MESSAGE } from './empty-screen'
 import { formatScreenText, type ScreenReading, type ScreenText } from './screen-layout'
 import { activeScreenRing } from './screen-ring'
 import { shouldEscalateScreenVisual, type VisualEscalationDecision } from './visual-escalation'
@@ -368,10 +377,10 @@ export const screenOcr = createScreenOcr({
 })
 
 /**
- * OCR captures at up to 1920 px long edge so 10-11pt text on Retina/4K monitors (IDEs, spreadsheets,
- * Slack, slides, portrait contracts) stays crisp for neural OCR while keeping reads under ~85 ms warm.
+ * The long edge an OCR capture is taken at, from this machine's budget. A smaller screen is captured as it is;
+ * scaling a larger one down costs small text first.
  */
-export const OCR_MAX_EDGE = 1920
+export const OCR_MAX_EDGE = adaptiveDeviceBudget(cpus().length, marketedRamGB(totalmem())).ocrInteractiveEdge
 
 /** The optional OCR copy a captured frame carries inside main, plus the luma print used to match the ring. */
 export type OcrCopy = { ocrImage?: string; print?: FramePrint | null }
@@ -504,12 +513,12 @@ export const ocrCapture = {
     return ok
   },
   /**
-   * Step-2 visual escalation: called ONLY AFTER Step-1 on-device OCR AND all privacy gates pass.
-   * Attaches a compact base64 JPEG (`req.visionImage`) ONLY when charts, images, diagrams, visual
-   * prompts, or sparse/garbled OCR need deeper multimodal inspection on a vision-capable provider.
+   * Step-2 verdict: would a picture have helped (chart, photo, too little text)? The settings copy and
+   * `ProviderDef.vision` promise that no model gets pixels, so none are attached; for a chart or picture the
+   * model is told it has the words only.
    */
   escalateVisual: (
-    rawImage: string | undefined,
+    _rawImage: string | undefined,
     req: { prompt: string; screenContext?: string; visionImage?: string }
   ): VisualEscalationDecision => {
     const ocrText = typeof req.screenContext === 'string' ? req.screenContext : ''
@@ -518,9 +527,11 @@ export const ocrCapture = {
       prompt: req.prompt,
       garbled: isGarbledOcrText(ocrText)
     })
-    if (decision.escalate && rawImage) {
-      const clean = imageBytes(rawImage)
-      if (clean.length > 0) req.visionImage = clean
+    const unseen = decision.reason === 'visual-prompt' || decision.reason === 'chart-or-picture-regions'
+    const read = ocrText.trim() !== '' && ocrText !== NO_SCREEN_TEXT_MESSAGE
+    if (decision.escalate && unseen && read && !ocrText.includes(PICTURE_UNSEEN_NOTE)) {
+      req.screenContext = `${ocrText}\n\n${PICTURE_UNSEEN_NOTE}`
+      screenTextMemory.annotate(ocrText, PICTURE_UNSEEN_NOTE)
     }
     return decision
   },
@@ -530,39 +541,47 @@ export const ocrCapture = {
    */
   followUp: async (
     req: CaptureFollowUpRequest,
-    opts: { redact: boolean; blocked: boolean }
+    opts: { settings: { redactSensitive: boolean; screenAsk: boolean }; blocked: boolean }
   ): Promise<boolean | undefined> => {
     const asked = askedForScreen(req)
-    if (opts.blocked) {
+    const redact = opts.settings.redactSensitive
+    // Screen access off forgets the earlier capture's text. The background reader has its own switch and keeps its ring.
+    if (opts.blocked || !opts.settings.screenAsk) {
       releaseFrame()
       screenTextMemory.forget()
-      activeScreenRing()?.clear()
+      if (opts.blocked) activeScreenRing()?.clear()
       return followUpVerdict(false, asked)
     }
     if (req.mode === 'vision' && req.image) {
       const ok = await groundScreenAsk(req, {
-        ...askDeps(opts.redact),
+        ...askDeps(redact),
         read: async (image) => (screenOcr.read ? screenOcr.read(ocrCopies.peek(image) ?? image) : null)
       })
       if (ok) screenTextMemory.remember(req.screenContext)
       releaseFrame()
       return followUpVerdict(ok, asked)
     }
-    return followUpVerdict(screenTextMemory.apply(req, opts.redact), asked)
+    return followUpVerdict(screenTextMemory.apply(req, redact), asked)
   },
   forget: (): void => {
     releaseFrame()
     screenTextMemory.forget()
   },
-  formatFallback: formatOcrScreenFallback,
+  /** The words shown to the person when no model answers: the note above is for a model, not for them. */
+  formatFallback: (text: string, prompt: string): string =>
+    formatOcrScreenFallback(text.replace(PICTURE_UNSEEN_NOTE, '').trim(), prompt),
+  /** Releases the OCR utility process when idle/hidden; the next screen read starts it lazily. */
+  rest: (): void => frames().rest(),
   /** Spread into screen-preprocess's dependencies next to `extractScreenText: screenOcr.read`. */
-  preprocessDeps: {
+  preprocessDeps: (localSpeechMeeting: () => boolean, appHidden?: () => boolean) => ({
     readScreen: screenOcr.readLines ? readScreen : undefined,
     fingerprint: async (image: string): Promise<FramePrint | null> =>
       ocrCopies.printOf(image) ?? (await frames().fingerprint(image)) ?? mainFingerprintBase64(image),
-    readerGates: createReaderGates(),
-    cpuSample: createCpuSample()
-  }
+    readerGates: createReaderGates(undefined, undefined, undefined, localSpeechMeeting),
+    cpuSample: createCpuSample(),
+    ...(appHidden ? { appHidden } : {}),
+    onPausedHidden: (): void => frames().rest()
+  })
 }
 
 /** The content-free identity the diagnostics summary reports, including the OCR capability state. */

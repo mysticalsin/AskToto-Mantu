@@ -34,6 +34,8 @@ export type ForgetPersonViewResult =
         copies: number
         graph: number
         wiki_pages: number
+        /** Saved copies that could not be read and may still name the person. */
+        unverifiable?: number
       }
     }
   | { ok: false; error: string }

@@ -1,6 +1,5 @@
-import { createReadStream } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
+import { sha256OfFile } from '../../infra/storage/file-digest'
 
 export interface ArtifactFileStat {
   isFile(): boolean
@@ -26,15 +25,7 @@ export const nodeArtifactFs: ArtifactFs = {
       return null
     }
   },
-  sha256(path) {
-    return new Promise((resolve, reject) => {
-      const hash = createHash('sha256')
-      const stream = createReadStream(path)
-      stream.on('data', (chunk) => hash.update(chunk))
-      stream.on('error', reject)
-      stream.on('end', () => resolve(hash.digest('hex')))
-    })
-  },
+  sha256: sha256OfFile,
   async readBytes(path, maxBytes) {
     const handle = await open(path, 'r')
     try {

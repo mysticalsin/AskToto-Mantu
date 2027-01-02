@@ -34,7 +34,7 @@ describe('cappedNotice: one sentence naming what the person can do', () => {
     expect(text).toContain('Codex')
     expect(text).toMatch(/resets ~2:00\s*(?:PM|p\.m\.)/i)
     expect(text).toMatch(/wait until then/i)
-    expect(text).toMatch(/company AI/)
+    expect(text).toMatch(/connect another AI/)
     expect(text).not.toMatch(/Anthropic|API key/)
     expect(text).not.toMatch(/[—–]/)
   })

@@ -1,12 +1,12 @@
 /**
  * foreground-watcher.ts — emit an event whenever the OS foreground (active) window changes.
  *
- * Electron has no cross-platform "active window changed" signal and this app deliberately ships no native
- * modules (active-win / ffi would add a compiled dependency + a fresh Windows-portability surface, the exact
- * class of bug this build spent days fixing). The lightest dependency-free option on Windows is a SINGLE
- * long-lived PowerShell process that P/Invokes GetForegroundWindow in a tight loop and prints ONE line only
- * when the window changes — so main reads a trickle of change events, not a poll-per-second spawn storm
- * (each powershell.exe cold start is ~100-300ms; spawning one every second would dwarf the work it does).
+ * Electron has no cross-platform "active window changed" signal and this app loads no native module for it
+ * (active-win / ffi would add a compiled dependency inside the main process). On Windows one long-lived child
+ * polls GetForegroundWindow and prints ONE line only when the window changes, so main reads a trickle of change
+ * events, not a poll-per-second spawn storm. The child is Métis's own small program (`metis-win-helper
+ * watch-frontmost`, infra/process/win-helper.ts). When that is missing, or the first time it fails, it is a
+ * PowerShell script that does the same and costs much more memory.
  *
  * macOS uses the same protocol from a different producer: the bundled `metis-mac-helper watch-frontmost`
  * Swift sidecar prints one identical `windowId \t pid \t title` line per NSWorkspace app activation
@@ -19,6 +19,7 @@
  * behavior (no event-driven pre-describe), never crash.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
+import { refuseWinHelper, WIN_HELPER_ANSWER_MS, winHelperSpec } from './infra/process/win-helper'
 import { macWatcherSpawnSpec } from './mac-helper'
 import { WINDOWS_POWERSHELL } from './win-security'
 
@@ -102,7 +103,7 @@ while ($true) {
 `.trim()
 
 /**
- * The Windows producer's spawn spec — mirrors macWatcherSpawnSpec() for the other platform. Exported so
+ * The Windows PowerShell producer's spawn spec, the counterpart of macWatcherSpawnSpec(). Exported so
  * a unit test can assert the command without spawning a real powershell. The command is the pinned
  * absolute System32 path, never a bare `powershell.exe`: Windows' CreateProcess search order consults the
  * current working directory before PATH, so a bare name lets an attacker-planted binary in an
@@ -149,19 +150,28 @@ export function startForegroundWatcher(
   let gaveUp = false
   let restarts = 0
   let restartTimer: NodeJS.Timeout | null = null
+  // Runs while Métis's own program still owes its first line.
+  let answerTimer: NodeJS.Timeout | null = null
+  const answered = (): void => {
+    if (answerTimer) clearTimeout(answerTimer)
+    answerTimer = null
+  }
 
   // Resolve the per-platform producer command up front. No producer → inert handle: the feature simply
   // never pre-describes event-driven on that platform (mac additionally requires the bundled helper).
   let spawnSpec: { command: string; args: string[] } | null = null
+  let ownProgram = false
   if (platform === 'win32') {
-    spawnSpec = winWatcherSpawnSpec()
+    spawnSpec = winHelperSpec('watch-frontmost', [String(process.pid)])
+    ownProgram = spawnSpec !== null
+    spawnSpec ??= winWatcherSpawnSpec()
   } else if (platform === 'darwin') {
     spawnSpec = macWatcherSpawnSpec()
   }
   if (!spawnSpec) {
     return { stop: () => {}, current: () => null, healthy: () => false }
   }
-  const { command, args } = spawnSpec
+  let producer = spawnSpec
 
   const emit = (info: ForegroundInfo): void => {
     // Defensive re-dedupe (the script already dedupes) so a restart that re-emits the current window
@@ -175,12 +185,28 @@ export function startForegroundWatcher(
     if (stopped) return
     // One restart per attempt, whatever combination of error/exit/close the failure produces.
     let settled = false
+    const program = ownProgram
+    let proc: ChildProcess | null = null
     /** Every way an attempt can die routes here: a synchronous spawn throw, an async 'error' (ENOENT/
      *  EACCES — where node emits 'close' and NEVER 'exit', so hanging the restart off 'exit' alone left
      *  the watcher permanently dead while still claiming to watch), and a normal exit. */
-    const failed = (message: string): void => {
+    const failed = (message: string, reason = 'start failed'): void => {
+      answered()
       if (stopped || gaveUp || settled) return
       settled = true
+      if (program) {
+        // One failure of the program: PowerShell takes over at once and the restart budget stays whole.
+        refuseWinHelper('watch-frontmost', reason)
+        try {
+          proc?.kill()
+        } catch {
+          /* already gone */
+        }
+        ownProgram = false
+        producer = winWatcherSpawnSpec()
+        spawnOnce()
+        return
+      }
       opts.onError?.(message)
       if (restarts >= MAX_RESTARTS) {
         gaveUp = true
@@ -190,9 +216,8 @@ export function startForegroundWatcher(
       restarts++
       restartTimer = setTimeout(spawnOnce, RESTART_BACKOFF_MS)
     }
-    let proc: ChildProcess
     try {
-      proc = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      proc = spawn(producer.command, producer.args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     } catch (e) {
       failed(e instanceof Error ? e.message : String(e))
       return
@@ -201,13 +226,20 @@ export function startForegroundWatcher(
     let buf = ''
     proc.stdout?.setEncoding('utf8')
     proc.stdout?.on('data', (chunk: string) => {
+      if (program && settled) return
       buf += chunk
       let nl: number
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl)
         buf = buf.slice(nl + 1)
         const info = parseForegroundLine(line)
-        if (info) emit(info)
+        if (info) {
+          answered()
+          emit(info)
+        } else if (program) {
+          failed('foreground watcher wrote something else', 'unexpected output')
+          return
+        }
       }
     })
     // stderr is drained (never buffered unbounded) but not surfaced line-by-line — a transient P/Invoke
@@ -216,9 +248,12 @@ export function startForegroundWatcher(
     proc.on('error', (e: Error) => {
       failed(e instanceof Error ? e.message : String(e))
     })
-    proc.on('exit', () => {
-      failed('foreground watcher exited')
+    proc.on('exit', (code) => {
+      failed('foreground watcher exited', `ended, exit ${code}`)
     })
+    if (program) {
+      answerTimer = setTimeout(() => failed('foreground watcher did not answer', 'no answer'), WIN_HELPER_ANSWER_MS)
+    }
   }
 
   spawnOnce()
@@ -226,6 +261,7 @@ export function startForegroundWatcher(
   return {
     stop: () => {
       stopped = true
+      answered()
       if (restartTimer) {
         clearTimeout(restartTimer)
         restartTimer = null

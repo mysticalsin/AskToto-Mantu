@@ -111,7 +111,12 @@ describe('stdio servers are limited to the admin-listed tools, default none [CAP
     const t = setup(adminWith({}))
     const d = await t.draft()
     if (!d.ok) throw new Error(`draft refused ${d.error}`)
-    expect(await t.enable(d.server.id)).toEqual({ ok: false, error: 'invalid_input' })
+    // The page asks without naming tools, so the answer names the company's rule and not the input.
+    expect(await t.enable(d.server.id)).toEqual({
+      ok: false,
+      error: 'policy_blocked',
+      rule: 'customMcp.toolNotListed'
+    })
     expect(await t.enable(d.server.id, ['search_docs'])).toMatchObject({
       ok: false,
       error: 'tool_not_allowed',

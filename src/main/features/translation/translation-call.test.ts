@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
-import { createTranslateFn, parseTranslatorReply, translationSystemPrompt } from './translation-call'
+import {
+  createTranslateFn,
+  parseNumberedTranslations,
+  parseTranslatorReply,
+  translationSystemPrompt
+} from './translation-call'
 
 const settings = (partial: Partial<Settings> = {}): Settings => ({
   ...DEFAULT_SETTINGS,
@@ -192,6 +197,17 @@ describe('speed-4 translation batch call', () => {
       await expect(t.translate(batchRequest(lines), signal)).resolves.toEqual({ kind: 'retry-lines' })
       expect(t.createStream).toHaveBeenCalledTimes(1)
     }
+  })
+
+  it('reads a fenced reply with a long run of blank lines at once', () => {
+    const start = performance.now()
+    const blank = '\n'.repeat(3000)
+    expect(parseNumberedTranslations(`\`\`\`${blank}1. one${blank}2. two${blank}`, 2)).toBeNull()
+    expect(parseNumberedTranslations(`\`\`\`${blank}1. one${blank}2. two${blank}\`\`\``, 2)).toEqual([
+      { text: 'one', lowConfidence: false },
+      { text: 'two', lowConfidence: false }
+    ])
+    expect(performance.now() - start).toBeLessThan(1000)
   })
 
   it('accepts CRLF, a code fence, and a JSON wrapper of numbered lines', async () => {

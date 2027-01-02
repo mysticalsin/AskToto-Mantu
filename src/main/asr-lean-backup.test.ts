@@ -54,8 +54,8 @@ beforeEach(() => {
   setSelectedAsrEngineOverride(() => selected)
   publishSpeechBackupStatus(null)
   resolve = vi
-    .spyOn(SpeechPackResolver, 'resolveSpeechPack')
-    .mockImplementation(async (_root, component) => ready(component as never))
+    .spyOn(SpeechPackResolver, 'resolveInstalledSpeechPack')
+    .mockImplementation(async (_root, component) => ({ component, readiness: ready(component as never) }))
 })
 afterEach(() => {
   resolve.mockRestore()
@@ -125,6 +125,25 @@ describe('lean Parakeet resolves from the backup', () => {
     await expect(parakeetMetadataStatusReady(options('apple', true))).resolves.toBe(true)
     await expect(parakeetMetadataStatusReady(options('whisper', true))).resolves.toBe(true)
     await expect(parakeetMetadataStatusReady(options('apple', false))).resolves.toBe(false)
+  })
+})
+
+describe('a backup that is queued behind the engine model', () => {
+  // Read through a cast so this file also compiles against the code this case was written to change.
+  const publish = publishSpeechBackupStatus as (status: BackupStatus | null, queued?: boolean) => void
+
+  it('counts as on its way, and says so', () => {
+    publish(null, true)
+    expect(speechBackupUsable()).toBe(false)
+    expect(speechBackupAvailability()).toBe('downloading')
+    expect(asrSpeechBackupMissingMessage()).toBe('The on-device speech backup is still downloading.')
+  })
+
+  it('is unavailable again once nothing is queued', () => {
+    publish(null, true)
+    publish(null)
+    expect(speechBackupAvailability()).toBe('unavailable')
+    expect(asrSpeechBackupMissingMessage()).toContain("isn't available")
   })
 })
 

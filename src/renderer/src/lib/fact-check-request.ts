@@ -10,6 +10,8 @@ export interface FactCheckRequestInput {
   claim: string
   /** The most recent line spoken by the other side, if any. Only the label shows it: main fills the prompt. */
   lastThem?: string
+  /** Which line `lastThem` is, so that main checks this one, at the first press and on every replay. */
+  lastThemLine?: AskContextRequest['claim']
   /** The live transcript text. Only whether there is any matters here: main holds the text a prompt is built from. */
   transcript: string
   listening: boolean
@@ -56,7 +58,10 @@ export function buildFactCheckRequest(input: FactCheckRequestInput): FactCheckRe
     label: lastThem ? `Fact-check: "${lastThem}"` : 'Fact-check: the conversation so far',
     prompt: buildFactCheckClaimPrompt(lastThem ? LAST_THEM_SLOT : TRANSCRIPT_SLOT) + GUARD_LINE,
     redactPrompt: true,
-    context: promptContext('manual', FACT_CHECK_TRANSCRIPT_CHARS),
+    context: {
+      ...promptContext('manual', FACT_CHECK_TRANSCRIPT_CHARS),
+      ...(lastThem && input.lastThemLine ? { claim: input.lastThemLine } : {})
+    },
     useHistory: false
   }
 }

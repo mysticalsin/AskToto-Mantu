@@ -3,6 +3,7 @@ import {
   CURSOR_WATCH_FULL_TICK_MS,
   CURSOR_WATCH_IDLE_MS,
   CURSOR_WATCH_INTERVAL_MS,
+  CURSOR_WATCH_REST_GEOMETRY_MS,
   cursorWatchSchedule
 } from './cursor-watch'
 
@@ -34,6 +35,22 @@ describe('cursor watch idle poll', () => {
       delayMs: CURSOR_WATCH_IDLE_MS
     })
     expect(cursorWatchSchedule({ ...still, dwellArmed: true }).delayMs).toBe(CURSOR_WATCH_INTERVAL_MS)
+  })
+
+  it('stretches stationary geometry ticks when parked at rest while still waking immediately on cursor motion', () => {
+    const parked = { ...still, now: 20_000, parkedAtRest: true }
+    expect(cursorWatchSchedule({ ...parked, lastGeometryAt: parked.now - CURSOR_WATCH_FULL_TICK_MS })).toEqual({
+      geometry: false,
+      delayMs: CURSOR_WATCH_IDLE_MS
+    })
+    expect(cursorWatchSchedule({ ...parked, lastGeometryAt: parked.now - CURSOR_WATCH_REST_GEOMETRY_MS })).toEqual({
+      geometry: true,
+      delayMs: CURSOR_WATCH_IDLE_MS
+    })
+    expect(cursorWatchSchedule({ ...parked, lastGeometryAt: parked.now - 100, cursor: { x: 5, y: 8 } })).toEqual({
+      geometry: true,
+      delayMs: CURSOR_WATCH_INTERVAL_MS
+    })
   })
 
   it('restores the 24 ms poll only for the exact kill switch', () => {

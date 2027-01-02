@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CalendarCheck, CalendarClock, CalendarX, HelpCircle, Minus, TrendingUp } from 'lucide-react'
 import { type Band, type DealEntity, type EntityKind, VELOCITY_LABELS } from '@shared/brain'
 import { DECISION_CATEGORY_LABELS, type DealDecision, type DealDecisionInput } from '@shared/brain-decision'
+import { latestMeeting } from '@shared/latest'
 import { TextButton } from './ui'
 import { DealDecisionForm } from './DealDecisionForm'
 import { formFromDecision, resultLabel } from '../lib/deal-decision-form'
@@ -69,7 +70,7 @@ export function DealRow({
 }): JSX.Element {
   const band = deal.win_likelihood_band ? BAND_META[deal.win_likelihood_band] : null
   const vel = { label: VELOCITY_LABELS[deal.velocity.signal], ...VELOCITY_STYLE[deal.velocity.signal] }
-  const last = deal.meetings[deal.meetings.length - 1]
+  const last = latestMeeting(deal.meetings)
   const closed = deal.outcome !== 'open'
   const [formOpen, setFormOpen] = useState(false)
   const [saving, setSaving] = useState(false)

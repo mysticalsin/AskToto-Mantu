@@ -1,6 +1,6 @@
 import { useMemo, useRef } from 'react'
 import type { TranscriptLine } from '@shared/ipc'
-import { isAnonymousSpeakerName, speakerChoices } from '@shared/speaker-screen-names'
+import { acceptSpeakerCorrection, isAnonymousSpeakerName, speakerChoices } from '@shared/speaker-screen-names'
 import { requestSpeakerCorrection } from '../lib/speaker-voice-memory'
 
 /** Deduplicated non-anonymous person names from transcript lines plus optional meeting attendees. */
@@ -44,15 +44,22 @@ export function useStableSpeakerChoices(
   }, [lines, extraNames])
 }
 
-/** Other real names already on this transcript. One click renames the voice. */
+/**
+ * Other real names already on this transcript. One click renames the voice. A saved meeting asks first when the name
+ * belongs to another voice (review/SpeakerLabel).
+ */
 export function SpeakerNameChoices({
   labels,
-  current
+  current,
+  onChoose
 }: {
   labels: readonly string[]
   current: string
+  /** A saved meeting renames in its file; without this the click renames the live voice. */
+  onChoose?: (name: string) => void
 }): JSX.Element | null {
-  const choices = speakerChoices(labels, current)
+  // A live press must change something: a name the rename would refuse is not offered.
+  const choices = speakerChoices(labels, current).filter((name) => onChoose || acceptSpeakerCorrection(name))
   if (choices.length === 0) return null
   return (
     <span className="ml-1 inline-flex gap-1">
@@ -60,10 +67,11 @@ export function SpeakerNameChoices({
         <button
           key={choice}
           type="button"
-          className="focus-ring text-[11px] font-semibold"
+          className="focus-ring rounded-full bg-white/[0.06] px-1.5 text-[11px] font-semibold"
           aria-label={`Name this voice ${choice}`}
           onClick={() => {
-            requestSpeakerCorrection(current, choice)
+            if (onChoose) onChoose(choice)
+            else requestSpeakerCorrection(current, choice)
           }}
         >
           {choice}

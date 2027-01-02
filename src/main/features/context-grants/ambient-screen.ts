@@ -13,7 +13,8 @@ export interface AmbientScreenRequest {
 export interface AmbientScreenDeps {
   /** The freshest on-device description of the foreground window, or null (the ambient reader's cache). */
   fresh(): { description: string } | null
-  redact: boolean
+  /** `screenAsk` off means no screen text for any ask, a replay of an earlier screen ask included. */
+  settings: { redactSensitive: boolean; screenAsk: boolean }
   log(message: string): void
 }
 
@@ -30,9 +31,9 @@ export interface AmbientScreenDeps {
 export function applyAmbientScreenContext(req: AmbientScreenRequest, deps: AmbientScreenDeps): boolean | undefined {
   if (req.mode !== 'answer' || !req.wantsScreenContext) return undefined
   try {
-    const ctx = deps.fresh()
+    const ctx = deps.settings.screenAsk ? deps.fresh() : null
     if (ctx?.description) {
-      const description = deps.redact ? redactSecrets(ctx.description) : ctx.description
+      const description = deps.settings.redactSensitive ? redactSecrets(ctx.description) : ctx.description
       const tail = (req.transcript ?? '').slice(-TAIL_CHARS).trim()
       req.screenContext = tail ? `${description}\n\nRecent conversation (most recent speech):\n${tail}` : description
     }

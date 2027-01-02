@@ -8,7 +8,11 @@ import { stat } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { app, utilityProcess, type UtilityProcess } from 'electron'
+import { timedDecode } from './speech-behind'
 import { mainLog } from './logger'
+import { endHelper } from './end-helper'
+import { ParakeetCancelledError } from './parakeet-cancelled'
+import { parakeetHeld } from './parakeet-hold'
 import { SILENCE_RMS_THRESHOLD } from './silence-gate'
 import { resolveFrenchLanguageHint } from '../shared/asr-decode-bias'
 import { currentAsrLanguagePin, peekAsrVocabulary, readAsrVocabularyForDecode } from './asr-vocabulary-snapshot'
@@ -16,6 +20,8 @@ import { cohereIsoLanguageCode } from '../shared/cohere-device-tier'
 import { computeLowResourceProfile, marketedRamGB } from '../shared/device-budget'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
 import type { CohereSherpaModelFiles, WhisperSherpaModelFiles } from './parakeet-decode-config'
+import type { TinyAsrModelFiles } from '../shared/tinyasr-packs'
+import type { TinyAsrSpeech } from './tiny-asr-host-engine'
 import {
   ASR_ASSETS_MISSING,
   PARAKEET_MODEL_NAME,
@@ -36,7 +42,6 @@ const MAX_QUEUED_PCM_BYTES = MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT * 2
 const DICTATION_RESERVE_BYTES = MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT
 const MAX_PENDING_REQUESTS = 16
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000
-const DEFAULT_EXIT_TIMEOUT_MS = 5_000
 export const PARAKEET_IDLE_UNLOAD_MS = 90_000
 
 /** Adaptive idle unload for the Parakeet/Sherpa utility process: 15s on <=4 GB / <=2-core hosts, 90s otherwise. */
@@ -68,7 +73,7 @@ export interface CohereSherpaFiles {
   tokens: string
 }
 
-type AnyHostFiles = ModelFiles | WhisperSherpaModelFiles | CohereSherpaModelFiles
+type AnyHostFiles = ModelFiles | WhisperSherpaModelFiles | CohereSherpaModelFiles | TinyAsrModelFiles
 
 function isWhisperHostFiles(files: AnyHostFiles): files is WhisperSherpaModelFiles {
   return 'kind' in files && files.kind === 'whisper'
@@ -84,6 +89,8 @@ function hostModelKey(files: AnyHostFiles, language?: string): string {
     const isoLang = cohereIsoLanguageCode(language ?? files.language)
     return `cohere:${files.encoder}:${files.decoder}:${files.tokens}:${isoLang}`
   }
+  // One key for every language: the helper keeps the language files it has loaded.
+  if ('kind' in files && files.kind === 'tinyasr') return 'tinyasr'
   return 'parakeet'
 }
 
@@ -104,13 +111,13 @@ interface PendingRequest {
 interface HostGeneration {
   number: number
   child: UtilityProcess
-  state: 'active' | 'releasing' | 'blocked'
+  state: 'active' | 'releasing'
   modelKey: string | null
   pending: Map<string, PendingRequest>
   termination: Promise<void> | null
   resolveTermination: (() => void) | null
   rejectTermination: ((error: Error) => void) | null
-  exitTimer: NodeJS.Timeout | null
+  cancelForcedEnd: (() => void) | null
   idleTimer: NodeJS.Timeout | null
 }
 
@@ -126,7 +133,6 @@ export class ParakeetBusyError extends Error {
 
 let current: HostGeneration | null = null
 let releaseGate: Promise<void> | null = null
-let blockedRelease: { generation: HostGeneration; error: Error } | null = null
 let nextGeneration = 1
 let nextRequest = 1
 let admittedPcmBytes = 0
@@ -149,7 +155,7 @@ function modelFiles(dir: string): ModelFiles {
 }
 
 function assertCurrentOperation(revision: number): void {
-  if (revision !== operationRevision) throw new Error('Parakeet processing was cancelled.')
+  if (revision !== operationRevision) throw new ParakeetCancelledError()
 }
 
 async function admitted<T>(
@@ -200,6 +206,8 @@ function armIdleTimer(generation: HostGeneration): void {
     ) {
       return
     }
+    // Held: stay loaded. Listen stop releases the helper, and the next request arms this timer again.
+    if (parakeetHeld()) return
     void terminateGeneration(generation, new Error('Parakeet idle timeout.')).catch((error) => {
       mainLog.warn('[parakeet] idle helper did not exit:', asError(error).message)
     })
@@ -222,11 +230,10 @@ function failPending(generation: HostGeneration, error: Error): void {
 
 function finishTermination(generation: HostGeneration): void {
   clearIdleTimer(generation)
-  if (generation.exitTimer) clearTimeout(generation.exitTimer)
-  generation.exitTimer = null
+  generation.cancelForcedEnd?.()
+  generation.cancelForcedEnd = null
   if (current === generation) current = null
   if (releaseGate === generation.termination) releaseGate = null
-  if (blockedRelease?.generation === generation) blockedRelease = null
   generation.resolveTermination?.()
   generation.resolveTermination = null
   generation.rejectTermination = null
@@ -257,7 +264,7 @@ function spawnGeneration(): HostGeneration {
     termination: null,
     resolveTermination: null,
     rejectTermination: null,
-    exitTimer: null,
+    cancelForcedEnd: null,
     idleTimer: null
   }
   child.stderr?.on('data', (chunk: Buffer) => mainLog.warn('[parakeet-host]', chunk.toString('utf8').trim()))
@@ -284,22 +291,19 @@ async function activeGeneration(
 ): Promise<HostGeneration> {
   for (;;) {
     assertCurrentOperation(revision)
-    const blockedBeforeWait = blockedRelease?.error
-    if (blockedBeforeWait) throw blockedBeforeWait
+    // The caller's audio waits here while the old helper ends. One that never confirms is left behind.
     const gate = releaseGate
-    if (gate) await gate
+    if (gate) await gate.catch(() => {})
     assertCurrentOperation(revision)
     // Read through a function so TypeScript does not incorrectly preserve its pre-await narrowing of
-    // mutable process state. The exit-timeout callback can set this while the gate is being awaited.
-    const blockedAfterWait = (() => blockedRelease?.error)()
-    if (blockedAfterWait) throw blockedAfterWait
+    // mutable process state.
     const currentBeforePrepare = (() => current)()
     if (currentBeforePrepare?.state === 'active') return currentBeforePrepare
     // If a previous helper was exiting, re-resolve the current lean selection after its exit and
     // before creating a replacement. No helper starts while fresh path admission is pending.
     await prepareBeforeSpawn?.()
     assertCurrentOperation(revision)
-    if (releaseGate || blockedRelease) continue
+    if (releaseGate) continue
     const currentAfterPrepare = (() => current)()
     if (currentAfterPrepare?.state === 'active') return currentAfterPrepare
     assertCurrentOperation(revision)
@@ -316,24 +320,16 @@ function terminateGeneration(generation: HostGeneration, pendingError: Error): P
     generation.resolveTermination = resolve
     generation.rejectTermination = reject
   })
+  generation.termination.catch(() => {})
   releaseGate = generation.termination
-  generation.exitTimer = setTimeout(() => {
-    if (generation.state !== 'releasing') return
-    generation.state = 'blocked'
-    const error = new Error(
-      'Could not confirm that the Parakeet helper exited; restart is blocked to prevent overlapping native recognizers.'
-    )
-    blockedRelease = { generation, error }
+  generation.cancelForcedEnd = endHelper(generation.child, 'parakeet', (gone) => {
+    if (gone) return finishTermination(generation)
+    if (current === generation) current = null
     if (releaseGate === generation.termination) releaseGate = null
-    generation.rejectTermination?.(error)
+    generation.rejectTermination?.(new Error('Could not confirm that the Parakeet helper exited.'))
     generation.resolveTermination = null
     generation.rejectTermination = null
-  }, DEFAULT_EXIT_TIMEOUT_MS)
-  try {
-    generation.child.kill()
-  } catch (error) {
-    mainLog.warn('[parakeet] helper termination request failed:', asError(error).message)
-  }
+  })
   return generation.termination
 }
 
@@ -342,26 +338,28 @@ async function requestHost(
     | { type: 'probe' }
     | { type: 'speaker-warmup'; model: string }
     | { type: 'speaker-embed'; model: string; pcm: ArrayBuffer }
-    | { type: 'warmup'; files: AnyHostFiles; vocabulary?: string[]; language?: string }
+    | { type: 'warmup'; files: AnyHostFiles; vocabulary?: string[]; language?: string; speech?: TinyAsrSpeech }
     | {
         type: 'transcribe'
         files: AnyHostFiles
         pcm: ArrayBuffer
         vocabulary?: string[]
         language?: string
+        speech?: TinyAsrSpeech
       },
   revision = operationRevision
 ): Promise<HostResponse> {
   assertCurrentOperation(revision)
   let requestForHost = request
   const isAux = request.type === 'probe' || request.type === 'speaker-warmup' || request.type === 'speaker-embed'
-  const isCustomSherpa = !isAux && (isWhisperHostFiles(request.files) || isCohereHostFiles(request.files))
+  // Only Parakeet's files are resolved by this module; every other model brings its own.
+  const isCustomSherpa = !isAux && 'kind' in request.files
   const desiredKey = isAux ? null : hostModelKey(request.files, request.language)
   // Switching between Parakeet, Sherpa Whisper, and Cohere Transcribe (or Cohere language, since
   // sherpa-onnx-node cannot free a native OfflineRecognizer arena in-process) recycles the helper so
   // only one large native recognizer is ever resident in memory and the OS reclaims the old arena.
   if (desiredKey && current?.state === 'active' && current.modelKey !== null && current.modelKey !== desiredKey) {
-    await terminateGeneration(current, new Error('Switching ASR model in helper.'))
+    await terminateGeneration(current, new Error('Switching ASR model in helper.')).catch(() => {})
     assertCurrentOperation(revision)
   }
   const prepareBeforeSpawn =
@@ -389,7 +387,7 @@ async function requestHost(
       generation.modelKey !== null &&
       generation.modelKey !== desiredKey
     ) {
-      await terminateGeneration(generation, new Error('Switching ASR model in helper.'))
+      await terminateGeneration(generation, new Error('Switching ASR model in helper.')).catch(() => {})
       assertCurrentOperation(revision)
     }
     generation = await activeGeneration(prepareBeforeSpawn, revision)
@@ -552,35 +550,67 @@ export async function parakeetTranscribe(
   // Capture the admitted amount once; accounting must never reread mutable caller-owned metadata.
   const admittedBytes = samples.byteLength
   const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
-  return admitted(
-    admittedBytes,
-    async (revision) => {
-      // Reserve first, then clone. Rejected callers never allocate a second PCM buffer and are never
-      // parked in an await queue that would retain their original audio indefinitely.
-      const pcm = new Float32Array(samples).buffer
-      await assertPackagedParakeetRuntime()
-      assertCurrentOperation(revision)
-      const dir = await modelDir()
-      assertCurrentOperation(revision)
-      const files = modelFiles(dir)
-      const peeked = peekAsrVocabulary(options?.vocabulary)
-      const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
-      assertCurrentOperation(revision)
-      const language = windowFrenchHint(options?.language)
-      const response = await requestHost(
-        {
-          type: 'transcribe',
-          files,
-          pcm,
-          ...(vocabulary.length > 0 ? { vocabulary } : {}),
-          ...(language ? { language } : {})
-        },
-        revision
-      )
-      return String(response.text ?? '').trim()
-    },
-    priority
+  return timedDecode(priority, admittedBytes / 4, () =>
+    admitted(
+      admittedBytes,
+      async (revision) => {
+        // Reserve first, then clone. Rejected callers never allocate a second PCM buffer and are never
+        // parked in an await queue that would retain their original audio indefinitely.
+        const pcm = new Float32Array(samples).buffer
+        await assertPackagedParakeetRuntime()
+        assertCurrentOperation(revision)
+        const dir = await modelDir()
+        assertCurrentOperation(revision)
+        const files = modelFiles(dir)
+        const peeked = peekAsrVocabulary(options?.vocabulary)
+        const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+        assertCurrentOperation(revision)
+        const language = windowFrenchHint(options?.language)
+        const response = await requestHost(
+          {
+            type: 'transcribe',
+            files,
+            pcm,
+            ...(vocabulary.length > 0 ? { vocabulary } : {}),
+            ...(language ? { language } : {})
+          },
+          revision
+        )
+        return String(response.text ?? '').trim()
+      },
+      priority
+    )
   )
+}
+
+function warmSherpa(
+  kind: 'whisper' | 'cohere',
+  files: WhisperSherpaFiles | CohereSherpaFiles,
+  language?: string
+): Promise<string> {
+  return admitted(0, async (revision) => {
+    await assertPackagedParakeetRuntime()
+    assertCurrentOperation(revision)
+    await requestHost(
+      {
+        type: 'warmup',
+        files: { kind, encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
+        ...(language?.trim() ? { language } : {})
+      },
+      revision
+    )
+    return ''
+  })
+}
+
+function cohereSessionLanguage(requested?: string): string {
+  let osLocale: string | null = null
+  try {
+    osLocale = typeof app.getLocale === 'function' ? app.getLocale() : null
+  } catch {
+    osLocale = null
+  }
+  return cohereIsoLanguageCode(requested, currentAsrLanguagePin() ?? osLocale)
 }
 
 /** Transcribe one mono 16kHz Float32 PCM window using a verified sherpa-onnx Whisper model in the isolated helper. */
@@ -589,32 +619,36 @@ export async function whisperSherpaTranscribe(
   files: WhisperSherpaFiles,
   options?: { language?: string; vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
 ): Promise<string> {
+  // An empty window asks only for the model to be in memory, ahead of the first words.
+  if (samples.length === 0) return warmSherpa('whisper', files, options?.language)
   if (validatePcmAndCheckSilent(samples, 'Whisper')) return ''
   const admittedBytes = samples.byteLength
   const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
-  return admitted(
-    admittedBytes,
-    async (revision) => {
-      const pcm = new Float32Array(samples).buffer
-      await assertPackagedParakeetRuntime()
-      assertCurrentOperation(revision)
-      const peeked = peekAsrVocabulary(options?.vocabulary)
-      const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
-      assertCurrentOperation(revision)
-      const language = typeof options?.language === 'string' && options.language.trim() ? options.language : undefined
-      const response = await requestHost(
-        {
-          type: 'transcribe',
-          files: { kind: 'whisper', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
-          pcm,
-          ...(vocabulary.length > 0 ? { vocabulary } : {}),
-          ...(language ? { language } : {})
-        },
-        revision
-      )
-      return String(response.text ?? '').trim()
-    },
-    priority
+  return timedDecode(priority, admittedBytes / 4, () =>
+    admitted(
+      admittedBytes,
+      async (revision) => {
+        const pcm = new Float32Array(samples).buffer
+        await assertPackagedParakeetRuntime()
+        assertCurrentOperation(revision)
+        const peeked = peekAsrVocabulary(options?.vocabulary)
+        const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+        assertCurrentOperation(revision)
+        const language = typeof options?.language === 'string' && options.language.trim() ? options.language : undefined
+        const response = await requestHost(
+          {
+            type: 'transcribe',
+            files: { kind: 'whisper', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
+            pcm,
+            ...(vocabulary.length > 0 ? { vocabulary } : {}),
+            ...(language ? { language } : {})
+          },
+          revision
+        )
+        return String(response.text ?? '').trim()
+      },
+      priority
+    )
   )
 }
 
@@ -624,59 +658,95 @@ export async function cohereSherpaTranscribe(
   files: CohereSherpaFiles,
   options?: { language?: string; vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
 ): Promise<string> {
+  // The same language as the first window will ask for, or the helper would load the model twice.
+  if (samples.length === 0) return warmSherpa('cohere', files, cohereSessionLanguage(options?.language))
   if (validatePcmAndCheckSilent(samples, 'Cohere')) return ''
   const admittedBytes = samples.byteLength
   const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
-  return admitted(
-    admittedBytes,
-    async (revision) => {
-      const pcm = new Float32Array(samples).buffer
-      await assertPackagedParakeetRuntime()
-      assertCurrentOperation(revision)
-      const peeked = peekAsrVocabulary(options?.vocabulary)
-      const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
-      assertCurrentOperation(revision)
-      let osLocale: string | null = null
-      try {
-        osLocale = typeof app.getLocale === 'function' ? app.getLocale() : null
-      } catch {
-        osLocale = null
-      }
-      const language = cohereIsoLanguageCode(options?.language, currentAsrLanguagePin() ?? osLocale)
-      const response = await requestHost(
-        {
-          type: 'transcribe',
-          files: { kind: 'cohere', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
-          pcm,
-          ...(vocabulary.length > 0 ? { vocabulary } : {}),
-          language
-        },
-        revision
-      )
-      return String(response.text ?? '').trim()
-    },
-    priority
+  return timedDecode(priority, admittedBytes / 4, () =>
+    admitted(
+      admittedBytes,
+      async (revision) => {
+        const pcm = new Float32Array(samples).buffer
+        await assertPackagedParakeetRuntime()
+        assertCurrentOperation(revision)
+        const peeked = peekAsrVocabulary(options?.vocabulary)
+        const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+        assertCurrentOperation(revision)
+        const language = cohereSessionLanguage(options?.language)
+        const response = await requestHost(
+          {
+            type: 'transcribe',
+            files: { kind: 'cohere', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
+            pcm,
+            ...(vocabulary.length > 0 ? { vocabulary } : {}),
+            language
+          },
+          revision
+        )
+        return String(response.text ?? '').trim()
+      },
+      priority
+    )
   )
 }
 
-/** Kill the exact helper generation and resolve only after Electron reports its exit. */
+/**
+ * Transcribe one mono 16kHz Float32 PCM window with TinyASR in the same helper. It has its own addon, so the sherpa
+ * runtime is not asked for. An empty window loads the files ahead of the first words.
+ */
+export async function tinyAsrHostTranscribe(
+  samples: Float32Array,
+  files: TinyAsrModelFiles,
+  speech: TinyAsrSpeech,
+  options?: { vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
+): Promise<string> {
+  if (samples.length === 0) {
+    return admitted(0, async (revision) => {
+      await requestHost({ type: 'warmup', files, speech }, revision)
+      return ''
+    })
+  }
+  if (validatePcmAndCheckSilent(samples, 'TinyASR')) return ''
+  const admittedBytes = samples.byteLength
+  const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
+  return timedDecode(priority, admittedBytes / 4, () =>
+    admitted(
+      admittedBytes,
+      async (revision) => {
+        const pcm = new Float32Array(samples).buffer
+        const peeked = peekAsrVocabulary(options?.vocabulary)
+        const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+        assertCurrentOperation(revision)
+        const response = await requestHost(
+          { type: 'transcribe', files, pcm, speech, ...(vocabulary.length > 0 ? { vocabulary } : {}) },
+          revision
+        )
+        return String(response.text ?? '').trim()
+      },
+      priority
+    )
+  )
+}
+
+/** End the exact helper generation. Rejects when its exit could not be confirmed; the next request still works. */
 export async function parakeetRelease(): Promise<void> {
   operationRevision += 1
-  if (blockedRelease) throw blockedRelease.error
   if (releaseGate) return releaseGate
   if (!current) return
-  return terminateGeneration(current, new Error('Parakeet processing was cancelled.'))
+  return terminateGeneration(current, new ParakeetCancelledError())
 }
 
 /** Release the Parakeet helper immediately if it is idle (no active/queued requests) to reclaim ONNX arena RAM. */
 export async function parakeetReleaseIfIdle(): Promise<void> {
-  if (blockedRelease || releaseGate) return
+  // A meeting holds the helper: the next window would reload it straight away, inside its decode budget.
+  if (releaseGate || parakeetHeld()) return
   if (!current || current.state !== 'active' || current.pending.size > 0 || admittedRequests > 0) return
   await terminateGeneration(current, new Error('Parakeet released while idle to reclaim memory.'))
 }
 
-/** Quit-time teardown only: kill the live helper outright, skipping parakeetRelease's exit-timer/
- *  blockedRelease bookkeeping (nothing else needs that state once the app is exiting). Signal-only,
+/** Quit-time teardown only: kill the live helper outright, skipping parakeetRelease's exit
+ *  bookkeeping (nothing else needs that state once the app is exiting). Signal-only,
  *  never waits; safe when idle. */
 export function killParakeetHostForQuit(): void {
   operationRevision += 1

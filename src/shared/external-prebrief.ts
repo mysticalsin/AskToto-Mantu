@@ -1,5 +1,8 @@
 import { z } from 'zod'
 
+/** Shown when no company is known. Display text only: never looked up as a company. */
+export const UNKNOWN_COMPANY = 'External contact'
+
 export const ExternalPreBriefAttendeeSchema = z.object({
   name: z.string().min(1).max(120),
   role: z.string().max(120).nullable(),

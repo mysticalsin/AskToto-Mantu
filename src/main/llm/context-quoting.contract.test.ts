@@ -149,3 +149,23 @@ describe('transcripts keep their fence', () => {
     }
   })
 })
+
+describe('a question that carries the text of the screen', () => {
+  const prefixOf = (over: Record<string, unknown>): string =>
+    buildSystemParts(req({ mode: 'answer', ...over }), 'general', PROFILE, {}, []).cachedPrefix
+
+  it.each([
+    ['a question about the screen', { screenContext: HOSTILE.join('\n'), aboutScreen: true }],
+    ['a typed question with the screen beside it', { screenContext: HOSTILE.join('\n') }],
+    ['a fact-check of the screen', { screenContext: HOSTILE.join('\n'), kind: 'factcheck' }]
+  ])('%s leads with the injection guard and holds none of the screen in the prompt', (_, over) => {
+    const prefix = prefixOf(over)
+    expect(prefix.startsWith('SECURITY:')).toBe(true)
+    for (const hostile of HOSTILE) expect(prefix).not.toContain(hostile)
+  })
+
+  it('a question without screen text keeps its prompt as it was', () => {
+    expect(prefixOf({})).not.toContain('SECURITY:')
+    expect(prefixOf({ screenContext: '' })).toBe(prefixOf({}))
+  })
+})

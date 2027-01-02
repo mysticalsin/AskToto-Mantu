@@ -74,7 +74,8 @@ describe('memory partition wiring', () => {
 
     expect(resetDustConversation).toHaveBeenCalled()
     expect(clearHistoryReadCache).toHaveBeenCalled()
-    expect(send).toHaveBeenCalledExactlyOnceWith(IPC.memoryPartitionChanged)
+    // the settings the window shows belong to the partition too
+    expect(send.mock.calls).toEqual([[IPC.memoryPartitionChanged], [IPC.settingsChanged]])
     expect(destroyed).not.toHaveBeenCalled()
     expect(broken).toHaveBeenCalledOnce()
   })

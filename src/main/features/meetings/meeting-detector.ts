@@ -23,6 +23,8 @@ export interface MeetingSignalSnapshot {
   micActive: boolean
   cameraActive?: boolean
   alreadyListening: boolean
+  /** The window-title rule shared with auto-stop already found this to be a call window. */
+  callWindow?: boolean
   calendarHint?: ActiveCalendarHint | null
   now?: number
 }
@@ -141,7 +143,7 @@ export function evaluateMeetingSignals(snapshot: MeetingSignalSnapshot): Platfor
   if (snapshot.cameraActive) signals.push('media:camera')
   if (snapshot.calendarHint) signals.push('calendar:active')
 
-  const strongCallIndicator = Boolean(urlHit?.strong || appHit?.strong)
+  const strongCallIndicator = Boolean(urlHit?.strong || appHit?.strong || snapshot.callWindow)
   const mediaActive = Boolean(snapshot.micActive || snapshot.cameraActive)
   const calendarSupporting = Boolean(snapshot.calendarHint)
 

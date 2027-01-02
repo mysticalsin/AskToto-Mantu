@@ -1,4 +1,4 @@
-import { LIVE_COACH_COPY } from './copy'
+import { coachText } from './copy'
 import type { CoachState } from './engine'
 import { contextQuestion } from './live-context'
 import { CHECKLIST_ITEMS, type CoachCue } from './types'
@@ -18,9 +18,10 @@ export function nextQuestion(state: CoachState): string | null {
   if (state.status !== 'on') return null
   const fromBrief = contextQuestion(state.brief, state)
   if (fromBrief) return fromBrief
+  if (state.scripted === false) return null
   const asked = visibleCue(state)?.item
   const item = CHECKLIST_ITEMS.find((i) => state.checklist[i] === 'open' && i !== asked)
-  return item ? LIVE_COACH_COPY.ask[item] : null
+  return item ? coachText(state.lang).ask[item] : null
 }
 
 /** Commitments captured so far, kept for after the call. */

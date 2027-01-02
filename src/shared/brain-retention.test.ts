@@ -5,6 +5,7 @@ import { applyRetentionFilter } from './brain-retention-filter'
 import { detectSensitive } from './brain-retention-lexicon'
 import { DEFAULT_BRAIN_RETENTION_POLICY, resolveBrainRetentionPolicy } from './brain-retention-policy'
 import { attendeeDomains, classifyCallDeterministic, parseCallTypeLabel, resolveCallType, routeFor } from './call-type'
+import { modeFromCalendarTitle } from './meeting-mode'
 
 const policy = DEFAULT_BRAIN_RETENTION_POLICY
 
@@ -321,6 +322,16 @@ describe('policy', () => {
 })
 
 describe('CallType classification (D9)', () => {
+  it('reads only a written one-on-one in a title as internal, never a bare 11', () => {
+    for (const title of ['Northwind sync 11', 'Contoso call 11 November', 'Fabrikam sync 12']) {
+      expect(classifyCallDeterministic({ title })).toBeNull()
+      expect(modeFromCalendarTitle(title)).toBeNull()
+    }
+    for (const title of ['Alex 1:1', 'Alex 1-1', 'Alex 1/1', 'Alex 1 on 1', 'Alex 1on1', 'Alex 1-on-1']) {
+      expect(classifyCallDeterministic({ title })?.category).toBe('internal')
+    }
+  })
+
   it('maps the existing app modes; generic modes are left undecided', () => {
     expect(classifyCallDeterministic({ mode: 'interview' })).toMatchObject({ category: 'recruiting', source: 'mode' })
     expect(classifyCallDeterministic({ mode: 'recruiting' })?.category).toBe('recruiting')
@@ -365,18 +376,18 @@ describe('CallType classification (D9)', () => {
         ownDomains: own
       })
     ).toMatchObject({ category: 'internal', source: 'calendar' })
-    expect(
-      classifyCallDeterministic({ mode: 'sales', attendees: 'a@mantu.com', ownDomains: own })
-    ).toEqual({ category: 'sales', source: 'mode', confidence: 0.9 })
+    expect(classifyCallDeterministic({ mode: 'sales', attendees: 'a@mantu.com', ownDomains: own })).toEqual({
+      category: 'sales',
+      source: 'mode',
+      confidence: 0.9
+    })
     const kickoff = classifyCallDeterministic({
       title: 'Sprint kickoff - Acme',
       attendees: 'a@mantu.com, c@acme.example',
       ownDomains: own
     })
     expect(kickoff).toMatchObject({ category: 'delivery', source: 'calendar' })
-    expect(resolveCallType(kickoff, { category: 'sales', source: 'model', confidence: 0.99 }).category).toBe(
-      'delivery'
-    )
+    expect(resolveCallType(kickoff, { category: 'sales', source: 'model', confidence: 0.99 }).category).toBe('delivery')
     expect(classifyCallDeterministic({ title: 'Entretien candidat', attendees: 'c@gmail.com' })).toMatchObject({
       category: 'recruiting'
     })

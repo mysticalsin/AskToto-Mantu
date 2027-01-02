@@ -1,5 +1,7 @@
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, session } from 'electron'
 import { scheduleFirstShow } from '../lifecycle/first-show'
+
+const ARTIFACT_PREVIEW_PARTITION = 'artifact-preview'
 
 let current: BrowserWindow | null = null
 
@@ -10,6 +12,9 @@ let current: BrowserWindow | null = null
  */
 export function openArtifactPreviewWindow(doc: { title: string; html: string }): void {
   if (current && !current.isDestroyed()) current.destroy()
+  const ses = session.fromPartition(ARTIFACT_PREVIEW_PARTITION)
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  ses.setPermissionCheckHandler(() => false)
   const win = new BrowserWindow({
     width: 720,
     height: 600,
@@ -23,7 +28,7 @@ export function openArtifactPreviewWindow(doc: { title: string; html: string }):
       javascript: false,
       webviewTag: false,
       webSecurity: true,
-      partition: 'artifact-preview',
+      partition: ARTIFACT_PREVIEW_PARTITION,
       devTools: false
     }
   })

@@ -17,9 +17,3 @@ export function openClaudeFolderMessage(result: { ok: boolean; path: string }): 
 export function openGraphMessage(openedPath: string): string | null {
   return openedPath ? null : 'The graph file is not there. Rebuild the graph, then open it again.'
 }
-
-/** "Log in to Cloudflare": main's own error text when it has one, else a plain retry line. */
-export function cloudflareConnectMessage(result: { ok: boolean; error?: string } | null): string | null {
-  if (result?.ok) return null
-  return result?.error || RETRY
-}

@@ -106,7 +106,7 @@ describe('runScreenCaptureCheck — second check calls local or API', () => {
     })
     const result = await runScreenCaptureCheck('vision', d)
     expect(result.ok).toBe(false)
-    expect(result.message).toMatch(/could not see/)
+    expect(result.message).toMatch(/could not be read on this device/)
     expect(d.askVision).toHaveBeenCalledOnce()
   })
 })
@@ -119,7 +119,7 @@ describe('runScreenCaptureCheck — one on-device read', () => {
     expect(askVision).toHaveBeenCalledTimes(1)
     expect(result.ok).toBe(false)
     expect(result.failedOver).toBe(false)
-    expect(result.message).toMatch(/could not see/)
+    expect(result.message).toMatch(/could not be read on this device/)
   })
 
   it('does not fail over to an API when the on-device read throws', async () => {
@@ -140,7 +140,7 @@ describe('runScreenCaptureCheck — one on-device read', () => {
     expect(askVision).toHaveBeenCalledTimes(1)
     expect(result.ok).toBe(false)
     expect(result.failedOver).toBe(false)
-    expect(result.message).toMatch(/could not see/)
+    expect(result.message).toMatch(/could not be read on this device/)
   })
 
   it('does not ask a model when capture itself fails', async () => {

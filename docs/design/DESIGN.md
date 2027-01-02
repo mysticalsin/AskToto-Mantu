@@ -86,6 +86,9 @@ CLI install, CLI session). R17 (vault last4) is Operator. Do not implement `#key
    gutter, so no opaque rectangle shows behind it. Tray, dock, hotkey, and IPC all call `applySettingsSurface` first. Never
    Hide 8×2. Never Island peek. Never the live 880×325 Cmd+, crush. Closing Settings
    `leaveSettingsSurface` then parks. Identity pass lives here ([`IDENTITY-CARD.md`](IDENTITY-CARD.md)).
+   Appearance says in words what a control changes: the see-through slider changes the background, not
+   the text (History, Summary and Commitments stay dark), and "Show Métis on" offers "Whichever screen
+   my mouse is on", which follows the mouse, or one named screen.
 4. **Review / recap** — drops below the bar in the same Panel shell as History / Agenda / Brain.
    Must **fit or scroll**. Never clip. `Panel` is the one overflow-y scroller (`html`/`body`/`#root`
    stay hidden). Cap is screen-derived (`panelMaxHeight`), never `vh` / `innerHeight`: leave room for
@@ -98,6 +101,10 @@ The post-meeting **Summary** the owner opens after a session lives in Review ins
 recap/note bodies that share that shell follow the same rule: fit cleanly, or scroll to the last
 line. Safe-area / overlay Bar height is respected. Content never sits under the glass bar or the
 window frame. Defaults stay the friendly path.
+The file row under an answer card (name, size, actions) wraps onto a further line rather than cutting a
+button's words.
+After "Save note" the line "Note saved" shows under the answer's buttons for a moment (`role="status"`): the menu
+closes on the click, and an encrypted note has no file row.
 
 ## Rules (from §6.2 + Cluely fidelity)
 - ONE accent (`accent`). Everything else is white-alpha on dark glass.
@@ -127,6 +134,14 @@ Typed and screen answers lead with the answer. No "sure", no restating the quest
 System rail: `ANSWER_FIRST_RAIL` in `src/shared/answer-first.ts`, appended by `buildSystem` for
 answer/vision (not live suggest, not recap/summary, not fact-check). Post-filter:
 `stripLeadingFiller` / `AnswerFirstFilter` on the enterprise client stream. Tests lock both.
+
+## Answer card
+- An error card has one action at most: Open Settings, or Retry. A rate limit offers Retry. A fact-check whose line is
+  gone from the transcript offers neither: its sentence says to press Fact-check again.
+- A Retry or Go deeper of a picture while screen access is off is refused with the screen-off sentence: Open Settings
+  when the person turned it off, no button when the company did.
+- An empty card under the screen-off sentence invites a question only, never a capture.
+- Each block of an answer reads in the direction of its own text; code stays left to right.
 
 ## Enterprise LLM client
 Every provider (local llama-server, Apple FM, OpenAI-compatible, Anthropic, Dust, CLI) enters
@@ -350,7 +365,7 @@ Outlook drafts and CRM notes are user-confirmed. Never auto-send. A disconnected
 Connect, it does not pretend a send happened.
 
 ## Brain connections
-Settings → Brain is the only Connections place. Polo, Odoo, HubSpot, Spotlight Ref and a manual
+Settings → Connections is the only place where they are added. Polo, Odoo, HubSpot, Spotlight Ref and a manual
 custom MCP live there. Read-only sources are not Review push targets. See `docs/design/BRAIN-CONNECTORS.md`.
 
 ## Onboarding flow
@@ -395,6 +410,13 @@ Connect / Install must install in-flow (managed tarball, no system Node) when th
 Dust has two paths. Set up Dust does not install a CLI.
 
 - **API sign-in.** Settings → AI → Set up Dust opens the browser (native OAuth) and the user picks a workspace. A pasted API key is the same client. Both go through `createDustApi` (`src/main/llm/dust-client.ts`). Only an OAuth session is re-minted. A pasted key is left as typed. Copy must not say "No CLI" or "Installing Dust CLI".
-- **Connect CLI.** Settings → CLI Integration → Connect CLI checks whether a `dust` binary is already on the machine and signed in. The check returns a boolean. It does not copy a token into the app and it does not run `dust status`.
+- **Connect CLI.** Settings → CLI Integration → Connect CLI checks whether a `dust` binary is already on the machine and signed in. The check returns a boolean. It does not copy a token into the app and it does not run `dust status`. A tool installed while the list is open shows when the person comes back to Métis; a row that says Not installed is looked at again, with nothing to press, and not more than once in ten seconds however often the person switches windows.
 - **Spotlight Ref.** The locked agent `GOr913Zr5V` is asked on the same signed-in API client. If that agent is absent, say "The past deals agent is not in this workspace." Do not ask the user to reconnect because a list omitted the agent.
 - **Managed installs.** `MANAGED_CLIS` is Claude and Codex only. Dust is not fetched, unpacked, or seeded into a keychain.
+
+## Today's Digest (History)
+
+Only the meetings of the day shown are opened, however old the day. A meeting whose words cannot be read just now says
+"not read" in place of its count, and the total says "at least", or "words not read" when nothing could be counted.
+
+A voice memo file that cannot be opened leaves its memos out; the meetings and dictations of the day still show.

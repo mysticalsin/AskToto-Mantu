@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SaveDraftTranscriptResult, SaveMeeting, TranscriptLine } from '@shared/ipc'
 import { startDraftAutosave } from './draft-autosave'
+import { liveMeetingMarks } from './meeting-marks-live'
+import { meetingNotes } from './meeting-notes-live'
 
 const line = { t: 1, speaker: 'them', text: 'hello' } as TranscriptLine
 
@@ -126,5 +128,167 @@ describe('startDraftAutosave in-flight guard', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(failures.current).toBe(2) // disabled is neither a success nor a failure
     stop()
+  })
+})
+
+describe('startDraftAutosave in the first minute of a meeting', () => {
+  const start = (getLines: () => TranscriptLine[]) => {
+    const save = vi.fn<(m: SaveMeeting) => Promise<SaveDraftTranscriptResult>>().mockResolvedValue({ status: 'saved' })
+    const startedAt = Date.now()
+    const stop = startDraftAutosave({
+      mode: 'meeting',
+      getLines,
+      getStartedAt: () => startedAt,
+      title: () => 'Standup',
+      save,
+      failures: { current: 0 },
+      warn: vi.fn()
+    })
+    return { save, stop }
+  }
+
+  it('has a snapshot on disk before a crash at 35 seconds', async () => {
+    const { save, stop } = start(() => [line])
+    await vi.advanceTimersByTimeAsync(35_000)
+    expect(save).toHaveBeenCalled()
+    stop()
+  })
+
+  it('saves nothing while nobody has spoken, and only when a line was added', async () => {
+    let lines: TranscriptLine[] = []
+    const { save, stop } = start(() => lines)
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(save).not.toHaveBeenCalled()
+    lines = [line]
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(save).toHaveBeenCalledTimes(1)
+    stop()
+  })
+})
+
+describe('startDraftAutosave and what the person writes during the meeting', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const start = () => {
+    vi.stubGlobal('window', { toto: { meetingNotesSet: async () => true, meetingMarkSet: async () => true } })
+    const save = vi.fn<(m: SaveMeeting) => Promise<SaveDraftTranscriptResult>>().mockResolvedValue({ status: 'saved' })
+    const startedAt = Date.now()
+    const stop = startDraftAutosave({
+      mode: 'meeting',
+      getLines: () => [line],
+      getStartedAt: () => startedAt,
+      title: () => 'Standup',
+      save,
+      failures: { current: 0 },
+      warn: vi.fn()
+    })
+    return { save, stop, startedAt }
+  }
+
+  it('writes the draft as soon as a moment is marked or given a note', async () => {
+    const { save, stop, startedAt } = start()
+    await vi.advanceTimersByTimeAsync(70_000)
+    const before = save.mock.calls.length
+    const mark = liveMeetingMarks.add(startedAt)!
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).toHaveBeenCalledTimes(before + 1)
+    liveMeetingMarks.setNote(startedAt, mark.t, 'pricing')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).toHaveBeenCalledTimes(before + 2)
+    stop()
+    liveMeetingMarks.clear()
+  })
+
+  it('drafts a meeting with no line for the words on a marked moment, not for a bare mark', async () => {
+    vi.stubGlobal('window', { toto: { meetingMarkSet: async () => true } })
+    const save = vi.fn<(m: SaveMeeting) => Promise<SaveDraftTranscriptResult>>().mockResolvedValue({ status: 'saved' })
+    const stop = startDraftAutosave({
+      mode: 'meeting',
+      getLines: () => [],
+      getStartedAt: () => 7000,
+      title: () => 'Standup',
+      save,
+      failures: { current: 0 },
+      warn: vi.fn()
+    })
+    const mark = liveMeetingMarks.add(7000)!
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).not.toHaveBeenCalled()
+    liveMeetingMarks.setNote(7000, mark.t, 'call about the budget')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save.mock.calls.map(([m]) => [m.startedAt, m.lines.length])).toEqual([[7000, 0]])
+    stop()
+    liveMeetingMarks.clear()
+  })
+
+  it('writes the draft as soon as a scratchpad note changes, and not after the meeting', async () => {
+    const { save, stop } = start()
+    await vi.advanceTimersByTimeAsync(70_000)
+    const before = save.mock.calls.length
+    meetingNotes.add('ask about the renewal')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).toHaveBeenCalledTimes(before + 1)
+    stop()
+    meetingNotes.add('after')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).toHaveBeenCalledTimes(before + 1)
+    meetingNotes.leave()
+  })
+})
+
+describe('startDraftAutosave when another meeting takes over', () => {
+  it('asks for one draft of it at the tick, and counts no failure', async () => {
+    vi.stubGlobal('window', { toto: { meetingNotesSet: async () => true } })
+    let startedAt = 5000
+    const failures = { current: 0 }
+    const save = vi.fn<(m: SaveMeeting) => Promise<SaveDraftTranscriptResult>>().mockResolvedValue({ status: 'saved' })
+    const stop = startDraftAutosave({
+      mode: 'meeting',
+      getLines: () => [line],
+      getStartedAt: () => startedAt,
+      title: () => 'Standup',
+      save: (m) => {
+        void save(m)
+        return new Promise(() => {}) // still with main
+      },
+      failures,
+      warn: vi.fn()
+    })
+    meetingNotes.add('of the first meeting')
+    startedAt = 6000
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(save.mock.calls.map(([m]) => m.startedAt)).toEqual([5000, 6000])
+    expect(failures.current).toBe(0)
+    stop()
+    meetingNotes.leave()
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('startDraftAutosave for a meeting without a transcript line', () => {
+  it('writes the draft as soon as a note is written, and at the next tick', async () => {
+    vi.stubGlobal('window', { toto: { meetingNotesSet: async () => true } })
+    const save = vi
+      .fn<(m: SaveMeeting) => Promise<SaveDraftTranscriptResult>>()
+      .mockImplementation(async () => ({ status: 'saved' }))
+    const stop = startDraftAutosave({
+      mode: 'meeting',
+      getLines: () => [],
+      getStartedAt: () => 7000,
+      title: () => 'meeting meeting',
+      save,
+      failures: { current: 0 },
+      warn: vi.fn()
+    })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(save).not.toHaveBeenCalled() // nothing said and nothing written: no file
+    meetingNotes.add('call them back')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save.mock.calls.map(([m]) => [m.startedAt, m.lines])).toEqual([[7000, []]])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(save).toHaveBeenCalledTimes(2)
+    stop()
+    meetingNotes.leave()
+    vi.unstubAllGlobals()
   })
 })

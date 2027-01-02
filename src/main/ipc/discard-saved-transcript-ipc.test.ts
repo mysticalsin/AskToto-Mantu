@@ -28,7 +28,7 @@ function setup(overrides: Partial<DiscardSavedTranscriptIpcDependencies> = {}) {
   const handlers = new Map<string, Handler>()
   const durable: { path: string; settings: Settings }[] = []
   const receipts = {
-    sealMeetingAndJoin: vi.fn(async () => {}),
+    sealMeetingAndJoin: vi.fn(async (): Promise<{ reading: Promise<unknown> }> => ({ reading: Promise.resolve() })),
     durablePathsForMeeting: vi.fn(() => [...durable]),
     markMeetingDiscarded: vi.fn(),
     markDurablePathDiscarded: vi.fn(),
@@ -57,7 +57,7 @@ function setup(overrides: Partial<DiscardSavedTranscriptIpcDependencies> = {}) {
     auditLog: vi.fn() as never,
     publishMeetingCard: vi.fn(async () => {}) as never,
     warn: vi.fn(),
-    exciseDeletedMeeting: vi.fn(async () => ({ gone: true })),
+    exciseDeletedMeeting: vi.fn(async () => ({ gone: true, complete: true })),
     requestSourceRefresh: vi.fn(async () => {}),
     ...overrides
   }
@@ -108,9 +108,43 @@ describe('discard saved transcript IPC', () => {
     expect(receipts.markMeetingDiscarded).toHaveBeenCalledWith(100, 7)
     expect(deps.deleteMeetingAtPath).toHaveBeenCalledWith(settings, path)
     expect(receipts.markDurablePathDiscarded).toHaveBeenCalledWith(path, 7)
+    // What was made from the file is removed after the answer; the fence opens last.
+    await vi.waitFor(() => expect(releaseFence).toHaveBeenCalledOnce())
     expect(deps.exciseDeletedMeeting).toHaveBeenCalledWith(settings, 'a.md')
-    expect(releaseFence).toHaveBeenCalledOnce()
+    expect(deps.requestSourceRefresh).not.toHaveBeenCalled()
     expect(receipts.releaseMeetingSeal).toHaveBeenCalledWith(100, 7)
+  })
+
+  // A graph build often runs just after a meeting is saved. The person's file does not wait for it.
+  // A quit while the file is still being read must leave nothing made from it behind.
+  it('removes the file and what was made from it at once, and again after the file is no longer read', async () => {
+    let endReading!: () => void
+    const reading = new Promise<void>((resolve) => {
+      endReading = resolve
+    })
+    const derived = vi.fn(async () => {})
+    const { handler, deps, receipts, durable, releaseFence } = setup({
+      deleteMeetingAtPath: vi.fn(async () => ({ ok: true, derived }))
+    })
+    receipts.sealMeetingAndJoin.mockResolvedValue({ reading })
+    durable.push({ path: join(folder, 'a.md'), settings })
+    await expect(handler(event, { startedAt: 100, title: 'Standup' })).resolves.toMatchObject({ ok: true })
+    expect(deps.deleteMeetingAtPath).toHaveBeenCalled()
+    await vi.waitFor(() => expect(deps.exciseDeletedMeeting).toHaveBeenCalledWith(settings, 'a.md'))
+    expect(derived).toHaveBeenCalledOnce()
+    expect(deps.acquireGraphBuildFence).not.toHaveBeenCalled()
+    endReading()
+    await vi.waitFor(() => expect(releaseFence).toHaveBeenCalledOnce())
+    expect(derived).toHaveBeenCalledTimes(2)
+  })
+
+  it('has the other meetings read again only when the removal could not finish', async () => {
+    const { handler, deps, durable } = setup({
+      exciseDeletedMeeting: vi.fn(async () => ({ gone: true, complete: false }))
+    })
+    durable.push({ path: join(folder, 'a.md'), settings })
+    await expect(handler(event, { startedAt: 100, title: 'Standup' })).resolves.toMatchObject({ ok: true })
+    await vi.waitFor(() => expect(deps.requestSourceRefresh).toHaveBeenCalledWith(settings))
   })
 
   it('keeps files when the confirmation is cancelled', async () => {

@@ -8,28 +8,35 @@ import { backupUsable, type BackupStatus } from './features/components/speech-pa
 export type SpeechBackupAvailability = 'ready' | 'downloading' | 'unavailable'
 
 let current: BackupStatus | null = null
+/** No backup to show yet, but one still comes after the engine's own model. Screens follow that model meanwhile. */
+let queued = false
 const listeners = new Set<() => void>()
 
 export function speechBackupUsable(): boolean {
   return current !== null && backupUsable(current)
 }
 
+export function speechBackupQueued(): boolean {
+  return queued
+}
+
 export function speechBackupStatus(): BackupStatus | null {
   return current ? { ...current } : null
 }
 
-/** Ready is usable; waiting, downloading and verifying are on their way; everything else (failed, off, blocked, none) is not. */
+/** Ready is usable; queued, waiting, downloading and verifying are on their way; everything else (failed, off, blocked, none) is not. */
 export function speechBackupAvailability(): SpeechBackupAvailability {
-  if (current === null) return 'unavailable'
+  if (current === null) return queued ? 'downloading' : 'unavailable'
   if (backupUsable(current)) return 'ready'
   return current.state === 'waiting' || current.state === 'downloading' || current.state === 'verifying'
     ? 'downloading'
     : 'unavailable'
 }
 
-export function publishSpeechBackupStatus(status: BackupStatus | null): void {
+export function publishSpeechBackupStatus(status: BackupStatus | null, isQueued = false): void {
   const wasUsable = speechBackupUsable()
   current = status ? { ...status } : null
+  queued = status === null && isQueued
   if (wasUsable !== speechBackupUsable()) for (const listener of [...listeners]) listener()
 }
 

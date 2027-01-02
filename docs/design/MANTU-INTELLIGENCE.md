@@ -27,6 +27,7 @@ Mantu Intelligence into an evidence-first workspace") owns the fuller workspace 
 - Index cadence + click contract: `docs/design/INTELLIGENCE-UPDATE.md` (06:00 / 12:00 / 18:00 local time, catch-up, fail-loud).
 - Wiki / graphify routing already prefers the plaintext `wiki/` mirror when `publishBrainPages` is on (`graphifySourceDir`).
 - Onboarding demo already titles recap **Mantu Intelligence**.
+- The Relationships page places its dots from a plain circle, five steps at a time, so the window answers in between. The graph library's own starting layout stays off: it is worked out in one go.
 - Intelligence Vite app under `intelligence/` is the full dashboard shell — must be filled with live data from the connected brain, never demo fixtures in production.
 
 ## Gaps this FRAME closes
@@ -90,8 +91,22 @@ A reviewer can dismiss a suggested field value on the dashboard. The decision is
   a dictionary by anyone who holds the store and so also holds the salt. This is the same exposure the suppression
   hashes already carry.
 
+## Reorganize, Restore and Share
+
+- They work in the meetings folder in force, the default one included. Restore with nothing reorganized says Organized.
+- The pages inside `.brain` are Métis's own. What a person types into one is lost when its record changes.
+- Every delete, confidential mark and forgotten person removes the dated copy Reorganize made. While a Reorganize is
+  unfinished its copy stays and the removal is not reported complete. Restore then moves the files back without a copy.
+- Share with no page for the record says: "There is no page for this record yet. While Publish meeting intelligence is
+  on, Reorganize in Settings, Intelligence writes it." It does not ask to turn on a switch that company policy may lock.
+
 ## Related
 
 - `docs/design/INTELLIGENCE-UPDATE.md`
 - `docs/design/BRAIN-CONNECTORS.md` (CRM connectors — out of scope except not breaking)
 - `docs/design/IMPORT-MEETINGS.md`
+
+## Meetings view: the call type chip
+
+The chip shows the call type and where it came from in one line, both whole. It takes the width it needs; in a narrow
+window the row wraps and the word is not cut.

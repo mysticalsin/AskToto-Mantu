@@ -153,6 +153,8 @@ overlayShowsBarOrb(layout, minimized) === (layout === 'bar' && minimized)
 - Leaving Bar while minimized unminimizes and parks Hide/Island with existing rest math. That is not a layout jump.
 - Closing Settings onto Island/Hide parks immediately (`shouldForceParkOnBecameIdle`). Do not leave a full bar as the hover trigger.
 
+- The mode menu under the bar opens over the action chips. It has a solid background, also while listening.
+
 ## Shape (HARD — fail the round if violated)
 
 A **fixed circle**. Same width and height, always.

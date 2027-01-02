@@ -25,20 +25,12 @@
  * automatically: the user asks for it. That also means the failure mode of this module is "the import is
  * transcribed by the floor model, as before", never "the app is worse than it was".
  */
-import { createHash } from 'node:crypto'
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  renameSync,
-  rmSync,
-  statSync,
-  statfsSync
-} from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, rmSync, statSync, statfsSync } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { dirname, join } from 'node:path'
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { appFetch } from './net/app-request'
+import { isNetworkFailure } from '@shared/bundle-response'
 import { mainLog } from './logger'
 import {
   HIGH_TIER_ASR_MODEL,
@@ -47,6 +39,8 @@ import {
   type AsrModelFile,
   type AsrModelSpec
 } from './asr-model-manifest'
+import { renameWhenFree } from './infra/storage/durable-write'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 /** Same headroom rule and rationale as the LLM downloader — see assertRoomFor there. */
 const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
@@ -84,7 +78,7 @@ export function asrModelUserError(error: unknown): string {
   if (/sha256|did not verify|expected /i.test(text)) return VERIFY_ERROR
   const leaked = /\/Users|\\Users|Application Support|[A-Za-z]:\\/.test(text)
   if (leaked && /\b(ENOENT|EACCES|EPERM|ENOSPC|EIO)\b/.test(text)) return SAVE_ERROR
-  if (/\b(ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN)\b|network|offline|fetch failed/i.test(text)) {
+  if (isNetworkFailure(text) || /network|offline/i.test(text)) {
     return CONNECTION_ERROR
   }
   if (leaked || /[\\/]/.test(text)) return GENERIC_ERROR
@@ -108,23 +102,13 @@ export function asrModelDir(spec: AsrModelSpec = HIGH_TIER_ASR_MODEL): string {
   return join(asrModelRoot(), ...spec.id.split('/'))
 }
 
-function sha256Of(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(path)
-    stream.on('data', (chunk: string | Buffer) => hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
-}
-
 async function fileIsValid(path: string, spec: AsrModelFile): Promise<boolean> {
   try {
     if (statSync(path).size !== spec.bytes) return false
   } catch {
     return false
   }
-  return (await sha256Of(path)) === spec.sha256
+  return (await sha256OfFile(path)) === spec.sha256
 }
 
 /**
@@ -227,7 +211,7 @@ async function downloadOne(
   let outputClosed: Promise<void> | undefined
   try {
     const url = asrModelFileUrl(spec, file)
-    const res = await net.fetch(url, { signal: ctrl.signal })
+    const res = await appFetch(url, { signal: ctrl.signal })
     stopped()
     if (!res.ok) throw new Error(`${file.path}: HTTP ${res.status}`)
     // Catch a redirect to a login/error page on the declared length rather than after streaming a
@@ -287,15 +271,14 @@ async function downloadOne(
 
     const size = statSync(partial).size
     if (size !== file.bytes) throw new Error(`${file.path}: got ${size} bytes, expected ${file.bytes}`)
-    const digest = await sha256Of(partial)
+    const digest = await sha256OfFile(partial)
     if (digest !== file.sha256) {
       throw new Error(
         `${file.path}: sha256 ${digest.slice(0, 12)}… does not match the pinned ${file.sha256.slice(0, 12)}…`
       )
     }
     // Only now may it exist under its real name. A removal must not rename onto a newer transfer.
-    stopped()
-    renameSync(partial, dest)
+    await renameWhenFree(partial, dest, stopped)
   } catch (err) {
     ctrl.abort()
     if (output && outputClosed) {

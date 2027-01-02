@@ -225,7 +225,7 @@ describe('startBackfill with no configured provider', () => {
     // before that 15s ever elapsed, turning a slow-but-correct run into a failure at the it() line.
   }, 20_000)
 
-  it('marks a changed successfully indexed source for a clean rebuild instead of silently keeping stale intelligence', async () => {
+  it('keeps a changed successfully indexed source to be read again, alone, once an AI is there', async () => {
     const file = 'meeting-1.md'
     await writeIndex(getSettings(), {
       ...readIndex(getSettings()),
@@ -234,15 +234,11 @@ describe('startBackfill with no configured provider', () => {
       }
     } as never)
 
-    expect((await startBackfill()).queued).toBe(0)
-    await vi.waitFor(
-      () => {
-        expect(
-          (readIndex(getSettings()) as unknown as { sourceRefreshRequested?: boolean }).sourceRefreshRequested
-        ).toBe(true)
-      },
-      { timeout: 10_000 }
-    )
+    expect(await startBackfill()).toEqual({ queued: 0, deferred: 'no-provider' })
+    await settleBrainWritesForTests()
+    const idx = readIndex(getSettings())
+    expect(idx.sourceRefreshRequested).toBeFalsy()
+    expect(idx.ingested[file]?.sourceVersion).toBe('stale-version')
   })
 
   it('marks a deleted successfully indexed source for a clean rebuild instead of retaining its derived facts', async () => {

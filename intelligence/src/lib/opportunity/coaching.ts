@@ -20,7 +20,7 @@ export const THEME_LABEL: Record<string, string> = {
   pricing: 'Talking about price',
   closing: 'Closing',
   stakeholders: 'Reaching the decision makers',
-  other: 'Other moments'
+  other: 'Other points to work on'
 }
 
 export interface TrendPoint {

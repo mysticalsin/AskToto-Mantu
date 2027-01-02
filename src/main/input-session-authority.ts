@@ -52,6 +52,7 @@ export class InputSessionAuthority {
   #onRevoked?: (owner: TrustedInputOwner, lease: InputSessionLease, reason: InputSessionStopReason) => void
   #onHardStop?: (reason: InputSessionStopReason) => void
   #onMeetingReserved?: () => void
+  #onMeetingReleased?: () => void
   #onMeetingPhaseChanged?: (next: MeetingPhaseSnapshot, prev: MeetingPhaseSnapshot) => void
 
   constructor(
@@ -64,6 +65,8 @@ export class InputSessionAuthority {
       onHardStop?: (reason: InputSessionStopReason) => void
       /** After an accepted meeting reservation; an interactive lease was already revoked synchronously. */
       onMeetingReserved?: () => void
+      /** The reservation ended: a stop, a hard stop or shutdown. One meeting replacing another is not an end. */
+      onMeetingReleased?: () => void
       /** Synchronous. A throw never rolls the phase back. */
       onMeetingPhaseChanged?: (next: MeetingPhaseSnapshot, prev: MeetingPhaseSnapshot) => void
     } = {}
@@ -73,6 +76,7 @@ export class InputSessionAuthority {
     this.#onRevoked = options.onRevoked
     this.#onHardStop = options.onHardStop
     this.#onMeetingReserved = options.onMeetingReserved
+    this.#onMeetingReleased = options.onMeetingReleased
     this.#onMeetingPhaseChanged = options.onMeetingPhaseChanged
   }
 
@@ -135,10 +139,13 @@ export class InputSessionAuthority {
     return !!current && current.captureState === 'pending' && this.#owns(current.owner, owner)
   }
 
-  /** Permission checks are read-only and accept only a request already claimed by main. */
+  /**
+   * Permission checks are read-only and accept only a request already claimed by main, for as long as that
+   * capture is live: Chromium asks them for the device names too.
+   */
   hasPermissionCheckOwner(owner: TrustedInputOwner): boolean {
     const current = this.#active
-    return !!current && current.captureState === 'permission-authorized' && this.#owns(current.owner, owner)
+    return !!current && current.captureState !== 'pending' && this.#owns(current.owner, owner)
   }
 
   /** Confirm the exact permission-authorized lease after renderer getUserMedia resolves. */
@@ -215,10 +222,7 @@ export class InputSessionAuthority {
     return true
   }
 
-  releaseMeeting(
-    startedAt: number | null,
-    options?: { reason?: InputSessionStopReason; hardStop?: boolean }
-  ): boolean {
+  releaseMeeting(startedAt: number | null, options?: { reason?: InputSessionStopReason; hardStop?: boolean }): boolean {
     if (!this.hasMeetingReservation || this.#meetingStartedAt !== startedAt) return false
     if (options?.hardStop) {
       this.#commit({
@@ -405,6 +409,12 @@ export class InputSessionAuthority {
       this.#onMeetingPhaseChanged?.(after, prev)
     } catch {
       /* the phase stands even if an observer fails */
+    }
+    if (!isMeetingActivePhase(prev.phase) || isMeetingActivePhase(after.phase)) return
+    try {
+      this.#onMeetingReleased?.()
+    } catch {
+      /* the release stands even if an observer fails */
     }
   }
 }

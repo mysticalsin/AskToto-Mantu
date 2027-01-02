@@ -9,7 +9,8 @@ const mine: CaptureItem = {
   by: 'you',
   source: 'local'
 }
-const undated: CaptureItem = { ...mine, text: "I'll send you the deck tomorrow." }
+const tomorrow: CaptureItem = { ...mine, text: "I'll send you the deck tomorrow." }
+const undated: CaptureItem = { ...mine, text: "I'll send you the deck." }
 const theirs: CaptureItem = { ...mine, text: 'Je vous envoie le fichier ce soir.', by: 'them' }
 const unsaid: CaptureItem = { ...mine, by: null }
 const DASHES = [String.fromCharCode(0x2014), String.fromCharCode(0x2013)]
@@ -58,6 +59,10 @@ describe('agendaLineFor', () => {
 describe('actionItemFor', () => {
   it('owns your own commitment with the label given and takes the date from the line', () => {
     expect(actionItemFor(mine, 'Tony')).toEqual({ text: mine.text, owner: 'Tony', dueText: 'by Friday' })
+  })
+
+  it('takes a spoken day such as tomorrow as the date', () => {
+    expect(actionItemFor(tomorrow, 'Tony').dueText).toBe('tomorrow')
   })
 
   it('leaves the date empty when the line gives none', () => {

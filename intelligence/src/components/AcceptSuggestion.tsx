@@ -32,7 +32,8 @@ export function decisionPayload({ entityKind, entityId, field, expectedValue }: 
  *
  * On success the correction-engine's markBrainChanged bump reaches this view on the next
  * useDashboardData revision poll (~2s) — no local data mutation here; the field simply drops out of
- * `field_state` once the reload lands, and this button disappears with it.
+ * `field_state` once the reload lands, and this button disappears with it. Until then it stays pending: a second
+ * click would be refused, and say "failed" about a value that was taken.
  */
 export function AcceptSuggestion(props: Props) {
   const [status, setStatus] = useState<'idle' | 'pending' | 'error'>('idle')
@@ -42,7 +43,7 @@ export function AcceptSuggestion(props: Props) {
     setStatus('pending')
     try {
       const r = await window.intelligence.fieldDecision(decisionPayload(props, decision))
-      setStatus(r.ok ? 'idle' : 'error')
+      if (!r.ok) setStatus('error')
     } catch {
       setStatus('error')
     }
@@ -56,7 +57,7 @@ export function AcceptSuggestion(props: Props) {
         title="Extracted from a meeting, not yet reviewed — accept to confirm it."
         className={[
           'rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5',
-          'text-[9px] font-semibold uppercase tracking-wide text-emerald-300',
+          'text-xs font-semibold uppercase tracking-wide text-emerald-300',
           'transition-colors hover:bg-emerald-500/20 disabled:opacity-40'
         ].join(' ')}
       >
@@ -68,13 +69,13 @@ export function AcceptSuggestion(props: Props) {
         title="Not right? Dismiss it. It will not be suggested again for this field."
         className={[
           'rounded-full border border-white/15 bg-white/5 px-1.5 py-0.5',
-          'text-[9px] font-semibold uppercase tracking-wide text-slate-300',
+          'text-xs font-semibold uppercase tracking-wide text-slate-300',
           'transition-colors hover:bg-white/10 disabled:opacity-40'
         ].join(' ')}
       >
         Dismiss
       </button>
-      {status === 'error' && <span className="text-[9px] text-rose-300">failed</span>}
+      {status === 'error' && <span className="text-xs text-rose-300">failed</span>}
     </span>
   )
 }

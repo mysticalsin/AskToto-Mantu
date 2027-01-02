@@ -8,6 +8,7 @@ import { _electron as electron } from 'playwright'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { appWindow } from './lib/app-window.mjs'
 
 const root = resolve(process.cwd())
 const fixture = join(root, 'resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/test_wavs/en.wav')
@@ -21,7 +22,6 @@ if (!existsSync(fixture)) throw new Error(`Missing bundled audio fixture: ${fixt
 
 const userData = mkdtempSync(join(tmpdir(), 'asktoto-import-smoke-'))
 const meetingsFolder = join(userData, 'meetings')
-const FIRST_WINDOW_TIMEOUT_MS = 30_000
 const CONTROL_TIMEOUT_MS = 5_000
 // Electron does not honor --user-data-dir for app.getPath('userData'); the app's real isolation hook is
 // the ASKTOTO_USERDATA env var (src/main/index.ts), so isolate the smoke test's profile through that
@@ -105,14 +105,6 @@ async function reportLaunchFailure() {
   console.error(`[smoke-import] isolated userData: ${userData}`)
 }
 
-async function waitForFirstWindow() {
-  return withTimeout(
-    app.firstWindow({ timeout: FIRST_WINDOW_TIMEOUT_MS }),
-    FIRST_WINDOW_TIMEOUT_MS,
-    `Playwright did not expose an Electron window within ${FIRST_WINDOW_TIMEOUT_MS}ms.`
-  )
-}
-
 async function closeSmokeApp() {
   await withTimeout(
     app?.evaluate(({ app: electronApp }) => electronApp.exit(0)).catch(() => {}),
@@ -136,9 +128,8 @@ try {
   app.on('window', watchPage)
   let page
   try {
-    page = await waitForFirstWindow()
+    page = await appWindow(app)
     watchPage(page)
-    await page.waitForFunction(() => !!window.toto, undefined, { timeout: 30_000 })
   } catch (error) {
     await reportLaunchFailure()
     throw error

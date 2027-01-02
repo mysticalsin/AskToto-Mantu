@@ -7,7 +7,7 @@ export function StepBadge({ n, done }: { n: number; done?: boolean }): JSX.Eleme
         'flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
         done
           ? 'bg-[var(--cl-success)]/20 text-[color:var(--cl-success)]'
-          : 'bg-[var(--cl-primary-soft)] text-[color:var(--cl-primary)]'
+          : 'bg-[var(--cl-primary-soft)] text-[color:var(--color-accent-text)]'
       ].join(' ')}
     >
       {done ? <CircleCheck size={14} /> : n}

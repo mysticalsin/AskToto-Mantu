@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
+import { renameWhenFree } from '../infra/storage/durable-write'
 import { memoryAccess } from './memory-access'
 
 /**
@@ -25,7 +26,10 @@ type FenceFile = z.infer<typeof FenceFileSchema>
 export interface ErasureFence {
   /** Resolves once the fence file has been read. Async recovery entry points await it before they ask. */
   readonly ready: Promise<void>
-  /** Records (memory first, then the file) that this partition was erased at `erasedAt`. False if the file write failed. */
+  /**
+   * Records (memory first, then the file) that this partition was erased at `erasedAt`. False if the file write
+   * failed: nothing is erased then, so nothing stays fenced in memory either.
+   */
   record(partitionId: string, receiptId: string, erasedAt: number): Promise<boolean>
   erasedAt(partitionId: string): number | null
 }
@@ -61,14 +65,16 @@ export function createErasureFence(file: string): ErasureFence {
     erasedAt: (partitionId) => state.fences[partitionId]?.erasedAt ?? null,
     async record(partitionId, receiptId, erasedAt) {
       await ready
+      const before = state
       merge(partitionId, receiptId, erasedAt)
       try {
         await mkdir(dirname(file), { recursive: true, mode: 0o700 })
         const tmp = `${file}.tmp`
         await writeFile(tmp, `${JSON.stringify(state)}\n`, { mode: 0o600 })
-        await rename(tmp, file)
+        await renameWhenFree(tmp, file)
         return true
       } catch {
+        state = before
         return false
       }
     }

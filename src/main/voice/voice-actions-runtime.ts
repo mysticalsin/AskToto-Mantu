@@ -1,9 +1,9 @@
 /**
  * Voice actions runtime (V02): the wiring between the voice session and the rest of main.
  *
- * index.ts builds one of these and calls five hooks (refresh, onHardStop, onMeetingReserved, onSpeechFinished,
- * onRendererReset) plus registerIpc and bindWebContents. Everything stays here so index.ts grows by a handful of
- * lines. This module never opens a microphone: it only mints main's own hardware activation and tells the
+ * index.ts builds one of these and calls six hooks (refresh, onHardStop, onMeetingReserved, onMeetingReleased,
+ * onSpeechFinished, onRendererReset) plus registerIpc and bindWebContents. Everything stays here so index.ts grows by
+ * a handful of lines. This module never opens a microphone: it only mints main's own hardware activation and tells the
  * renderer which turn to capture; the renderer then goes through the ordinary lease path with its own purpose.
  */
 import { randomUUID } from 'node:crypto'
@@ -71,6 +71,8 @@ export interface VoiceActionsRuntimeDeps {
   /** The stored settings; `voiceActions` has the managed policy already overlaid by the store. */
   getSettings(): { voiceActions?: VoiceActionsSettings; uiSounds?: boolean }
   requireAuth(): boolean
+  /** The account context the main window's microphone checks compare against, read when the slot is taken. */
+  currentContext(): { authSessionGeneration: number; contextRevision: number }
   authority: Pick<InputSessionAuthority, 'activeLease' | 'hasMeetingReservation' | 'hardStop'> &
     Partial<Pick<InputSessionAuthority, 'preemptAmbientProbe' | 'start' | 'stop'>>
   activation: Pick<CommandMicActivationAuthority, 'mintFromHardware' | 'revokeHardware'>
@@ -154,6 +156,8 @@ export interface VoiceActionsRuntime {
   dictationActive(): boolean
   onHardStop(reason: InputSessionStopReason): void
   onMeetingReserved(): void
+  /** The meeting reservation ended. */
+  onMeetingReleased(): void
   onSpeechFinished(sessionId: string, result: CommandSpeechResult): void
   /**
    * Recognized text from the command capture. True means a voice turn owns it (it was handed to the action pipeline,
@@ -300,11 +304,11 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     })
   let micSlot: StandaloneMicSlot | null = null
   let slotOp = false
-  const holdMicSlot = (previous: StandaloneMicSlot | null = null): void => {
+  const holdMicSlot = (): void => {
     if (!capture || slotOp) return
     slotOp = true
     try {
-      const next = holdStandaloneMicSlot(deps.authority, previous)
+      const next = holdStandaloneMicSlot(deps.authority, deps.currentContext())
       if (next) micSlot = next
     } finally {
       slotOp = false
@@ -320,9 +324,8 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   const restoreMicSlot = (): void => {
     if (!micSlot || slotOp) return
     if (deps.authority.activeLease?.sessionId === micSlot.sessionId) return
-    const previous = micSlot
     micSlot = null
-    holdMicSlot(previous)
+    holdMicSlot()
   }
   const session: VoiceSession = new VoiceSession({
     settings: () => ({ enabled: effectiveEnabled() }),
@@ -419,6 +422,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     qaIdentity: deps.qaIdentity,
     getSettings: deps.getSettings,
     requireAuth: deps.requireAuth,
+    currentContext: deps.currentContext,
     authority: deps.authority,
     activation: {
       mint: () => {
@@ -553,6 +557,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       session.onMeetingReserved()
       dictation.onMeetingReserved()
     },
+    onMeetingReleased: () => dictation.onMeetingReleased(),
     onSpeechFinished(sessionId, result) {
       const lease = deps.authority.activeLease
       if (isVoiceLease(lease) && lease.sessionId === sessionId) {

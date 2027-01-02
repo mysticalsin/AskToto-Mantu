@@ -58,9 +58,9 @@ Live Listen’s `asr-model://` protocol keeps serving bundled files. If a bundle
 
 ### Intake
 
-- Native dialog: `properties: ['openFile', 'multiSelections']`. Same filters. Same 500 MB cap **per file**. Oversized files are skipped with a clear line; the rest still start.
+- Native dialog: `properties: ['openFile', 'multiSelections']`. Same filters. Same 500 MB cap **per file**. Oversized files, and files that are not audio or video, are skipped with a clear line; the rest still start.
 - Drop: Recall’s import surface accepts several files. Preload calls `webUtils.getPathForFile` and immediately exchanges paths for tokens via `import-audio:offer`. The renderer API is `importAudioDrop(File[])` — it never sees a path string.
-- Each accepted file gets its own single-use token. `consumePickedAudio` still re-stats and `sniffMediaFile()`s before the job is created.
+- Each accepted file gets its own single-use token. `consumePickedAudio` still re-stats and `sniffMediaFile()`s before the job is created. The first bytes are read off the main thread, so a cloud file that has to download does not stop the app; a file that cannot be read is said to be unreadable, not the wrong kind.
 
 ### Jobs
 
@@ -84,7 +84,7 @@ Live Listen’s `asr-model://` protocol keeps serving bundled files. If a bundle
 
 Recall, not overlay chrome. One accent, small type, glass cards.
 
-- Button: **Import meetings**. Tooltip says several recordings keep processing in the background.
+- Button: **Import meetings**. Tooltip says several recordings keep processing in the background. It is off from the press until the picked files are started, so a second press starts no second round, and a status line says that the files are being checked.
 - Quiet drop hint. Dragging over the list highlights the same surface (no second page).
 - Queue of every non-cancelled job, including **done** (dismiss to hide). Each row: title, honest progress (`describeImportProgress`), Resume / Cancel / Dismiss as today.
 - Headline: “Importing 3 meetings” / “2 of 3 ready”. Failed rows stay visible with Resume.
@@ -102,3 +102,10 @@ Recall, not overlay chrome. One accent, small type, glass cards.
 - Overlay 58 Hide / Island geometry. Bar orb. Brain 69 leftovers.
 - Packing 1.8.2. Fetching the optional WebGPU large-v3-turbo tier (still Settings / MQA-247).
 - Giving the renderer a general `readPath` API.
+
+## Saved imports that wait
+
+Each row says its own reason. An import your organization's policy holds reads "Import paused by policy". One that
+waits because Métis closed reads "Paused after the app restarted" and "Choose Resume to continue.", like the line above
+the list. When both kinds are there, both lines show. While the policy is active, every waiting row reads
+"Import paused by policy".

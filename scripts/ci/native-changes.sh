@@ -1,23 +1,21 @@
 #!/usr/bin/env bash
-# M2-0525 — decides whether the native-only macOS jobs (isolation-canary's MetisKit swift test and
-# owner-account.sb, build.yml's Native job) must run. The public repository has few concurrent macOS
-# runners, so a TypeScript-only ticket-branch push must not queue them.
+# M2-0525 — decides whether the macOS-only Native (mac-helper) job must run.
+# The public repository has few concurrent macOS runners, so TypeScript/docs/Windows-only changes
+# must not queue a macOS runner for `native/mac-helper/Tests/run-helper-tests.sh`.
 #
-# Prints `native=true|false` and appends it to $GITHUB_OUTPUT. Always `true` except on a push to a ticket
-# branch (any branch other than main, master, m2/integration and release/*) whose diff against the
-# merge-base with origin/m2/integration touches NATIVE_SURFACE. Any doubt (no merge-base, git error) is `true`.
-# Reads GITHUB_EVENT_NAME and GITHUB_REF (both set by Actions).
+# Prints `native=true|false` and appends it to $GITHUB_OUTPUT.
+# - Protected branches (`main`, `master`, `m2/integration`, `release/*`), tags, and `workflow_dispatch`
+#   always emit `native=true`.
+# - `pull_request` diffs against `GITHUB_PR_BASE_SHA` (or merge-base with `origin/${GITHUB_BASE_REF:-main}`).
+# - Feature-branch `push` diffs against merge-base with `origin/main` (fallback `origin/master`,
+#   then `origin/m2/integration`).
+# - Any doubt (missing base commit, git error) fails open and emits `native=true`.
 set -euo pipefail
 
-# Everything the gated jobs read: the native sources, the hermetic sandbox/swift runners and profile
-# (scripts/hermetic/), AGENTS.md (the owner-sandbox positive control), the two workflows that define the
-# gated jobs and this script. A file a gated job newly reads must be added here.
+# Everything `Native (mac-helper)` (`bash native/mac-helper/Tests/run-helper-tests.sh`) reads or
+# depends on. A file that job newly reads must be added here.
 NATIVE_SURFACE=(
-  native/
-  scripts/hermetic/
-  package.json
-  AGENTS.md
-  .github/workflows/isolation-canary.yml
+  native/mac-helper/
   .github/workflows/build.yml
   scripts/ci/native-changes.sh
 )
@@ -28,14 +26,50 @@ emit() {
   exit 0
 }
 
-[ "${GITHUB_EVENT_NAME:-}" = "push" ] || emit true
-case "${GITHUB_REF:-}" in
-  refs/heads/main | refs/heads/master | refs/heads/m2/integration | refs/heads/release/*) emit true ;;
-  refs/heads/*) ;;
-  *) emit true ;;
+resolve_base_for_push() {
+  local ref
+  for ref in refs/remotes/origin/main refs/remotes/origin/master refs/remotes/origin/m2/integration; do
+    if base="$(git merge-base HEAD "$ref" 2>/dev/null)" && [ -n "$base" ]; then
+      printf '%s\n' "$base"
+      return 0
+    fi
+  done
+  return 1
+}
+
+resolve_base_for_pr() {
+  if [ -n "${GITHUB_PR_BASE_SHA:-}" ] && git cat-file -e "${GITHUB_PR_BASE_SHA}^{commit}" 2>/dev/null; then
+    if base="$(git merge-base HEAD "$GITHUB_PR_BASE_SHA" 2>/dev/null)" && [ -n "$base" ]; then
+      printf '%s\n' "$base"
+      return 0
+    fi
+  fi
+  local target="${GITHUB_BASE_REF:-main}"
+  if base="$(git merge-base HEAD "refs/remotes/origin/${target}" 2>/dev/null)" && [ -n "$base" ]; then
+    printf '%s\n' "$base"
+    return 0
+  fi
+  resolve_base_for_push
+}
+
+case "${GITHUB_EVENT_NAME:-}" in
+  pull_request)
+    base="$(resolve_base_for_pr)" || emit true
+    ;;
+  push)
+    case "${GITHUB_REF:-}" in
+      refs/heads/main | refs/heads/master | refs/heads/m2/integration | refs/heads/release/*) emit true ;;
+      refs/heads/*)
+        base="$(resolve_base_for_push)" || emit true
+        ;;
+      *) emit true ;;
+    esac
+    ;;
+  *)
+    emit true
+    ;;
 esac
 
-base="$(git merge-base HEAD refs/remotes/origin/m2/integration 2>/dev/null)" || emit true
 changed="$(git diff --name-only "$base" HEAD -- "${NATIVE_SURFACE[@]}")" || emit true
 if [ -n "$changed" ]; then emit true; fi
 emit false

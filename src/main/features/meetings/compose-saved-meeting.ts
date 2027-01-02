@@ -3,19 +3,20 @@ import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { meetingDurationMinutes } from '@shared/meeting-duration'
 import { recapStatusValidationError } from '@shared/recap-status'
+import { recordingInvite } from '../../recording-invite'
 import { parseRecapMarkdown } from '../../transcripts-recap'
 import { buildMeetingSaveDocument } from './meeting-save-document'
-import { meetingMarksFor } from './meeting-marks-store'
+import { meetingMarksFor, meetingNotesFor } from './meeting-marks-store'
 import { speechRouteFor } from './speech-route-store'
 import { renderMeetingTranscriptAsync } from './meeting-speech'
+import { titleTakenFromSpeech } from './recap-title'
 import { refuseReservedSpeechProse } from './speech-provenance'
 import { participantsFromLines } from './transcript-format'
+import { generatedNotes, micNamed } from './recap-task-owners'
 import { cleanTitle } from './transcript-document-format'
+import { cutText } from './transcript-format'
 
-function mergeInvitedParticipants(
-  lineParticipants: readonly string[],
-  invitedAttendees: readonly string[]
-): string[] {
+function mergeInvitedParticipants(lineParticipants: readonly string[], invitedAttendees: readonly string[]): string[] {
   if (lineParticipants.length === 0 || invitedAttendees.length === 0) return [...lineParticipants]
   const out = [...lineParticipants]
   const existingNames = new Set<string>()
@@ -25,7 +26,11 @@ function mergeInvitedParticipants(
     if (paren?.[1]) existingNames.add(paren[1].trim().toLowerCase())
   }
   for (const raw of invitedAttendees) {
-    const cleaned = raw.replace(/[,[\]\r\n\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+    const oneLine = raw
+      .replace(/[,[\]\r\n\x00-\x1f\u0085\u2028\u2029]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    const cleaned = cutText(oneLine, 80)
     if (!cleaned) continue
     const key = cleaned.toLowerCase()
     if (existingNames.has(key)) continue
@@ -46,7 +51,7 @@ function usableMeetingTitle(raw: string | null | undefined): string {
 export async function composeSavedMeeting(
   settings: Settings,
   m: SaveMeeting,
-  invitedAttendees: readonly string[] = [],
+  invitedAttendees?: readonly string[],
   invitedSubject?: string | null
 ): Promise<{ started: number; title: string; durMin: number; document: string }> {
   const statusError = recapStatusValidationError(m.recap, m.recapStatus)
@@ -60,7 +65,9 @@ export async function composeSavedMeeting(
   const started =
     m.startedAt && Number.isFinite(m.startedAt) && Math.abs(m.startedAt) <= 8.64e15 ? m.startedAt : Date.now()
   const heuristicTitle = usableMeetingTitle(m.title)
-  const outlookTitle = usableMeetingTitle(invitedSubject)
+  // Only the invite this very recording was booked as: an import or a pulled transcript has none.
+  const invite = recordingInvite(m.startedAt)
+  const outlookTitle = usableMeetingTitle(invitedSubject === undefined ? invite?.subject : invitedSubject)
 
   // Main is the single source of truth for the final title: prefer a valid recap "## Title", then
   // the active Outlook invitation subject, then a substantive transcript heuristic, then `${mode} meeting`.
@@ -71,15 +78,19 @@ export async function composeSavedMeeting(
 
   const durMin = meetingDurationMinutes(m)
   const lineParticipants = participantsFromLines(m.lines)
-  const participants = mergeInvitedParticipants(lineParticipants, invitedAttendees)
+  const participants = mergeInvitedParticipants(lineParticipants, invitedAttendees ?? invite?.attendees ?? [])
 
   // Enterprise-live SUMMARY_ONLY: omit fresh Full transcript section. Never rewrite/delete older files.
   const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))
   const transcript = summaryOnly ? '' : await renderMeetingTranscriptAsync(m.lines)
 
+  const notes = m.recapStatus ? generatedNotes(m.recap, micNamed(m.lines, settings.profile?.name)) : null
   const document = buildMeetingSaveDocument({
-    meeting: m,
+    meeting: notes ? { ...m, recap: notes.recap } : m,
+    // A summary-only meeting keeps no transcript, so its voices are never named afterwards.
+    taskLines: summaryOnly ? null : notes?.taskLines,
     title,
+    titleFromSpeech: !recapParsed?.title24 && !outlookTitle && titleTakenFromSpeech(title, m.mode, m.lines),
     mode: cleanTitle(m.mode),
     started,
     durationMin: durMin,
@@ -88,7 +99,9 @@ export async function composeSavedMeeting(
     summaryOnly,
     transcript,
     speechRoute: speechRouteFor(started),
-    marks: meetingMarksFor(started)
+    calendarEvent: invite?.event?.id,
+    marks: meetingMarksFor(started),
+    notes: meetingNotesFor(started)
   })
   return { started, title, durMin, document }
 }

@@ -5,8 +5,11 @@
  * fetch reviewed files into userData/asr-models when its local resources have
  * not yet been provisioned.
  */
-import { app, net } from 'electron'
-import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync } from 'node:fs'
+import { app } from 'electron'
+import { appFetch, appRequest } from './net/app-request'
+import { createSystemProxyFetch } from './features/components/speech-pack/system-proxy-fetch'
+import { closeSync, existsSync, mkdirSync, openSync, readSync, rmSync, statSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   BUNDLE_GOT_LOGIN_HTML,
@@ -41,6 +44,8 @@ import {
   resolveSelectedSpeechPack,
   userDataSpeechPackRoot
 } from './asr-lean-pack'
+import { renameWhenFree } from './infra/storage/durable-write'
+import { forgetKnownFiles, knownFile, statLater } from './infra/storage/known-files'
 
 // The Windows archive extractor is no longer used by the pinned per-file download; it stays reachable for a future
 // archive-pinned Parakeet mirror (see PARAKEET_ARCHIVE_PIN) until the owner decides to delete it.
@@ -75,11 +80,14 @@ export const WHISPER_FLOOR_REQUIRED_FILES = [
 
 const MAX_REDIRECTS = 8
 
+/** Not `net.fetch`: the pinned downloader follows redirects itself, and `net.fetch` throws when asked not to. */
+const systemProxyFetch = createSystemProxyFetch({ request: appRequest })
+
 /** Follow https hops. Access 302 HTML is never a bundle. */
 export async function fetchBundleResponse(
   url: string,
   signal: AbortSignal,
-  fetchImpl: typeof net.fetch = net.fetch
+  fetchImpl: typeof appFetch = appFetch
 ): Promise<Response> {
   let current = url
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -198,13 +206,35 @@ export function filePresent(path: string): boolean {
   }
 }
 
+/** filePresent without holding the main process. Rejects while the disk cannot tell. */
+async function filePresentLater(path: string): Promise<boolean> {
+  const st = await statLater(path)
+  if (st === null || st.size <= 0) return false
+  const file = await open(path, 'r')
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(512), 0, 512, 0)
+    return !looksLikeHtmlBytes(buffer.subarray(0, bytesRead))
+  } finally {
+    await file.close()
+  }
+}
+
+/** An installed app asks this for every imported window and spoken command: remembered, looked at in the background. */
+const modelFilePresent = (path: string): boolean =>
+  knownFile(
+    'speech model file',
+    path,
+    () => filePresent(path),
+    () => filePresentLater(path)
+  )
+
 async function parakeetFilesReadyForProfile(
   dir: string,
   profile: Awaited<ReturnType<typeof speechPackBuildProfile>>
 ): Promise<boolean> {
   if (profile.profile === null) return false
   if (profile.profile === 'lean') return (await resolveSelectedSpeechPack('parakeet')).readiness?.status === 'ready'
-  return PARAKEET_REQUIRED_FILES.every((name) => filePresent(join(dir, name)))
+  return PARAKEET_REQUIRED_FILES.every((name) => modelFilePresent(join(dir, name)))
 }
 
 export async function parakeetFilesReady(dir: string): Promise<boolean> {
@@ -418,6 +448,7 @@ async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promis
   if (await parakeetFilesReady(destDir)) return
   if (testHooks?.fetchParakeet) {
     await testHooks.fetchParakeet(destDir, onProgress)
+    forgetKnownFiles(destDir)
     if (!(await parakeetFilesReady(destDir))) throw new Error(ASR_ASSETS_MISSING)
     return
   }
@@ -433,15 +464,17 @@ async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promis
       component: PARAKEET_TDT_V3_INT8,
       destRoot: stagingRoot,
       only: [...PARAKEET_REQUIRED_FILES],
-      fetchImpl: net.fetch as typeof fetch,
+      fetchImpl: systemProxyFetch,
       onProgress: (fraction) =>
         publish({ status: 'downloading', progress: fraction * 0.95, label: 'Getting transcription files…' }, onProgress)
     })
+    forgetKnownFiles(stagingRoot)
     if (!(await parakeetFilesReady(stagingRoot))) throw new Error(ASR_ASSETS_MISSING)
     // Only replace the incomplete fallback after the complete verified staged model passes the same
     // readiness predicate as the live engine.
     rmSync(destDir, { recursive: true, force: true })
-    renameSync(stagingRoot, destDir)
+    await renameWhenFree(stagingRoot, destDir)
+    forgetKnownFiles(destDir)
   } finally {
     rmSync(stagingRoot, { recursive: true, force: true })
   }
@@ -462,7 +495,7 @@ async function fetchWhisperFloorToUserData(onProgress?: AsrProgressReporter): Pr
     component: WHISPER_BASE_Q8,
     destRoot,
     only: WHISPER_FLOOR_REQUIRED_FILES.map((rel) => `${WHISPER_FLOOR_ID}/${rel}`),
-    fetchImpl: net.fetch as typeof fetch,
+    fetchImpl: systemProxyFetch,
     onProgress: (fraction) =>
       publish({ status: 'downloading', progress: fraction, label: 'Getting transcription files…' }, onProgress)
   })

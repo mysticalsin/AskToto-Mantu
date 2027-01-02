@@ -40,6 +40,7 @@ export function reviewSpeakerLabel(lines: readonly TranscriptLine[]): string {
 
   for (const line of lines) {
     if (line.provisional || !line.text.trim()) continue
+    if (line.speaker === 'unknown' && line.name === 'Note') continue // the app's own note, not a person
     totalSpeechLines += 1
     if (isSpeakerSeparationNotice(line.name)) {
       if (line.name?.trim() === SPEAKER_SEPARATION_UNAVAILABLE) separationUnavailable = true

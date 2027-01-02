@@ -114,7 +114,7 @@ describe('IndicatorGallery (V7)', () => {
     expect(html).toContain('Formatting style')
     expect(html).toContain('Email sign-off')
     expect(html).toContain('Transform highlighted text')
-    expect(html).toContain('Recover interrupted clips')
+    expect(html).not.toContain('Recover interrupted clips')
     expect(html).toContain('Voice insights')
     expect(html).toContain('Smart links')
     expect(html).toContain('Voice snippets')

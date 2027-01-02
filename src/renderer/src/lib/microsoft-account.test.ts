@@ -19,9 +19,11 @@ describe('microsoftAccountFromStatus', () => {
   })
 
   it('hides the account when Microsoft sign-in is not set up and nobody is signed in', () => {
-    expect(
-      microsoftAccountFromStatus({ configured: false, signedIn: false, enforced: false })
-    ).toMatchObject({ visible: false, signedIn: false, email: '' })
+    expect(microsoftAccountFromStatus({ configured: false, signedIn: false, enforced: false })).toMatchObject({
+      visible: false,
+      signedIn: false,
+      email: ''
+    })
   })
 
   it('shows one snapshot for a configured, enforced, or already signed-in seat', () => {
@@ -118,8 +120,8 @@ describe('microsoftSignInErrorLine', () => {
     expect(microsoftSignInErrorLine('', undefined)).toBe('Sign-in failed.')
   })
 
-  it('names Settings → Calendar for a device that is not configured, not a new account tab', () => {
-    expect(MICROSOFT_SIGN_IN_NOT_CONFIGURED).toContain('Settings → Calendar')
+  it('names Settings → Meetings for a device that is not configured, not a new account tab', () => {
+    expect(MICROSOFT_SIGN_IN_NOT_CONFIGURED).toContain('Settings → Meetings')
     expect(MICROSOFT_SIGN_IN_NOT_CONFIGURED).not.toContain('Settings → Account')
   })
 })

@@ -16,13 +16,16 @@
 // Windows ACL probes shell out to powershell / icacls. Off win32 the policy file still has to be
 // root-owned and not group- or world-writable before it is trusted.
 
-import { execFile, execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
-import { constants as fsConstants, lstat, open, type FileHandle } from 'node:fs/promises'
+import { constants as fsConstants, lstat, open, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
-import { system32Path } from './windows-system-root'
+import { devEnv } from './dev-env'
+import { programDataPath, system32Path, systemToolEnv } from './windows-system-root'
 // Via logger.ts, never `electron-log` directly — see the note on the same import in updater.ts.
 import { mainLog as log } from './logger'
+import { policyText } from './policy-text'
 
 // Invoke Windows system tools by an absolute path from the validated Windows directory, never a bare
 // name and never a raw SystemRoot. CreateProcess searches the current working directory first, so a
@@ -33,13 +36,15 @@ import { mainLog as log } from './logger'
  *  no main-process module spells a bare 'powershell.exe'. */
 export const WINDOWS_POWERSHELL = system32Path('WindowsPowerShell\\v1.0\\powershell.exe')
 const ICACLS = system32Path('icacls.exe')
+const ACL_PROBE_ENV = systemToolEnv()
+const PROGRAM_DATA = programDataPath()
 
 /** Single source of truth for the machine-wide org-policy managed-config path (was duplicated across
- *  store.ts / auth.ts / transcripts.ts). */
+ *  store.ts / auth.ts / transcripts.ts). On Windows only a development run follows the ProgramData variable: a person
+ *  can set it, and an installed app would then look past the company's file. */
 export function adminManagedConfigPath(): string {
   if (process.platform === 'darwin') return '/Library/Application Support/Métis/managed-config.json'
-  if (process.platform === 'win32')
-    return join(process.env.ProgramData || 'C:\\ProgramData', 'Métis', 'managed-config.json')
+  if (process.platform === 'win32') return join(devEnv('ProgramData') || PROGRAM_DATA, 'Métis', 'managed-config.json')
   return '/etc/asktoto/managed-config.json'
 }
 
@@ -75,7 +80,8 @@ function isAdminWriteSid(sid: string): boolean {
 // write-EA/attrs, delete, write-DAC, write-owner, generic-write, generic-all).
 const WRITE_MASK = 0x2 | 0x4 | 0x10 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x10000000 | 0x40000000
 
-export type AclProbe = { owner: string; aces: { sid: string; rights: number; type: string }[] }
+/** `sha256` is of the content that the permissions belong to: of a file up to MAX_TRUSTED_ADMIN_MANAGED_BYTES. */
+export type AclProbe = { owner: string; aces: { sid: string; rights: number; type: string }[]; sha256?: string }
 
 /** Pure trust decision over a probed ACL: the file is admin-authored iff it is owned by a well-known
  *  admin/SYSTEM principal AND no broad non-admin principal holds a write ACE. Exported for unit tests. */
@@ -88,6 +94,11 @@ export function evaluateAclTrust(acl: AclProbe): boolean {
   return ownerOk && !hasUntrustedWrite
 }
 
+/** What administrators wrote into the file: the hash of it, or null when somebody else may have written it. A reader
+ *  compares it with the bytes it holds itself, so an answer about another file at the same path proves nothing. */
+const adminContent = (acl: AclProbe | null): string | null => (acl && evaluateAclTrust(acl) && acl.sha256) || null
+const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
+
 /**
  * Exported ONLY so a test can assert the probe resolves a real owner SID (MQA-008). Every live ACL test
  * before it asserted the reject direction, which a probe that returns `owner: ''` for every file passes
@@ -98,36 +109,39 @@ export function readAclForTest(path: string): AclProbe | null {
   return readAcl(path)
 }
 
-/** Path bytes enter through stdin so no Windows path can become PowerShell source text. */
+const MAX_TRUSTED_ADMIN_MANAGED_BYTES = 1_048_576
+/** What the probe prints instead of an ACL when AppLocker or WDAC restricts PowerShell. */
+const CONSTRAINED_LANGUAGE_MARKER = 'METIS_ACL_CONSTRAINED_LANGUAGE'
+
+/** The path comes in a variable, so no Windows path can become PowerShell source text. The first line names a restricted
+ *  shell before the .NET calls below fail there without saying why. The permissions and the content of a file come from
+ *  one open file, so they belong together whatever the path leads to a moment later. Principals are asked for as SIDs,
+ *  never by name: Windows does not turn every name back into a SID (that of ALL APPLICATION PACKAGES, which every
+ *  program under Program Files carries, for one). No cmdlet: it would load a module. */
 const ACL_PROBE_SCRIPT = `
-$ErrorActionPreference='Stop'
-$env:PSModulePath=$PSHOME+'\\Modules'
-Import-Module ($PSHOME+'\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
-$inputBytes = New-Object System.IO.MemoryStream
-[Console]::OpenStandardInput().CopyTo($inputBytes)
-$path = [Text.Encoding]::UTF8.GetString($inputBytes.ToArray())
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { '${CONSTRAINED_LANGUAGE_MARKER}'; exit }
+$ErrorActionPreference = 'Stop'
+$path = $env:METIS_ACL_PATH
+$sid = [Security.Principal.SecurityIdentifier]
+$hash = ''
 try {
-  $a = Get-Acl -LiteralPath $path
-  function SidOf($ref){ try { return $ref.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { return $ref.Value } }
-  # MQA-008: the owner MUST come from GetOwner(), not from the .Owner property. FileSecurity.Owner is a
-  # System.String (e.g. "BUILTIN\\Administrators"), not an IdentityReference — so SidOf() threw on
-  # .Translate(), fell back to .Value on a String (null), and every managed-config file on win32 was
-  # judged untrusted. Silent effect: requireAuth, allowedProviders, lockedKeys and disableAutoUpdate
-  # were NEVER enforced from a machine policy, while IT saw only a single "not admin-owned" warning.
-  # ACE identities are genuine NTAccount objects, so SidOf stays correct for them.
-  $ownerSid = ''
-  try { $ownerSid = $a.GetOwner([System.Security.Principal.SecurityIdentifier]).Value } catch {
-    try { $ownerSid = (New-Object System.Security.Principal.NTAccount($a.Owner)).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { $ownerSid = '' }
+  if ([IO.Directory]::Exists($path)) { $acl = [IO.Directory]::GetAccessControl($path, 'Access, Owner') }
+  else {
+    $file = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
+    $acl = $file.GetAccessControl()
+    if ($file.Length -le ${MAX_TRUSTED_ADMIN_MANAGED_BYTES}) {
+      $hash = [BitConverter]::ToString([Security.Cryptography.SHA256CryptoServiceProvider]::new().ComputeHash($file))
+    }
   }
-  $out = [ordered]@{ owner = $ownerSid; aces = @() }
-  foreach($ace in $a.Access){
-    $out.aces += [ordered]@{ sid = (SidOf $ace.IdentityReference); rights = [int]$ace.FileSystemRights.value__; type = $ace.AccessControlType.ToString() }
+  $aces = foreach ($ace in $acl.GetAccessRules($true, $true, $sid)) {
+    '{"sid":"' + $ace.IdentityReference.Value + '","rights":' + [int]$ace.FileSystemRights + ',"type":"' + $ace.AccessControlType + '"}'
   }
-  $out | ConvertTo-Json -Compress -Depth 5
+  '{"owner":"' + $acl.GetOwner($sid).Value + '","aces":[' + ($aces -join ',') + '],"sha256":"' + $hash.Replace('-', '').ToLowerInvariant() + '"}'
 } catch { '' }`
 
-/** The executable and module path are pinned to the same Windows PowerShell installation. */
-export function aclProbeCommand(path: string): { command: string; args: string[]; input: Buffer } {
+type AclProbeCommand = { command: string; args: string[]; env: Record<string, string> }
+/** The PowerShell that belongs to Windows, and none of the person's variables reach it. */
+export function aclProbeCommand(path: string): AclProbeCommand {
   return {
     command: WINDOWS_POWERSHELL,
     args: [
@@ -136,7 +150,7 @@ export function aclProbeCommand(path: string): { command: string; args: string[]
       '-EncodedCommand',
       Buffer.from(ACL_PROBE_SCRIPT, 'utf16le').toString('base64')
     ],
-    input: Buffer.from(path, 'utf8')
+    env: { ...ACL_PROBE_ENV, METIS_ACL_PATH: path }
   }
 }
 
@@ -147,8 +161,7 @@ export function parseAclOutput(output: string): AclProbe | null {
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
     const record = parsed as Record<string, unknown>
     if (typeof record.owner !== 'string' || !/^S-1-\d+(-\d+)+$/.test(record.owner)) return null
-    // ConvertTo-Json can emit one ACE as a bare object. Normalize before checking every field.
-    const entries = Array.isArray(record.aces) ? record.aces : record.aces ? [record.aces] : []
+    const entries: unknown[] = Array.isArray(record.aces) ? record.aces : []
     if (entries.length === 0) return null
     const aces: AclProbe['aces'] = []
     for (const entry of entries) {
@@ -164,23 +177,41 @@ export function parseAclOutput(output: string): AclProbe | null {
         return null
       aces.push({ sid: ace.sid, rights: ace.rights, type: ace.type })
     }
-    return { owner: record.owner, aces }
+    const content =
+      typeof record.sha256 === 'string' && /^[0-9a-f]{64}$/.test(record.sha256) ? record.sha256 : undefined
+    return { owner: record.owner, aces, ...(content && { sha256: content }) }
   } catch {
     return null
   }
+}
+
+let warnedUntrusted = false
+
+/** Still fails closed. Reading SIDs needs .NET calls that this mode refuses, and matching account names
+ *  instead would change the trust decision, so the cause is logged once and the file stays untrusted. */
+function parseProbeOutput(output: string): AclProbe | null {
+  if (output.trim() !== CONSTRAINED_LANGUAGE_MARKER) return parseAclOutput(output)
+  if (!warnedUntrusted) {
+    warnedUntrusted = true // replaces the ownership warning, which would blame the wrong thing
+    log.warn(
+      '[win-security] cannot read file permissions: Windows PowerShell runs in Constrained Language Mode ' +
+        '(AppLocker or WDAC). The machine managed-config is ignored and permission-checked files are untrusted.'
+    )
+  }
+  return null
 }
 
 function readAcl(path: string): AclProbe | null {
   const spec = aclProbeCommand(path)
   try {
     const output = execFileSync(spec.command, spec.args, {
-      input: spec.input,
+      env: spec.env,
       encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 8000,
       windowsHide: true
     })
-    return parseAclOutput(output)
+    return parseProbeOutput(output)
   } catch {
     return null
   }
@@ -189,19 +220,24 @@ function readAcl(path: string): AclProbe | null {
 /** Upper bound for one async ACL probe; a wedged PowerShell is killed and the path is untrusted. */
 const ACL_ASYNC_TIMEOUT_MS = 8000
 
-/** Same probe as `readAcl`, but through the async `execFile`: the Electron main thread is never blocked. */
-function readAclAsync(path: string): Promise<AclProbe | null> {
-  const spec = aclProbeCommand(path)
+// A cold PowerShell behind an antivirus scan can need more than the synchronous probe waits. Nothing is frozen by
+// waiting longer in the background.
+const ACL_BACKGROUND_TIMEOUT_MS = 20_000
+
+/** Same probe as `readAcl`, but the Electron main thread is never blocked. PowerShell gets no input: it would wait for
+ *  the end of it, and a main process that is still loading cannot send that. */
+function readAclAsync(path: string, timeout = ACL_ASYNC_TIMEOUT_MS): Promise<AclProbe | null> {
+  const { command, args, env } = aclProbeCommand(path)
   return new Promise((resolve) => {
     try {
-      const child = execFile(
-        spec.command,
-        spec.args,
-        { encoding: 'utf8', timeout: ACL_ASYNC_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024 },
-        (err, stdout) => resolve(err ? null : parseAclOutput(String(stdout)))
-      )
-      child.stdin?.on('error', () => undefined)
-      child.stdin?.end(spec.input)
+      const signal = AbortSignal.timeout(timeout)
+      const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'ignore'], signal, windowsHide: true })
+      let output = ''
+      child.on('error', () => resolve(null)) // also at the time limit, even when PowerShell does not end
+      child.on('close', (code) => resolve(code === 0 ? parseProbeOutput(output) : null))
+      // The signal ends with PowerShell. If something else still holds its output open, 'close' would never come.
+      child.on('exit', () => setTimeout(() => resolve(null), timeout).unref())
+      child.stdout?.setEncoding('utf8').on('data', (text: string) => (output += text)) // none when it cannot start
     } catch {
       resolve(null)
     }
@@ -235,57 +271,201 @@ export async function isPathAdminOnlyWritableAsync(path: string): Promise<boolea
 // them before any privileged IPC handler body runs, and store.ts's allowlist read hangs off a 6 s
 // background tick — seconds of frozen main process per user action, on every IT-managed Windows install.
 //
-// So the memo is keyed on the file's KERNEL-assigned identity (dev + inode) as well as its content
-// metadata, and expires after ACL_VERDICT_TTL_MS:
-//   • dev+ino are handed out by the filesystem, never chosen by the file's creator — a delete-and-replace
+// So the memo is keyed on the file's KERNEL-assigned identity (dev + inode), its content metadata and its
+// change time, and its age is bounded:
+//   • dev+ino are handed out by the filesystem, never chosen by the file's creator: a delete-and-replace
 //     (the only swap a non-elevated user can perform, since editing a DACL in place needs WRITE_DAC on a
-//     file they do not own) lands a different inode and re-probes at once, forged mtime/size or not.
-//   • the TTL bounds the one case that key can't see — a PRIVILEGED in-place DACL edit, i.e. IT running
-//     icacls to harden or loosen the policy — to a few seconds of staleness instead of forever.
-const ACL_VERDICT_TTL_MS = 5_000
+//     file they do not own) lands a different inode and re-probes at once, synchronously, forged
+//     mtime/size or not. So does the first read of any file.
+//   • ctime moves when permissions are edited in place (IT running icacls to harden or loosen the policy),
+//     so that re-probes at once too. It can be set by whoever may write the file's attributes, so it only
+//     adds to the inode check above.
+//   • the age bound is the backstop for a change the identity misses. A verdict ACL_REFRESH_AFTER_MS old
+//     is still answered at once and re-probed in the background, one probe at a time. A background answer
+//     never overturns a judgement: a probe that would grant trust to a file judged untrusted drops the memo
+//     so the next read decides synchronously, and so does a failed probe over a trusted verdict. A failed
+//     probe over an untrusted one keeps it for another period, so a PC where the probe never works does not
+//     stall on every retry. A verdict ACL_VERDICT_MAX_AGE_MS old is never served.
+//   • a file whose synchronous probe did not answer is unread, not judged. It stays untrusted, the log says
+//     that the policy is not applied yet, and one longer probe starts off the main thread at once. That
+//     answer may grant trust, under the same identity check, which includes the change time and so is
+//     no looser than the one a synchronous read makes after its probe. A second synchronous probe would
+//     only hold the window again.
+// Both ages are long because every probe starts a PowerShell process: refreshing every few seconds is
+// itself a constant load on a weak PC. The maximum leaves room for the refresh to land before a read would
+// have to wait for one.
+const ACL_REFRESH_AFTER_MS = 60_000
+const ACL_VERDICT_MAX_AGE_MS = 180_000
 
-type AclMemo = { path: string; dev: number; ino: number; mtimeMs: number; size: number; trusted: boolean; at: number }
+type AclMemo = {
+  path: string
+  dev: number
+  ino: number
+  mtimeMs: number
+  ctimeMs: number
+  size: number
+  /** adminContent of the last answer. */
+  trusted: string | null
+  at: number
+  /** When a question about it last stayed without an answer. */
+  askedAt?: number
+  /** No probe of this identity has answered yet. */
+  unread: boolean
+}
+const POLICY_APPLIED_NOW = '[win-security] the file permissions are read: company policy is applied now.'
 // One slot: production probes exactly one path (adminManagedConfigPath()); a second path just evicts it.
 let aclMemo: AclMemo | null = null
+// Background probes by file identity, so a burst of reads starts only one.
+const aclRefreshing = new Map<string, Promise<void>>()
 
 /** Test-only: drop the ACL verdict memo between cases that recreate the policy file or fake the clock. */
 export function resetAclMemoForTests(): void {
   aclMemo = null
+  refusingSince = null
+  aclRefreshing.clear()
+  warnedUntrusted = false
 }
 
-/** Trust verdict for the file `st` describes. `st` must be the caller's OWN stat/fstat of the file it is
- *  about to act on, so a memo can never be applied to a different file than the one that was probed. */
-function aclTrusted(path: string, st: Stats): boolean {
-  const now = Date.now()
-  if (
-    aclMemo &&
-    aclMemo.path === path &&
-    aclMemo.dev === st.dev &&
-    aclMemo.ino === st.ino &&
-    aclMemo.mtimeMs === st.mtimeMs &&
-    aclMemo.size === st.size &&
-    // A clock set backwards must not extend a memo indefinitely — treat any negative age as expired.
-    now - aclMemo.at >= 0 &&
-    now - aclMemo.at < ACL_VERDICT_TTL_MS
-  ) {
-    return aclMemo.trusted
+/** Test-only: resolves once every background refresh has finished. */
+export async function settleAclRefreshForTests(): Promise<void> {
+  await Promise.all(aclRefreshing.values())
+}
+
+function memoDescribes(memo: AclMemo, path: string, st: Stats): boolean {
+  return (
+    memo.path === path &&
+    memo.dev === st.dev &&
+    memo.ino === st.ino &&
+    memo.mtimeMs === st.mtimeMs &&
+    memo.ctimeMs === st.ctimeMs &&
+    memo.size === st.size
+  )
+}
+
+function refreshAclVerdict(stale: AclMemo): void {
+  const identity = [stale.path, stale.dev, stale.ino, stale.mtimeMs, stale.ctimeMs, stale.size].join('|')
+  if (aclRefreshing.has(identity)) return
+  const at = Date.now() // age counts from the start: the ACL may change while the probe runs
+  const refresh = async (): Promise<void> => {
+    const acl = await readAclAsync(stale.path, ACL_BACKGROUND_TIMEOUT_MS)
+    // The probe went by path. If another file is there now, the answer may be about that one.
+    const now = await lstat(stale.path).catch(() => null)
+    // Checked after the last await: a newer synchronous probe owns the slot and must not be overwritten.
+    if (aclMemo !== stale) return
+    const trusted = adminContent(acl)
+    // Nothing to lose by waiting: keep refusing and try again in the background one period later.
+    if (acl === null && !stale.trusted) {
+      aclMemo = { ...stale, at }
+      return
+    }
+    // No answer must not withdraw a valid policy, and a judgement is never overturned from the background.
+    if (acl === null || (trusted && !stale.trusted && !stale.unread)) {
+      aclMemo = null
+      return
+    }
+    if (!now || !memoDescribes(stale, stale.path, now)) return
+    aclMemo = { ...stale, trusted, at, unread: false }
+    if (!stale.unread) return
+    if (trusted) log.warn(POLICY_APPLIED_NOW)
+    else {
+      warnedUntrusted = false
+      warnUntrusted(stale.path)
+    }
   }
-  const acl = readAcl(path)
-  // A failed probe memoizes its fail-closed `false` too: otherwise a machine where powershell is missing
+  aclRefreshing.set(
+    identity,
+    refresh().finally(() => void aclRefreshing.delete(identity))
+  )
+}
+
+/** adminContent for the file `st` describes. `st` must be the caller's OWN stat/fstat of the file it is
+ *  about to act on, so a memo can never be applied to a different file than the one that was probed. */
+function aclTrusted(path: string, st: Stats): string | null {
+  const now = Date.now()
+  const known = aclMemo && memoDescribes(aclMemo, path, st) ? aclMemo : null
+  if (known) {
+    const age = now - known.at
+    // A clock set backwards must not extend a memo indefinitely: treat any negative age as expired.
+    if (age >= 0 && age < ACL_VERDICT_MAX_AGE_MS) {
+      if (age >= ACL_REFRESH_AFTER_MS) refreshAclVerdict(known)
+      return known.trusted
+    }
+  }
+  return keepVerdict(path, st, readAcl(path), now)
+}
+
+/** Judges the first answer about the file `st` describes, and keeps it for the next readers. */
+function keepVerdict(path: string, st: Stats, acl: AclProbe | null, at: number): string | null {
+  // A failed probe memoizes its fail-closed refusal too: otherwise a machine where powershell is missing
   // or wedged pays readAcl's full 8 s timeout on every privileged IPC call.
-  const trusted = acl ? evaluateAclTrust(acl) : false
-  aclMemo = { path, dev: st.dev, ino: st.ino, mtimeMs: st.mtimeMs, size: st.size, trusted, at: now }
+  const trusted = adminContent(acl)
+  const unread = acl === null
+  const { dev, ino, mtimeMs, ctimeMs, size } = st
+  aclMemo = { path, dev, ino, mtimeMs, ctimeMs, size, trusted, at, unread }
+  if (unread) {
+    aclMemo.askedAt = at
+    warnUnread(path)
+    refreshAclVerdict(aclMemo)
+  }
   return trusted
 }
 
-let warnedUntrusted = false
+/**
+ * The first question about the machine policy, asked while the app is still loading: PowerShell needs from a quarter of
+ * a second to several seconds, and the first reader would hold the main process for all of it. Never rejects.
+ */
+export async function askAboutMachinePolicyEarly(path: string = adminManagedConfigPath()): Promise<void> {
+  const st = process.platform === 'win32' ? regularFile(path) : null
+  if (!st) return
+  const at = Date.now()
+  const acl = await readAclAsync(path)
+  // The question went by path, so it counts only when the same file is still there. Who asked meanwhile knows more.
+  const now = await lstat(path).catch(() => null)
+  if (!aclMemo && now && sameTrustedAdminSnapshot(st, now)) keepVerdict(path, st, acl, at)
+}
+
+/**
+ * aclTrusted for the running app: a verdict older than ACL_REFRESH_AFTER_MS is asked for again without holding the main
+ * process. The caller holds the file open meanwhile and compares it with the path afterwards, as a synchronous read
+ * does, so this answer may also grant trust. Without an answer the last verdict about this very file stands, and a file
+ * nobody has judged yet is refused. It asks again a period later: every question starts a PowerShell process.
+ */
+async function aclTrustedLater(path: string, st: Stats): Promise<string | null> {
+  const before = aclMemo
+  const known = before && memoDescribes(before, path, st) ? before : null
+  const now = Date.now()
+  const recent = (at: number | undefined): boolean => at !== undefined && now >= at && now - at < ACL_REFRESH_AFTER_MS
+  if (known && (recent(known.askedAt) || (!known.unread && recent(known.at)))) return known.trusted
+  if (!known) warnedUntrusted = false // what is wrong with this file is said again
+  const acl = await readAclAsync(path, ACL_BACKGROUND_TIMEOUT_MS)
+  if (acl && before?.unread) warnedUntrusted = false
+  const { dev, ino, mtimeMs, ctimeMs, size } = st
+  const file = { path, dev, ino, mtimeMs, ctimeMs, size }
+  const trusted = adminContent(acl)
+  const next: AclMemo = acl
+    ? { ...file, trusted, at: now, unread: false }
+    : { ...(known ?? { ...file, trusted, at: now, unread: true }), askedAt: now }
+  if (aclMemo === before) aclMemo = next // else a synchronous read asked meanwhile, and its verdict is the newer one
+  if (next.unread) warnUnread(path)
+  if (trusted && before?.unread) log.warn(POLICY_APPLIED_NOW)
+  return next.trusted
+}
+
+function warnUnread(path: string): void {
+  if (warnedUntrusted) return
+  warnedUntrusted = true // "not admin-owned" would name a cause nobody has seen
+  log.warn(
+    `[win-security] could not read the permissions of ${path} in time: company policy is not applied yet. ` +
+      'Trying again in the background.'
+  )
+}
 
 function warnUntrusted(path: string): void {
   if (warnedUntrusted) return
   warnedUntrusted = true
   log.warn(
-    `[win-security] ignoring machine managed-config at ${path}: not admin-owned or writable by ` +
-      `non-privileged users. Deploy it via an elevated installer/GPO so it is owned by ` +
+    `[win-security] ignoring machine managed-config at ${path}: not admin-owned, writable by ` +
+      `non-privileged users, or larger than 1 MB. Deploy it via an elevated installer/GPO so it is owned by ` +
       `SYSTEM/Administrators with no Users-write ACE.`
   )
 }
@@ -319,33 +499,37 @@ export function posixAdminFileTrusted(st: {
   return st.uid === 0 && st.isFile() && !st.isSymbolicLink() && (st.mode & 0o022) === 0
 }
 
-export function isAdminManagedTrusted(path: string = adminManagedConfigPath()): boolean {
-  let st: Stats
+function regularFile(path: string): Stats | null {
   try {
-    st = lstatSync(path)
+    const st = lstatSync(path)
+    return st.isFile() && !st.isSymbolicLink() ? st : null
   } catch {
-    return false // absent → no policy to honor; returning true here reopens the stat→read race
+    return null
   }
-  if (st.isSymbolicLink() || !st.isFile()) return false
+}
+
+export function isAdminManagedTrusted(path: string = adminManagedConfigPath()): boolean {
+  const st = regularFile(path)
+  if (!st) return false // absent → no policy to honor; returning true here reopens the stat→read race
   if (process.platform !== 'win32') {
     const trusted = posixAdminFileTrusted(st)
     if (!trusted) warnUntrusted(path)
     return trusted
   }
 
-  const trusted = aclTrusted(path, st)
+  const trusted = aclTrusted(path, st) !== null
   if (!trusted) warnUntrusted(path)
   return trusted
 }
 
-/** The machine managed-config path, or null on win32 when it is not admin-trusted (see above).
- *  Path-only — safe for cache keys/mtime/display, but reading content by this path afterward reopens
- *  the check→read TOCTOU (see readTrustedAdminManaged). Content readers use a held-descriptor reader
- *  instead. */
-export function trustedAdminManagedPath(): string | null {
-  const p = adminManagedConfigPath()
-  return isAdminManagedTrusted(p) ? p : null
+export interface MachinePolicy {
+  text: string | null
+  /** 'present' without a text: a file is there that must not be honored. */
+  state: 'absent' | 'present' | 'unknown'
 }
+const REFUSED_POLICY: MachinePolicy = { text: null, state: 'present' }
+const adminPolicyOpenFlags = (): number =>
+  fsConstants.O_RDONLY | (process.platform === 'win32' ? 0 : (fsConstants.O_NOFOLLOW ?? 0))
 
 /**
  * Read the machine managed-config file's content IFF it is admin-trusted — closing the TOCTOU that
@@ -356,58 +540,100 @@ export function trustedAdminManagedPath(): string | null {
  * Fix: open the file ONCE and keep the fd for both the trust decision and the read.
  * - The fd is opened before anything else, so its content is fixed at open time regardless of what
  *   later happens at that path.
- * - `Get-Acl` only takes a path (no Win32 API here operates on a Node fd without a native addon), so
- *   after the ACL check we re-stat the path and require it still resolve to the SAME file (matching
- *   device+inode) our fd holds. If an attacker swapped the path mid-ACL-check, the identity no longer
- *   matches and the read is refused — the trust decision and the fd's content are provably about the
- *   same on-disk file, not just "some file that was at this path at some point".
- * - The content is then read from the held fd, never re-opened by path, so nothing can be substituted
- *   after the identity check passes.
+ * - The question about the permissions can only take a path (no Win32 API here operates on a Node fd without a
+ *   native addon), and a path can lead to another file for just that moment and back again. So the answer names
+ *   the content it is about (adminContent), and what our fd holds must be exactly that content. The path must also
+ *   still resolve to the SAME file (matching device+inode) afterwards.
+ * - The content is read from the held fd, never re-opened by path, so nothing can be substituted later.
  *
  * Non-win32: the same held descriptor must be a root-owned regular file opened without
- * following a symlink, and it must not be group- or world-writable. Returns null when
- * absent, unreadable, untrusted, or the path was swapped mid-check.
+ * following a symlink, and it must not be group- or world-writable. The text is null when
+ * the file is absent, unreadable, untrusted, or was swapped mid-check; `state` tells whether one is there.
  */
-export function readTrustedAdminManaged(path: string = adminManagedConfigPath()): string | null {
+export function readMachinePolicy(path: string = adminManagedConfigPath()): MachinePolicy {
   let fd: number
   try {
-    const noFollow = process.platform === 'win32' ? 0 : (fsConstants.O_NOFOLLOW ?? 0)
-    fd = openSync(path, fsConstants.O_RDONLY | noFollow)
-  } catch {
-    return null // absent, symlink, or unreadable → no policy to honor
+    fd = openSync(path, adminPolicyOpenFlags())
+  } catch (error) {
+    // absent, symlink, or unreadable → no policy to honor
+    return { text: null, state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown' }
   }
   try {
     const st = fstatSync(fd)
-    if (!st.isFile()) return null
-    if (process.platform === 'win32') {
-      const trusted = aclTrusted(path, st)
-      if (!trusted) {
-        warnUntrusted(path)
-        return null
-      }
-      // Defend the Get-Acl-by-path step above: confirm the path still resolves to the exact file our fd
-      // holds before trusting its content. A swap during the ACL check would change dev/ino here.
-      let st2: ReturnType<typeof statSync>
-      try {
-        st2 = statSync(path)
-      } catch {
-        return null
-      }
-      if (st2.dev !== st.dev || st2.ino !== st.ino) return null
-    } else if (!posixAdminFileTrusted(st)) {
+    if (!st.isFile()) return REFUSED_POLICY
+    const trusted = process.platform === 'win32' ? aclTrusted(path, st) : posixAdminFileTrusted(st)
+    if (!trusted) {
       warnUntrusted(path)
-      return null
+      return REFUSED_POLICY
     }
-
-    return readFileSync(fd, 'utf8')
+    const bytes = readFileSync(fd)
+    if (typeof trusted === 'string') {
+      const now = statSync(path)
+      if (now.dev !== st.dev || now.ino !== st.ino || sha256(bytes) !== trusted) return REFUSED_POLICY
+    }
+    return { text: policyText(bytes.toString('utf8')), state: 'present' }
   } catch {
-    return null
+    return REFUSED_POLICY
   } finally {
     closeSync(fd)
   }
 }
 
-const MAX_TRUSTED_ADMIN_MANAGED_BYTES = 1_048_576
+/** The machine policy's text when an administrator wrote it, else null (see readMachinePolicy). */
+export const readTrustedAdminManaged = (path?: string): string | null => readMachinePolicy(path).text
+
+/** How long the policy file may refuse to be read before that counts as an answer. */
+const REFUSE_AFTER_MS = 5_000
+let refusingSince: number | null = null
+
+/**
+ * readMachinePolicy without holding the main process, for the running app: the same held descriptor and the same rules,
+ * with the Windows permission question asked in the background. A file that cannot be read for a moment (locked, or
+ * being replaced) rejects, so the caller keeps what was last proven. One that stays so is refused, as a synchronous read
+ * refuses it at once: holding a new policy shut must not keep the old one in force.
+ */
+export async function lookAtMachinePolicy(path: string = adminManagedConfigPath()): Promise<MachinePolicy> {
+  try {
+    const policy = await judgeMachinePolicy(path)
+    refusingSince = null
+    return policy
+  } catch (error) {
+    refusingSince ??= performance.now()
+    if (performance.now() - refusingSince < REFUSE_AFTER_MS) throw error
+    return { text: null, state: 'unknown' }
+  }
+}
+
+async function judgeMachinePolicy(path: string): Promise<MachinePolicy> {
+  let handle: FileHandle
+  try {
+    handle = await open(path, adminPolicyOpenFlags())
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { text: null, state: 'absent' }
+    throw error
+  }
+  try {
+    const st = await handle.stat()
+    if (!st.isFile()) return REFUSED_POLICY
+    const trusted = process.platform === 'win32' ? await aclTrustedLater(path, st) : posixAdminFileTrusted(st)
+    if (!trusted) {
+      warnUntrusted(path)
+      return REFUSED_POLICY
+    }
+    const bytes = await handle.readFile()
+    // The permissions were asked about by path, and the text was read over time: both must be about this very file.
+    if (
+      (typeof trusted === 'string' && sha256(bytes) !== trusted) ||
+      !sameTrustedAdminSnapshot(st, await stat(path)) ||
+      !sameTrustedAdminSnapshot(st, await handle.stat())
+    )
+      throw new Error('the machine policy changed while it was read')
+    return { text: policyText(bytes.toString('utf8')), state: 'present' }
+  } finally {
+    await handle.close().catch(() => undefined)
+  }
+}
+
 const TRUSTED_ADMIN_READ_CHUNK_BYTES = 64 * 1024
 
 function sameTrustedAdminSnapshot(left: Stats, right: Stats): boolean {
@@ -479,10 +705,10 @@ export async function readManagedPolicyAuthorityFile(
     if (!sameTrustedAdminSnapshot(beforeOpen, opened) || !sameTrustedAdminSnapshot(beforeOpen, pathAtOpen))
       return { status: 'invalid' }
 
+    let trusted: string | null = null
     if (requireAdminTrust && process.platform === 'win32') {
       // Raw bytes establish fresh policy authority; use the async probe so main never stalls on PowerShell.
-      const acl = await readAclAsync(path)
-      const trusted = acl !== null && evaluateAclTrust(acl)
+      trusted = adminContent(await readAclAsync(path))
       if (!trusted) {
         warnUntrusted(path)
         return { status: 'invalid' }
@@ -504,16 +730,18 @@ export async function readManagedPolicyAuthorityFile(
     }
     if (total > maxBytes) return { status: 'invalid' }
 
+    const bytes = Buffer.from(buffer.subarray(0, total))
     const afterRead = await handle.stat()
     const pathAfterRead = await lstat(path)
     if (
       !sameTrustedAdminSnapshot(beforeOpen, afterRead) ||
       !sameTrustedAdminSnapshot(beforeOpen, pathAfterRead) ||
-      total !== afterRead.size
+      total !== afterRead.size ||
+      (trusted !== null && sha256(bytes) !== trusted)
     )
       return { status: 'invalid' }
 
-    return { status: 'present', bytes: Buffer.from(buffer.subarray(0, total)) }
+    return { status: 'present', bytes }
   } catch {
     return { status: 'invalid' }
   } finally {

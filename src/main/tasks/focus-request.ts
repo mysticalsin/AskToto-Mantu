@@ -35,6 +35,8 @@ export interface FocusRequestDeps {
   capturePrevious(): void
   /** Bring that app back. Bounded by the Escape release deadline. */
   restoreFocus(): Promise<void>
+  /** The same after a refusal, unless the person is busy elsewhere by then. */
+  handBack(): Promise<void>
   /** The permission and target preflight for this request (V04). */
   preflight(request: DesktopActionRequest): Promise<FocusPreflightResult>
   /** The distinct question. It must resolve declined when it cannot be asked or when the signal aborts. */
@@ -81,6 +83,12 @@ export function createFocusRequestStep(deps: FocusRequestDeps): FocusRequestStep
         record(decision)
         return { ok: false, reason, copy: FOCUS_REFUSAL_COPY[reason] }
       }
+      // The question took the keyboard from the app in front. Waited for, so that a next request finds that app there.
+      const refuseAfterQuestion = async (...why: Parameters<typeof refuse>): Promise<FocusStepResult> => {
+        const refusal = refuse(...why)
+        await deps.handBack().catch(() => undefined)
+        return refusal
+      }
 
       try {
         deps.capturePrevious()
@@ -106,14 +114,14 @@ export function createFocusRequestStep(deps: FocusRequestDeps): FocusRequestStep
         try {
           decision = await deps.decide({ actionId }, input.signal)
         } catch {
-          return refuse('focus_unavailable', 'unavailable')
+          return refuseAfterQuestion('focus_unavailable', 'unavailable')
         }
       }
-      if (input.signal.aborted) return refuse('focus_stopped', 'stopped')
-      if (decision === 'declined') return refuse('focus_declined', 'declined')
+      if (input.signal.aborted) return refuseAfterQuestion('focus_stopped', 'stopped')
+      if (decision === 'declined') return refuseAfterQuestion('focus_declined', 'declined')
 
       const hold = deps.escape.hold({ actionId, stop: input.stop, restoreFocus: deps.restoreFocus })
-      if (!hold) return refuse('escape_unavailable', 'escape_unavailable')
+      if (!hold) return refuseAfterQuestion('escape_unavailable', 'escape_unavailable')
       record(decision === 'skipped' ? 'skipped_by_owner_policy' : 'granted')
       return { ok: true, hold }
     }

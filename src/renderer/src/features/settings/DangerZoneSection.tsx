@@ -198,7 +198,8 @@ export function DangerZoneSection({
         <div className="min-w-0">
           <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Delete all my data</div>
           <div className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Permanently removes every saved meeting, note, and the knowledge graph from this device. Cannot be undone.
+            Permanently removes every saved meeting, note, conversation, assistant, remembered preference and the
+            knowledge graph from this device. Cannot be undone.
           </div>
         </div>
         <button

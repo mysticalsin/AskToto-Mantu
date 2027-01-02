@@ -4,6 +4,7 @@ import type { TranscriptLine } from '@shared/transcript-line'
 import { purgeMeetingJournalDirectory, resolveMeetingJournalRoot } from '../../infra/storage/meeting-journal-purge'
 import { draftFilename } from '../../infra/storage/draft-transcript-write-state'
 import { isErasureFenced } from '../../memory-partition/erasure-fence'
+import { withoutMark } from '../../memory-partition/item-owner'
 import { stamp } from './transcript-document-format'
 import {
   listJournalIds,
@@ -31,6 +32,12 @@ import type {
  * Launch recovery, purge and retention of the live meeting journal (WP03 / C09b T6 + T7). Everything is metadata-only
  * in the audit trail (outcome enums and counts, never a line, a key or a path) and nothing here ever throws.
  */
+
+/** The draft of this meeting, whichever account's mark its name carries. */
+const hasDraftFor = (names: readonly string[], startedAt: number): boolean => {
+  const own = withoutMark(draftFilename(startedAt, stamp(startedAt)))
+  return names.some((name) => withoutMark(name) === own)
+}
 
 export type JournalRecoveryAuditRecord =
   | { outcome: 'merged'; added: number }
@@ -206,7 +213,7 @@ export function createJournalRecovery(deps: JournalRecoveryDeps): LiveJournalLif
         // G82: a journal that outlived an erasure is never promoted back into a meeting.
         if (isErasureFenced(startedAt)) continue
         // A draft still on disk owns this meeting (merged or deliberately preserved by the draft path).
-        if (context.draftNames.includes(draftFilename(startedAt, stamp(startedAt)))) continue
+        if (hasDraftFor(context.draftNames, startedAt)) continue
         // A saved or recovered meeting with this start already exists: promoting would duplicate it.
         if (await context.meetingExists(startedAt)) continue
         const read = await readJournal(deps, id)
@@ -251,7 +258,7 @@ export function createJournalRecovery(deps: JournalRecoveryDeps): LiveJournalLif
           continue
         }
         const start = await readVerifiedJournalStart(userData, entry.id, owners())
-        const hasDraft = !!start && context.draftNames.includes(draftFilename(start.startedAt, stamp(start.startedAt)))
+        const hasDraft = !!start && hasDraftFor(context.draftNames, start.startedAt)
         const tooOld = now() - entry.modified > LIVE_MEETING_JOURNAL_RETENTION.maxAgeMs
         // A journal with no verified start cannot be matched to a draft: it is kept for the count rule, not the age rule.
         let overCount = index >= LIVE_MEETING_JOURNAL_RETENTION.maxJournals && !!start

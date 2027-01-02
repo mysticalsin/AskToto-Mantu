@@ -37,6 +37,15 @@ describe('ExternalPreBriefPopup', () => {
     expect(hiddenHtml).toBe('')
   })
 
+  it('marks Start Listen, and only Start Listen, as a click that may start listening', () => {
+    const html = renderToStaticMarkup(
+      <ExternalPreBriefPopup payload={FULL_PAYLOAD} onDismiss={vi.fn()} onOpenCoach={vi.fn()} onStartListen={vi.fn()} />
+    )
+    const marked = html.match(/<button[^>]*data-metis-meeting-start[^>]*>[^<]*/g) ?? []
+    expect(marked).toHaveLength(1)
+    expect(marked[0]).toContain('Start Listen')
+  })
+
   it('syncs stealth styling and visibility badge with contentProtection', () => {
     const privateHtml = renderToStaticMarkup(
       <ExternalPreBriefPopup payload={FULL_PAYLOAD} onDismiss={vi.fn()} onOpenCoach={vi.fn()} stealth />
@@ -185,5 +194,17 @@ describe('isExternalPreBriefOverlayHidden (parked Hide layout)', () => {
         overlaySpring: 'rest'
       })
     ).toBe(false)
+  })
+
+  it('does not say a meeting will be filed or templated when nothing does either', () => {
+    const html = renderToStaticMarkup(
+      <ExternalPreBriefPopup
+        payload={{ ...FULL_PAYLOAD, filingTarget: 'Clients/Acme', suggestedTemplate: { id: 'topics', name: 'Topics' } }}
+        onDismiss={vi.fn()}
+        onOpenCoach={vi.fn()}
+      />
+    )
+    expect(html).not.toContain('Files to')
+    expect(html).not.toContain('Template:')
   })
 })

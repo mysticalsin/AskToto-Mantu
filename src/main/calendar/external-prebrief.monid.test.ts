@@ -157,7 +157,7 @@ describe('buildExternalPreBrief with Monid 360 enrichment', () => {
 
     expect(payload.company).toBe('Acme')
     expect(payload.companySnapshot).toBeUndefined()
-    expect(payload.fallbackLine).toBe('First tracked meeting with Acme')
+    expect(payload.fallbackLine).toBeNull()
   })
 
   it('uses registered enricher when attached and stays strictly on-device when cleared', async () => {
@@ -182,5 +182,23 @@ describe('buildExternalPreBrief with Monid 360 enrichment', () => {
     )
     expect(localOnly.companySnapshot).toBeUndefined()
     expect(enricher).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('what an outside lookup is given', () => {
+  it('gets the domain name, never a company guessed from words of the subject', async () => {
+    const asked: string[] = []
+    const payload = await buildExternalPreBrief(
+      { ...SAMPLE_EVENT, subject: 'Acme renewal pricing problem' },
+      EXTERNAL_INFO,
+      async () => ({ kind: 'none', company: 'Acme renewal pricing', line: 'No history yet', newsGap: null }),
+      Date.parse('2026-12-12T14:55:00.000Z'),
+      async (_ev, _info, company) => {
+        asked.push(company)
+        return null
+      }
+    )
+    expect(asked).toEqual(['Acme'])
+    expect(payload.company).toBe('Acme renewal pricing')
   })
 })

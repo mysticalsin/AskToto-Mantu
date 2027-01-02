@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import type { HotkeyAction, PublicSettings, ShortcutFailure } from '@shared/ipc'
 import { DEFAULT_SHORTCUTS, HOTKEY_ACTIONS } from '@shared/ipc'
-import { adaptAcceleratorForPlatform } from '@shared/accelerator'
+import { adaptAcceleratorForPlatform, shortcutRefusal } from '@shared/accelerator'
 import { DEFAULT_DICTATION_SETTINGS } from '@shared/dictation-options'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { deviceOsLabel, displayAccelerator, isMac, isWindows } from '../../lib/keys'
@@ -232,6 +232,8 @@ function KeyRecorder({
     const acc = keyEventToAccelerator(e)
     if (acc === null) {
       setPreview(null)
+      // The refusal was about the keys before these ones.
+      setConflictMsg(null)
       return
     }
     const err = onChange(acc)
@@ -273,7 +275,7 @@ function KeyRecorder({
           onKeyDown={onKeyDown}
           title="Press your desired key combination"
           aria-label={`${label} shortcut`}
-          className="no-drag cl-input font-ui min-w-0 flex-1 cursor-pointer select-none px-2 py-1 text-[12px] border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] text-[color:var(--cl-primary)] outline-none ring-1 ring-[var(--cl-primary)] transition-colors"
+          className="no-drag cl-input font-ui min-w-0 flex-1 cursor-pointer select-none px-2 py-1 text-[12px] border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] text-[color:var(--color-accent-text)] outline-none ring-1 ring-[var(--cl-primary)] transition-colors"
         />
         <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
           Press Esc to cancel · Tab to move on
@@ -349,6 +351,8 @@ export function Shortcuts({
   const set = (action: HotkeyAction, value: string): string | null => {
     if (locked) return null
     if (value) {
+      const refused = shortcutRefusal(value, hostPlatform)
+      if (refused) return refused
       const other = HOTKEY_ACTIONS.find((a) => a !== action && resolvedShortcut(a) === value)
       if (other) return `Already used by ${SHORTCUT_LABELS[other]}.`
     }
@@ -387,7 +391,7 @@ export function Shortcuts({
             type="button"
             disabled={locked}
             onClick={resetAll}
-            className="no-drag cl-focus rounded-md px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50"
+            className="no-drag cl-focus rounded-md px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50"
           >
             Reset all to {deviceOsLabel} defaults
           </button>
@@ -457,7 +461,7 @@ export function Shortcuts({
                           type="button"
                           disabled={locked}
                           onClick={() => reset(action)}
-                          className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--cl-primary)] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50"
+                          className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--color-accent-text)] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           Reset
                         </button>
@@ -487,7 +491,7 @@ export function Shortcuts({
           <div className="flex flex-1 items-center gap-2">
             <ChordChips tokens={dictationChord} platform={isMac ? 'darwin' : 'win32'} />
             <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-              Change it in Settings &gt; Speech &amp; Audio.
+              Change it in Settings &gt; Speech &amp; dictation.
             </span>
           </div>
         </div>
@@ -500,7 +504,7 @@ export function Shortcuts({
             <div className="flex flex-1 items-center gap-2">
               <ChordChips tokens={voiceChord} platform={isMac ? 'darwin' : 'win32'} />
               <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-                Change it in Settings &gt; Speech &amp; Audio.
+                Change it in Settings &gt; Speech &amp; dictation.
               </span>
             </div>
           </div>

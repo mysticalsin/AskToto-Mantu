@@ -18,6 +18,7 @@ import { detectLanguage, LANGUAGE_NAMES } from '@shared/lang-id'
 import { collapseRepeatedPhrase } from '@shared/transcript-filter'
 import { hasHighMemoryWhisperImportHeadroom } from '@shared/asr-hardware-preference'
 import { mainLog } from './logger'
+import { endHelper } from './end-helper'
 import { getSettings, setSettings } from './store'
 import { asrModelRoot, isHighTierAsrModelReady } from './asr-model-download'
 import { ensureWhisperFloorAssets, resolveWhisperModelsRoot } from './asr-bundled-ensure'
@@ -29,6 +30,7 @@ import { isSilentChunk } from './silence-gate'
 import { resolveAsrVocabulary } from './asr-vocabulary'
 import { bestInstalledCohereTier } from './cohere-device-provisioner'
 import { cohereSherpaTranscribe, whisperSherpaTranscribe } from './parakeet'
+import { installedTinyAsr, tinyAsrTranscribe } from './tiny-asr'
 import * as storeMod from './store'
 import { bestInstalledWhisperTier, ensureBestWhisperForDevice } from './whisper-device-provisioner'
 
@@ -62,6 +64,7 @@ let importTierAdmissionVersion = 0
 let stoppingHost: UtilityProcess | null = null
 let hostStopBarrier: Promise<void> | null = null
 let resolveHostStopBarrier: (() => void) | null = null
+let cancelForcedHostEnd: (() => void) | null = null
 /** Concurrent first transcribes share one host start and its integrity verification. */
 let hostStarting: Promise<UtilityProcess> | null = null
 
@@ -122,6 +125,8 @@ function failAllPending(message: string): void {
 
 function settleHostStop(child: UtilityProcess): void {
   if (stoppingHost !== child) return
+  cancelForcedHostEnd?.()
+  cancelForcedHostEnd = null
   const resolve = resolveHostStopBarrier
   stoppingHost = null
   hostStopBarrier = null
@@ -149,12 +154,9 @@ function requestHostStop(): Promise<void> {
   stoppingHost = child
   hostStopBarrier = stopped
   resolveHostStopBarrier = resolve
-  try {
-    child.kill()
-  } catch {
-    // UtilityProcess can throw if it already exited. Treat that as complete only when Electron has
-    // delivered the exit event; the barrier remains until then so a replacement cannot overlap it.
-  }
+  // The barrier lifts on the exit event. A helper that never reports one is forced, then left behind,
+  // so that it cannot hold up the next import.
+  cancelForcedHostEnd = endHelper(child, 'whisper-host', () => settleHostStop(child))
   return stopped
 }
 
@@ -530,6 +532,18 @@ export async function whisperImportTranscribe(
 ): Promise<string> {
   // An all-quiet chunk has nothing to decode: skip the host round trip and the language follow for it.
   if (isSilentChunk(samples)) return ''
+  if (
+    storeMod.getSettings?.().asrEngine === 'tinyasr' &&
+    (await installedTinyAsr(language).catch(() => null)) !== null
+  ) {
+    try {
+      const vocabulary = await resolveAsrVocabulary(options?.vocabulary)
+      return finalizeDecodedText(await tinyAsrTranscribe(samples, { language, vocabulary, side: 'import' }))
+    } catch (error) {
+      // The way back is Whisper, below.
+      mainLog.warn('[import] TinyASR could not decode, using Whisper:', (error as Error)?.message)
+    }
+  }
   if (storeMod.getSettings?.().asrEngine === 'cohere') {
     const installedCohere = await bestInstalledCohereTier().catch(() => null)
     if (installedCohere) {

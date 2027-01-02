@@ -114,3 +114,33 @@ describe('Copilot copy control', () => {
     expect(idleHtml).not.toContain('Copied')
   })
 })
+
+describe('Copilot live name buttons', () => {
+  it('are offered only on a paragraph whose line carries a voice label or a name, never on your own', () => {
+    const line = (speaker: 'you' | 'them', t: number, name?: string) => ({
+      speaker,
+      t,
+      text: `synthetic line ${t}`,
+      ...(name ? { name } : {})
+    })
+    const draw = (lines: ReturnType<typeof line>[]): string =>
+      renderToStaticMarkup(
+        <Copilot
+          lines={lines}
+          suggestion={null}
+          mode="general"
+          listening={false}
+          loading={false}
+          loadingPct={null}
+          error={null}
+          showTranscript
+          onEnd={() => undefined}
+        />
+      )
+    const buttons = (html: string): number => html.split('aria-label="Name this voice Nia Quill"').length - 1
+    const named = line('them', 1_000, 'Nia Quill')
+
+    expect(buttons(draw([named, line('you', 60_000), line('them', 120_000)]))).toBe(0)
+    expect(buttons(draw([named, line('you', 60_000, 'Orin Pell'), line('them', 120_000, 'Speaker 2')]))).toBe(1)
+  })
+})

@@ -12,7 +12,9 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { isNetworkFailure } from '@shared/bundle-response'
 import { app, net } from 'electron'
+import { appFetch } from '../net/app-request'
 import { mcpEndpointError, redactConnectorToken } from '@shared/brain-connectors'
 import {
   PIPEDREAM_MAX_APPS,
@@ -170,8 +172,7 @@ export function serializePipedreamOAuthCredential(cred: PipedreamOAuthCredential
 function defaultFetchImpl(): typeof fetch {
   try {
     if (typeof app?.isReady === 'function' && app.isReady() && typeof net?.fetch === 'function') {
-      return (input, init) =>
-        net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1])
+      return (input, init) => appFetch(input as Parameters<typeof appFetch>[0], init as Parameters<typeof appFetch>[1])
     }
   } catch {
     // Unit tests without a booted Electron app fall back to global fetch.
@@ -579,6 +580,8 @@ export async function runPipedreamOAuthPkce(options: {
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
+    if (isNetworkFailure(msg))
+      return { ok: false, error: 'Could not reach Pipedream. Check your connection and try again.' }
     return { ok: false, error: redactConnectorToken(`Pipedream sign-in failed (${msg}).`, codeVerifier) }
   } finally {
     loopback.close()

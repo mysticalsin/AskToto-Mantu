@@ -53,8 +53,7 @@ const CLOUD_PROVIDERS: readonly ProviderId[] = [
   'groq',
   'mistral',
   'grok',
-  'gemini',
-  'cloudflare'
+  'gemini'
 ]
 
 function headerBag(entries: Record<string, string>): { get: (name: string) => string | null } {

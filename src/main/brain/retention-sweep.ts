@@ -13,11 +13,12 @@
  * The audit receipt is counts only: no meeting key, no name, no content. The sweep deletes nothing while the brain
  * policy cannot be verified (the caller passes `verified: false`) except what the plan defaults alone already expire.
  */
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { auditLog, mainLog } from '../logger'
 import { resolveMeetingsFolder } from '../transcripts'
 import type { CallTypeIngestPort } from './call-type-wiring'
+import { meetingKeyOf, TEAM_KEY_PREFIX } from './confidential-sources'
 import { readBrainRetentionPolicy } from './retention-stage'
 import { retractMeeting } from './retract-meeting'
 import { listMeetingExtractions, readIndexAsync, readMeetingExtraction, removeMeetingExtraction } from './store'
@@ -85,7 +86,7 @@ export async function runRetentionSweep(
       break
     }
     budget -= 1
-    const key = basename(x.source_file)
+    const key = meetingKeyOf(x.source_file)
     try {
       const r = await retractMeeting(s, key, { reason: 'policy' })
       if (!r.complete) {
@@ -136,7 +137,13 @@ export async function runRetentionSweep(
     }
     budget -= 1
     try {
-      await port.enqueueIngest(join(resolveMeetingsFolder(s), file), { force: true, reingest: true })
+      // Only an own meeting has a path here. Without its row, one from a shared folder is found by the next index.
+      if (file.startsWith(TEAM_KEY_PREFIX))
+        await port.updateIndex(s, (index) => {
+          delete index.ingested[file]
+          index.revision += 1
+        })
+      else await port.enqueueIngest(join(resolveMeetingsFolder(s), file), { force: true, reingest: true })
       receipt.reevaluated += 1
     } catch (error) {
       receipt.incomplete += 1

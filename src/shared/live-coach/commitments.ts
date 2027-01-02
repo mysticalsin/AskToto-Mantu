@@ -1,5 +1,6 @@
 import { isAnonymousSpeakerName } from '../speaker-screen-names'
 import type { TranscriptLine } from '../transcript-line'
+import { saysWhen } from './grounded'
 
 const MAX_TEXT_CHARS = 120
 const MIN_COMMITMENT_WORDS = 4
@@ -26,6 +27,14 @@ const RELATIVE_CLAUSE_NON_COMMITMENT_RE = /^(?:ce que|what)\s+/iu
 /** Bare non-actionable social remarks or empty filler promises without an object. */
 const NON_ACTIONABLE_RE =
   /^(?:on se (?:voit|revoit|reparle|rappelle)|je vais (?:voir|faire|regarder)|let me (?:check|see)|i(?:'ll| will) (?:check|see))\s*[.!]?$/iu
+
+/** Said about something done there and then (a screen, a question, a demo): nobody has to follow it up. */
+const DONE_ON_THE_SPOT_RE =
+  /\b(?:share|sharing) (?:my|the|this) screen\b(?![ -]?(?:recording|capture))|\b(?:let me|i(?:'ll| will)) ask you\b|\blet me ask (?:a|one|another) (?:\S+ )?question\b|\blet me (?:check|see) (?:if|that) i\b|\b(?:partager? mon écran|je (?:vous |te )?partage mon écran)|\bje vais (?:vous |te )?faire (?:une )?(?:petite |courte )?démo/iu
+
+/** A date makes it a promise again ("I'll do a demo on Friday"). */
+export const isDoneOnTheSpot = (text: string): boolean =>
+  DONE_ON_THE_SPOT_RE.test(text.replace(/[‘’]/g, "'")) && !saysWhen(text)
 
 export interface DetectedCommitment {
   by: 'you' | 'them'
@@ -55,6 +64,7 @@ function cleanCommitmentText(sentence: string): string | null {
   const normalized = stripped.charAt(0).toUpperCase() + stripped.slice(1)
   const plain = normalized.replace(/[‘’]/g, "'")
   if (NON_ACTIONABLE_RE.test(plain) || RELATIVE_CLAUSE_NON_COMMITMENT_RE.test(plain)) return null
+  if (isDoneOnTheSpot(plain)) return null
   const words = plain.split(/\s+/).filter(Boolean)
   if (words.length < MIN_COMMITMENT_WORDS) return null
   if (TRAILING_DANGLING_RE.test(plain)) return null
@@ -65,9 +75,7 @@ function cleanCommitmentText(sentence: string): string | null {
 export function detectCommitment(line: TranscriptLine): DetectedCommitment | null {
   if (line.provisional || (line.speaker !== 'you' && line.speaker !== 'them')) return null
   const ownerName =
-    line.speaker === 'them' && line.name && !isAnonymousSpeakerName(line.name)
-      ? line.name.trim()
-      : undefined
+    line.speaker === 'them' && line.name && !isAnonymousSpeakerName(line.name) ? line.name.trim() : undefined
   for (const sentence of splitSentences(line.text)) {
     if (sentence.endsWith('?')) continue
     const plain = sentence.replace(/[‘’]/g, "'")

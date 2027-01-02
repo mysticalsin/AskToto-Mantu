@@ -41,7 +41,7 @@ export function buildMobileHtml(): string {
   </div>
   <div id="captureCard" class="card hidden">
     <strong>Voice Memo</strong>
-    <p>Record a quick spoken note and send it straight to Metis.</p>
+    <p>Metis cannot turn a recording into text yet. To send a note, type it below.</p>
     <div class="row">
       <button id="recBtn" type="button">Start Recording</button>
       <button id="stopBtn" type="button" class="alt" disabled>Stop &amp; Send</button>
@@ -102,7 +102,7 @@ export function buildMobileHtml(): string {
       body: JSON.stringify({ kind: 'dictation', text })
     });
     if (res.ok) { el.value = ''; capMsg.textContent = 'Sent to Metis.'; }
-    else capMsg.textContent = 'Session expired. Reload to pair again.';
+    else capMsg.textContent = res.status === 500 ? 'Metis could not save it. Your text is still here.' : 'Session expired. Reload to pair again.';
   };
 
   const recBtn = document.getElementById('recBtn');
@@ -135,7 +135,9 @@ export function buildMobileHtml(): string {
           durationMs: Math.max(0, Date.now() - recStartedAt)
         })
       });
-      capMsg.textContent = res.ok ? 'Voice memo sent to Metis.' : 'Failed to send memo.';
+      capMsg.textContent = res.ok ? 'Voice memo sent to Metis.'
+        : res.status === 422 ? 'Nothing was saved. Metis found no words with this recording. Type your note below.'
+        : 'Failed to send memo.';
     };
     mediaRecorder.start();
     recBtn.disabled = true;

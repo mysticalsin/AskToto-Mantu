@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { NavBar } from './NavBar'
 
 vi.mock('react-router-dom', () => ({
+  useLocation: () => ({ pathname: '/' }),
   NavLink: ({
     to,
     children,
@@ -20,13 +21,12 @@ vi.mock('react-router-dom', () => ({
 
 vi.stubGlobal('window', {})
 
+
 describe('NavBar toolbar', () => {
-  it('keeps Compact embed view inside a wrapping or scrolling toolbar and drops the tagline', () => {
+  it('keeps the tabs inside a wrapping toolbar and drops the tagline', () => {
     const html = renderToStaticMarkup(<NavBar status={null} refreshStatus={async () => null} />)
-    expect(html).toContain('Compact embed view')
     expect(html).not.toContain('Your meetings, compounded')
-    const at = html.indexOf('Compact embed view')
-    const head = html.slice(0, at)
-    expect(head.includes('overflow-x-auto') || head.includes('flex-wrap')).toBe(true)
+    expect(html).toContain('flex-wrap')
+    expect(html).not.toContain('Compact embed view')
   })
 })

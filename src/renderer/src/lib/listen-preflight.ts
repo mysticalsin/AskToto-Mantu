@@ -85,6 +85,40 @@ export function runPendingStart(
   if (!listening && !stale) handlers[entry]()
 }
 
+/**
+ * "Use microphone only" on the rights message: the next start skips the rights check (`sourceFor`, its only
+ * reader) and runs on the saved "Listen to" choice, so meeting audio fails to open and the app says it hears the
+ * microphone only. A "them only" choice has no other side to open, so that start takes the microphone.
+ */
+export function createMicOnlyOnce(now: () => number = Date.now) {
+  let until = 0
+  return {
+    arm: (): void => {
+      until = now() + RIGHTS_START_TTL_MS
+    },
+    disarm: (): void => {
+      until = 0
+    },
+    sourceFor: <S extends string>(saved: S | undefined): S | 'mic' | 'both' =>
+      until > now() ? 'mic' : (saved ?? 'both'),
+    /** The settings this meeting starts with; the saved choice is never written. */
+    forMeeting: <T extends { audioSource?: string } | null | undefined>(settings: T): T =>
+      until > now() && settings?.audioSource === 'system' ? { ...settings, audioSource: 'mic' } : settings,
+    spend: <S>(source: S): S => {
+      until = 0
+      return source
+    }
+  }
+}
+
+/** The company fixed "them only": the microphone is not the person's to trade in, so no button offers it. */
+export const micOnlyBarred = (settings: { audioSource?: string; managedKeys?: string[] } | null | undefined): boolean =>
+  settings?.audioSource === 'system' && !!settings.managedKeys?.includes('audioSource')
+
+/** Whether the saved "Listen to" still allows the source being asked about: "them only" may run as the microphone. */
+export const stillAsksFor = (saved: string | undefined, asked: string): boolean =>
+  (saved ?? 'both') === asked || (saved === 'system' && asked === 'mic')
+
 /** True for the Listen notes that mean meeting audio is the problem (not the microphone). */
 export function isMeetingAudioNote(message: string): boolean {
   // The mic-missing line names "system audio", but the problem is the microphone.

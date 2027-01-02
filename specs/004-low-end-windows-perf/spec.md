@@ -69,8 +69,8 @@ launch; unplug the charger and confirm background screen reading pauses.
    capped, as they already are on ultra-low-end; the V8 heap cap stays ultra-low-end only. A low-end Mac gets no cap.
 3. **Given** a low-end (Windows) or ultra-low-end (any OS) device on battery power, **When** background screen reading
    would run, **Then** it pauses until the charger is back, the same way macOS low-power mode pauses it today.
-4. **Given** a low-end (Windows) or ultra-low-end (any OS) device, **When** no screen frame has been read for 20 s,
-   **Then** the OCR helper process exits (120 s today, kept on mid and high-end devices and on low-end Macs).
+4. **Given** any device, **When** no screen frame has been read for 120 s, **Then** the OCR helper process exits
+   (twice the slowest background read pace, so a weak PC does not restart it at every read).
 5. **Given** the Rust ontology engine was started, **When** it has had no request for 5 minutes, **Then** it exits
    and restarts on the next request.
 6. **Given** a low-end (Windows) or ultra-low-end (any OS) device, **When** the overlay renders, **Then** it uses the
@@ -122,17 +122,18 @@ check passband flatness, alias rejection and exact duration.
 ### User Story 4 - Live transcription keeps up on a weak CPU (Priority: P2)
 
 On a 2-core machine the engine decodes each turn once (final only) when partial captions would make it fall behind,
-so audio is not dropped from the queue.
+so audio is not dropped from the queue. The opening turn of a capture is the exception: it sends one partial, so the
+first words do not wait for the end of a long sentence.
 
 **Why this priority**: dropped windows are lost words; the queue drops the oldest audio when full (32 windows).
 
 **Independent Test**: on an ultra-low-end profile, or when first-partial latency is over budget, confirm the worklet
-stops emitting partials and the final for every turn is still decoded.
+emits at most one partial, in the opening turn of the capture, and the final for every turn is still decoded.
 
 **Acceptance Scenarios**:
 
-1. **Given** an ultra-low-end device, **When** a meeting runs, **Then** no partial windows are sent for decoding and
-   every final window is.
+1. **Given** an ultra-low-end device, **When** a meeting runs, **Then** at most one partial window is sent for decoding,
+   in the opening turn of the capture, and every final window is.
 2. **Given** a mid or high-end device, **When** a meeting runs, **Then** partial captions behave as today.
 
 ---
@@ -180,15 +181,17 @@ uploads the binaries as artifacts.
   heap cap and renderer-process limit stay ultra-low-end only. Ultra-low-end keeps its caps on all platforms.
 - **FR-004**: Background screen reading MUST pause on battery power on low-end (Windows) and ultra-low-end (all
   platforms) devices. macOS already pauses it in low-power mode.
-- **FR-005**: The OCR helper MUST exit after 20 s idle on low-end (Windows) and ultra-low-end (all platforms) devices
-  (120 s otherwise).
+- **FR-005**: The OCR helper MUST exit after 120 s idle on every device. It was 20 s on low tiers, which restarted the
+  helper, and reloaded the reader, at each change after a quiet spell.
 - **FR-006**: The ontology engine child process MUST exit after 5 minutes without a request and restart on demand.
   *Deferred (tasks T014)*: no release packages the engine yet, so no shipped app runs this child; it lands with the
   change that packages it.
 - **FR-007**: The realtime resampler MUST band-limit with a windowed-sinc filter for every supported rate while keeping
   its exact-duration, allocation-free, self-contained (stringified into worklets) contract.
 - **FR-008**: PCM16 conversion in the capture worklet MUST round to nearest and clamp.
-- **FR-009**: The capture worklet MUST skip partial windows on ultra-low-end devices.
+- **FR-009**: The capture worklet MUST skip partial windows on ultra-low-end devices, except one in the opening turn of
+  each capture (after 2.5 s of audio, counted from just before the voice starts): without it the first words wait for
+  the end of the turn or the 6 s cap.
 - **FR-010**: CI MUST build the Rust ontology engine for win32-x64 and darwin-arm64 and run a parity check against the
   JS fallback; packaging the binary into releases is a separate, later change gated on that check.
 - **FR-011**: Nothing in this feature adds a new programming language, toolchain or outbound destination.

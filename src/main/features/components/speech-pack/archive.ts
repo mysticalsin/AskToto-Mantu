@@ -9,8 +9,8 @@
 import { lstat, mkdir, open, readdir, rename } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { SpeechPackError } from './errors'
-import { sha256File } from './download'
 import type { SpeechPackFile } from './manifest'
+import { sha256OfFile } from '../../../infra/storage/file-digest'
 
 /** The only way an extractor puts bytes on disk. Every regular-file entry of the archive goes through `addFile`. */
 export interface ArchiveSink {
@@ -112,7 +112,7 @@ export async function adoptExtracted(
     if (!relativePath || relativePath === '..' || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) {
       throw new SpeechPackError('tamper', 'extracted path escapes its directory')
     }
-    if ((await sha256File(abs)) !== file.sha256)
+    if ((await sha256OfFile(abs)) !== file.sha256)
       throw new SpeechPackError('tamper', 'extracted file does not match its pin')
     const dest = resolve(destDir, ...file.path.split('/'))
     await mkdir(dirname(dest), { recursive: true })

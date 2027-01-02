@@ -8,6 +8,7 @@ import { createQuitTrace } from './lifecycle/quit-trace'
 import { PARAKEET_TDT_V3_INT8 } from './features/components/speech-pack/manifest'
 import { componentManifestIdentity } from './features/components/speech-pack/resolver'
 import { registerOptionalModelProvisioningIpc, startSpeechPackDesktop } from './speech-pack-bootstrap'
+import { publishSpeechBackupStatus, speechBackupUsable } from './speech-backup-status'
 import { asrModelDownloadState, isHighTierAsrModelReady } from './asr-model-download'
 
 const mocks = vi.hoisted(() => {
@@ -32,8 +33,11 @@ const mocks = vi.hoisted(() => {
     configurePackageRuntimeContractProvider: vi.fn(),
     registerSpeechPackIpc: vi.fn(() => unregister),
     getPackageRuntimeContract: vi.fn(),
+    onPackageDamaged: vi.fn((_listener: () => void) => {}),
     readSettingsAtAuthorityBoundary: vi.fn(),
     getSpeechPolicyAuthorityStatus: vi.fn(),
+    netRequest: vi.fn((_options: unknown) => ({ on: vi.fn(), end: vi.fn(), abort: vi.fn() })),
+    createSpeechPackEngine: vi.fn((_options: unknown) => ({})),
     asrModelPath: vi.fn<(_name: string) => string>(() => {
       throw new Error('Refused ASR request reached model-path I/O')
     }),
@@ -54,6 +58,14 @@ vi.mock('./asr-model-manifest', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./asr-model-manifest')>()),
   HIGH_TIER_ASR_MODEL: mocks.asrFixture
 }))
+// The speech host reads vocabulary through the signed-in account; nothing in this suite decodes.
+vi.mock('./asr-vocabulary-snapshot', () => ({
+  currentAsrLanguagePin: vi.fn(),
+  peekAsrVocabulary: vi.fn(() => []),
+  readAsrVocabularyForDecode: vi.fn()
+}))
+vi.mock('./cohere-device-provisioner', () => ({ getCohereDeviceState: vi.fn() }))
+vi.mock('./whisper-device-provisioner', () => ({ getWhisperDeviceTierState: vi.fn() }))
 vi.mock('./features/components', () => ({
   createSpeechPackService: mocks.createSpeechPackService,
   createPackageRuntimeContractProvider: mocks.createPackageRuntimeContractProvider,
@@ -61,7 +73,8 @@ vi.mock('./features/components', () => ({
 }))
 vi.mock('./ipc/speech-pack-ipc', () => ({ registerSpeechPackIpc: mocks.registerSpeechPackIpc }))
 vi.mock('./features/components/speech-pack/package-runtime-state', () => ({
-  getPackageRuntimeContract: mocks.getPackageRuntimeContract
+  getPackageRuntimeContract: mocks.getPackageRuntimeContract,
+  onPackageDamaged: mocks.onPackageDamaged
 }))
 vi.mock('./store', () => ({
   configureFreshLeanSpeechDefaults: vi.fn(),
@@ -77,8 +90,9 @@ vi.mock('./model-policy-client', () => ({
 vi.mock('@shared/package-profile', () => ({ METIS_PACKAGE_PROFILE: 'full' }))
 vi.mock('electron', () => ({
   app: { getVersion: () => '2.1.0', getPath: mocks.asrModelPath },
-  net: { fetch: mocks.asrFetch }
+  net: { fetch: mocks.asrFetch, request: mocks.netRequest }
 }))
+vi.mock('./features/components/speech-pack/engine', () => ({ createSpeechPackEngine: mocks.createSpeechPackEngine }))
 vi.mock('./logger', () => ({ mainLog: { warn: vi.fn(), info: vi.fn() } }))
 
 afterEach(() => {
@@ -111,6 +125,28 @@ function refusedAsrFetch(refusal: string): { ok: false; error: string } {
 }
 
 describe('speech-pack desktop lifecycle', () => {
+  it('builds the download engine on a fetch that follows the system proxy of the host it contacts', async () => {
+    for (const key of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) vi.stubEnv(key, '')
+    try {
+      const desktop = startSpeechPackDesktop(options())
+      const passed = mocks.createSpeechPackService.mock.calls.at(-1)?.[0] as unknown as {
+        createEngine: (engineOptions: unknown) => unknown
+      }
+      passed.createEngine({ rootDir: '/packs' })
+      const built = mocks.createSpeechPackEngine.mock.calls.at(-1)?.[0] as unknown as { fetch: typeof fetch }
+      const ctrl = new AbortController()
+      const pending = built.fetch('https://huggingface.co/acme/model', { redirect: 'manual', signal: ctrl.signal })
+      ctrl.abort(new Error('done'))
+      await expect(pending).rejects.toThrow('done')
+      expect(mocks.netRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ url: 'https://huggingface.co/acme/model', redirect: 'manual', credentials: 'omit' })
+      )
+      await desktop.shutdown()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it.each([
     'sender',
     'authentication',
@@ -457,6 +493,16 @@ describe('speech-pack desktop lifecycle', () => {
       )
       expect(backup.action).toHaveBeenCalledTimes(3)
       await desktop.shutdown()
+    })
+
+    it('takes the backup back when the files of the package turn out to be damaged', () => {
+      const backup = fakeBackup()
+      startSpeechPackDesktop({ ...options(), autoBackup: () => backup as never })
+      publishSpeechBackupStatus({ state: 'ready', bytesDone: 1, bytesTotal: 1, nextAttemptAt: null })
+      expect(speechBackupUsable()).toBe(true)
+      mocks.onPackageDamaged.mock.calls.at(-1)?.[0]()
+      expect(backup.stop).toHaveBeenCalledOnce()
+      expect(speechBackupUsable()).toBe(false)
     })
 
     it('stops the backup (timer and state) before the service shuts down', async () => {

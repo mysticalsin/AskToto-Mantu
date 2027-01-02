@@ -1,6 +1,8 @@
+import { STALE_CLAIM_MESSAGE } from '@shared/session-context-request'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { spotlightRefUnavailableMessage } from '@shared/quick-actions'
+import { screenOffNotice } from '@shared/screen-observation'
 import { Answer } from './Answer'
 
 describe('Answer capture recovery', () => {
@@ -21,12 +23,35 @@ describe('Answer capture recovery', () => {
 
 describe('Answer instant answers are never credited to a provider', () => {
   it('drops the instant label and does not credit a provider', () => {
-    const html = renderToStaticMarkup(
-      <Answer text="4" streaming={false} error={null} provider="claude-cli" instant />
-    )
+    const html = renderToStaticMarkup(<Answer text="4" streaming={false} error={null} provider="claude-cli" instant />)
     expect(html).not.toContain('Instant answer')
     expect(html).not.toContain('Answered by')
     expect(html).not.toContain('Claude Code')
+  })
+})
+
+describe('Answer from memory and skipped notes', () => {
+  it('shows the date of a saved answer and an Ask again control', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text="A saved answer."
+        streaming={false}
+        error={null}
+        cached
+        cachedAt={Date.UTC(2026, 10, 12, 12)}
+        onRetry={() => {}}
+      />
+    )
+    expect(html).toContain('Saved answer from')
+    expect(html).toContain('12')
+    expect(html).toContain('Ask again')
+  })
+
+  it('says when the answer was written without the meeting notes', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="An answer." streaming={false} error={null} provider="nvidia" brainSkipped />
+    )
+    expect(html).toContain('without your meeting notes')
   })
 })
 
@@ -52,9 +77,12 @@ describe('Answer provider attribution', () => {
       <Answer text="The previous answer, still on screen." streaming={true} error={null} provider="dust" />
     )
 
-    expect(html).toContain('Thinking')
+    // Text is already on screen here, so the status says Answering (not Thinking). It still names nobody.
+    expect(html).toContain('Answering')
     expect(html).toContain('data-orb-state="working"')
     expect(html).not.toContain('Asking')
+    expect(html).not.toContain('Answered by')
+    expect(html).not.toContain('Dust')
   })
 
   it('uses Thinking + solving on the first-token wait, not a pulse or skeleton', () => {
@@ -209,6 +237,16 @@ describe('Answer error card (P5)', () => {
     expect(card(html).inner).toContain('Looks like a network problem.')
   })
 
+  it('does not blame the network when the provider answered with a fault of its own', () => {
+    const error = 'Claude answered with a problem on its side. Wait a moment, then try again.' // transientSentence in main
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={error} onRetry={noop} onOpenSettings={noop} />
+    )
+    expect(card(html).inner).toContain('Claude answered with a problem on its side.')
+    expect(card(html).inner).not.toMatch(/network|connection/i)
+    expect(actions(card(html).inner)).toEqual(['Retry'])
+  })
+
   it('offers Open Settings, and only that, when the fix lives in Settings', () => {
     const html = renderToStaticMarkup(
       <Answer
@@ -289,5 +327,57 @@ describe('Answer thinking and failures are not answer content', () => {
     expect(html).toContain('role="status"')
     expect(html).not.toContain('role="alert"')
     expect(html).not.toContain('Answered by')
+  })
+
+  it('offers no Retry when the line a fact-check was about is gone: it could only refuse again', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={STALE_CLAIM_MESSAGE} onRetry={() => {}} onOpenSettings={() => {}} />
+    )
+    expect(html).toContain('Press Fact-check again.')
+    expect(html).not.toContain('Retry')
+    expect(html).not.toContain('Open Settings')
+  })
+
+  it('offers Retry, not Settings, when the AI is rate-limited: the sentence says to wait and try again', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="Claude is rate-limited right now and no backup is configured. Add another provider in Settings → AI, or wait a moment and try again."
+        onRetry={() => {}}
+        onOpenSettings={() => {}}
+      />
+    )
+    expect(html).toContain('data-answer-status')
+    expect(html).toContain('Retry')
+    expect(html).not.toContain('Open Settings</button>')
+  })
+
+  it('offers no Retry when a replay is refused because screen access is off', () => {
+    const card = (managed: string[]): string =>
+      renderToStaticMarkup(
+        <Answer
+          text=""
+          streaming={false}
+          error={screenOffNotice(managed)}
+          onRetry={() => {}}
+          onOpenSettings={() => {}}
+        />
+      )
+    expect(card([])).toContain('Open Settings')
+    expect(card([])).not.toContain('Retry')
+    expect(card(['screenAsk'])).not.toContain('Retry')
+    expect(card(['screenAsk'])).not.toContain('Open Settings')
+  })
+
+  it('does not invite a capture under the sentence that says screen access is off', () => {
+    for (const managed of [[], ['screenAsk']]) {
+      const html = renderToStaticMarkup(
+        <Answer text="" streaming={false} error={null} captureAccel="Alt+C" captureNotice={screenOffNotice(managed)} />
+      )
+      expect(html).toContain('Ask a question.')
+      expect(html).not.toContain('to capture')
+      expect(html).not.toContain('camera button')
+    }
   })
 })

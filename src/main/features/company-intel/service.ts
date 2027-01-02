@@ -22,7 +22,8 @@ export interface IntelMeeting {
 }
 
 export interface CompanyIntelDeps {
-  pipeline: Pick<IntelPipeline, 'lookup' | 'cached' | 'sources' | 'forget'> & Partial<Pick<IntelPipeline, 'failed' | 'needsContact' | 'timedOut'>>
+  pipeline: Pick<IntelPipeline, 'lookup' | 'cached' | 'sources' | 'forget'> &
+    Partial<Pick<IntelPipeline, 'failed' | 'needsContact' | 'timedOut' | 'unasked'>>
   /** The owner's own organisation domains: never the company. */
   ownDomains(): string[]
 }
@@ -53,7 +54,15 @@ export function createCompanyIntel(deps: CompanyIntelDeps) {
   }
 
   const resolve = (mentions: readonly string[]): CompanyRef | null =>
-    meeting ? resolveCompany({ title: meeting.title, attendeeDomains: meeting.attendeeDomains, ownDomains: deps.ownDomains(), participantNames: meeting.participantNames ?? [], mentions }) : null
+    meeting
+      ? resolveCompany({
+          title: meeting.title,
+          attendeeDomains: meeting.attendeeDomains,
+          ownDomains: deps.ownDomains(),
+          participantNames: meeting.participantNames ?? [],
+          mentions
+        })
+      : null
 
   return {
     sources(): IntelSourceStatus[] {
@@ -115,13 +124,27 @@ export function createCompanyIntel(deps: CompanyIntelDeps) {
       if (!validCompanyName(clean)) return { kind: 'unclear', brief: null }
       const anyOn = deps.pipeline.sources().some((s) => s.allowed && !s.slot)
       if (!anyOn) return { kind: 'off', brief: null }
-      const company: CompanyRef = { name: clean, domain: guessDomain(clean), country: null, ticker: null, confidence: 1 }
+      const company: CompanyRef = {
+        name: clean,
+        domain: guessDomain(clean),
+        country: null,
+        ticker: null,
+        confidence: 1
+      }
       const brief = await deps.pipeline.lookup(company, { preview: true })
       const needsContact = deps.pipeline.needsContact?.({ preview: true }) === true
       if (brief) return { kind: 'ready', brief, ...(needsContact ? { needsContact: true } : {}) }
       const failed = deps.pipeline.failed?.(company) ?? []
       const timedOut = deps.pipeline.timedOut?.(company) === true
-      return { kind: 'empty', brief: null, ...(failed.length > 0 ? { failed } : {}), ...(timedOut ? { timedOut: true } : {}), ...(needsContact ? { needsContact } : {}) }
+      const unasked = deps.pipeline.unasked?.(company) === true
+      return {
+        kind: 'empty',
+        brief: null,
+        ...(unasked ? { unasked } : {}),
+        ...(failed.length > 0 ? { failed } : {}),
+        ...(timedOut ? { timedOut: true } : {}),
+        ...(needsContact ? { needsContact } : {})
+      }
     }
   }
 }

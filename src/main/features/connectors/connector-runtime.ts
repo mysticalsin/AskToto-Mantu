@@ -16,7 +16,7 @@ import type { ConnectorAccountRegistry } from './account-registry'
 import type { AccountChoiceRunResult, AccountChoiceState } from '@shared/connector-account-choice'
 import { createAccountChoiceBroker, type AccountChoiceBroker, type PendingAccountChoice } from './account-choice-broker'
 import { requiresConfirm } from '@shared/connector-effects'
-import type { ConnectorConfirmState } from '@shared/connector-confirm'
+import type { ConnectorConfirmState, ConnectorConfirmDetail } from '@shared/connector-confirm'
 import { createCatalogPublisher } from './catalog-publisher'
 import { createConnectorConfirmBroker, type ConnectorConfirmBroker } from './connector-confirm-broker'
 import {
@@ -178,6 +178,25 @@ const CONNECTOR_LABELS: Readonly<Record<ExecutorConnectorKind, string>> = {
   apple_calendar: 'Apple Calendar'
 }
 
+/** A calendar write's day, start and length in this computer's own time: what the owner is about to confirm. */
+function eventWhen(parsed: unknown): ConnectorConfirmDetail[] {
+  const event = parsed as { startIso?: string; endIso?: string } | null
+  const start = Date.parse(event?.startIso ?? '')
+  const minutes = Math.round((Date.parse(event?.endIso ?? '') - start) / 60_000)
+  if (!(minutes > 0)) return []
+  const when = new Intl.DateTimeFormat(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  }).format(start)
+  const hours = Math.floor(minutes / 60)
+  const length = [hours ? `${hours} h` : '', minutes % 60 ? `${minutes % 60} min` : ''].filter(Boolean).join(' ')
+  return [{ label: 'When', value: `${when}, ${length}` }]
+}
+
 /**
  * Show the confirm card for a prepared write and run it only if the owner confirms. The approval the executor sees
  * is the card's own proposal id bound to the hash of the exact arguments. Without a window to show the card in,
@@ -192,6 +211,7 @@ async function confirmThenExecute(
   if (!requiresConfirm(prepared.op.effectClass)) return exec.execute(call)
   if (ownerWebContentsId === undefined) return prepared.refuse('not_approved', prepared.provenance)
   const subject = (prepared.parsed as { subject?: unknown } | null)?.subject
+  const details = eventWhen(prepared.parsed)
   const outcome = await connectorConfirmBroker().issue({
     ownerWebContentsId,
     opId: prepared.op.opId,
@@ -203,6 +223,7 @@ async function confirmThenExecute(
     ...(prepared.accountLabel ? { accountLabel: prepared.accountLabel } : {}),
     ...(prepared.accountHint ? { maskedHint: prepared.accountHint } : {}),
     ...(typeof subject === 'string' && subject.trim() ? { subjectPreview: subject.trim().slice(0, 80) } : {}),
+    ...(details.length ? { details } : {}),
     ...(prepared.recipients.length ? { recipients: prepared.recipients } : {})
   })
   if (!outcome.confirmed) return prepared.refuse('confirm_declined', prepared.provenance)

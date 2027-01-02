@@ -84,7 +84,9 @@ const LAYER_SPEC = {
       'out/main/parakeet-extract-host.js',
       'out/main/whisper-asr-host.js',
       'out/main/ocr-frame-host.js',
-      'out/main/meeting-speech-worker.js'
+      'out/main/meeting-speech-worker.js',
+      'out/main/libraries/openai.js',
+      'out/main/libraries/anthropic.js'
     ]
   },
   preload: {

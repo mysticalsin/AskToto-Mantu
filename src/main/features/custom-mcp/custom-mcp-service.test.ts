@@ -374,13 +374,17 @@ describe('custom MCP service', () => {
     const t = setup()
     t.setListError(new Error('boom with https://secret.example/path'))
     const failed = await t.service.draft(t.payload())
-    expect(failed).toEqual({ ok: false, error: 'probe_failed' })
+    // It names the row it left, so that the page can show the reason there.
+    const left = (await t.registry.list())[0]?.id
+    expect(left).toBeDefined()
+    expect(failed).toEqual({ ok: false, error: 'probe_failed', serverId: left })
     t.setListError(null)
     t.setTools([{ name: 'bad name', inputSchema: { type: 'object' } }])
     expect(await t.service.draft(t.payload())).toEqual({
       ok: false,
       error: 'schema_invalid',
-      rule: 'customMcp.toolName'
+      rule: 'customMcp.toolName',
+      serverId: (await t.registry.list())[1]?.id
     })
     const list = await t.service.list()
     if (!list.ok) throw new Error('list refused')
@@ -421,6 +425,60 @@ describe('custom MCP service', () => {
       expect(await t.service.list()).toMatchObject({ ok: true, servers: [{ state: 'review' }] })
       expect(t.decideOn(card, true)).toEqual({ ok: true })
       expect(await pending).toMatchObject({ ok: true, server: { state: 'enabled' } })
+    })
+
+    /** The company's list with one server: what it is used for, and the tools people may use. */
+    const list = (more: { catalog?: string; tools?: string[] }) =>
+      JSON.stringify({ customMcp: { servers: [{ url: 'https://mcp.example.com/mcp', ...more }] } })
+    const questions = [{ label: 'What it gets', value: expect.stringContaining('Each question you type in Ask') }]
+    /** Asks for the confirm card of this row, answers it, and gives the line about questions. */
+    const card = async (t: ReturnType<typeof setup>, id: string, yes: boolean) => {
+      const pending = t.enable(id)
+      const shown = await t.nextCard()
+      t.decideOn(shown, yes)
+      await pending
+      return shown.details?.filter((x) => x.label === 'What it gets') ?? []
+    }
+
+    it('the card and the row of the company knowledge server say that it gets every typed question', async () => {
+      const said = async (use: { catalog?: string; tools?: string[] }, tools: unknown[] = [readTool, writeTool]) => {
+        const t = setup({ policyJson: list(use), tools })
+        const d = await t.service.draft(t.payload(), use.catalog)
+        if (!d.ok) throw new Error('refused')
+        return { card: await card(t, d.server.id, false), row: d.server.tools.some((x) => x.researchable) }
+      }
+      expect(await said({ catalog: 'company-brain' })).toEqual({ card: questions, row: true })
+      expect((await said({})).card).toEqual([])
+      expect((await said({ catalog: 'spotlight-ref' })).card).toEqual([])
+      // Without a tool that takes a question, or when the company does not allow that tool, nothing is asked.
+      expect(await said({ catalog: 'company-brain' }, [writeTool])).toEqual({ card: [], row: false })
+      expect(await said({ catalog: 'company-brain', tools: ['create_note'] })).toEqual({ card: [], row: false })
+    })
+
+    it('the company changes what a server is used for: the person reviews it again and is told', async () => {
+      const t = setup({ policyJson: list({ catalog: 'company-brain' }) })
+      const d = await t.service.draft(t.payload(), 'company-brain')
+      if (!d.ok) throw new Error('refused')
+      const { id } = d.server
+      const row = async () => {
+        const r = await t.service.list()
+        return r.ok ? [r.servers[0]!.state, r.servers[0]!.catalogId] : null
+      }
+      expect(await card(t, id, true)).toEqual(questions)
+      expect(await row()).toEqual(['enabled', 'company-brain'])
+
+      t.setAdmin(list({}))
+      expect((await row())?.[0]).toBe('stale_catalog')
+      expect(await t.service.refresh(id)).toMatchObject({ ok: true })
+      expect(await row()).toEqual(['stale_catalog', undefined])
+      expect(await card(t, id, true)).toEqual([])
+      expect(await row()).toEqual(['enabled', undefined])
+
+      t.setAdmin(list({ catalog: 'company-brain' }))
+      expect((await row())?.[0]).toBe('stale_catalog')
+      await t.service.refresh(id)
+      expect(await card(t, id, true)).toEqual(questions)
+      expect(await row()).toEqual(['enabled', 'company-brain'])
     })
 
     it('a read-only selection is a read card and enables exactly the chosen tools', async () => {
@@ -927,7 +985,7 @@ describe('custom MCP service', () => {
   it('G63-4: an oversize tools/list is refused with a typed error and leaves no catalog behind', async () => {
     const t = setup()
     t.setListError(new ResponseTooLargeError(1024))
-    expect(await t.service.draft(t.payload())).toEqual({ ok: false, error: 'response_too_large' })
+    expect(await t.service.draft(t.payload())).toMatchObject({ ok: false, error: 'response_too_large' })
     const list = await t.service.list()
     expect(list).toMatchObject({ ok: true, servers: [{ state: 'draft', tools: [], lastError: 'response_too_large' }] })
   })
@@ -954,7 +1012,7 @@ describe('custom MCP service', () => {
         const t = setup()
         t.setListError(tlsError(code))
         const r = await t.service.draft(t.payload())
-        expect(r).toEqual({ ok: false, error: 'tls_inspection' })
+        expect(r).toEqual({ ok: false, error: 'tls_inspection', serverId: expect.any(String) })
         expect(JSON.stringify(await t.service.list())).not.toContain('corp.example')
       }
     })
@@ -962,13 +1020,17 @@ describe('custom MCP service', () => {
     it('a server without the tools capability is schema_invalid', async () => {
       const t = setup()
       t.setListError(new ToolsCapabilityMissingError())
-      expect(await t.service.draft(t.payload())).toEqual({ ok: false, error: 'schema_invalid' })
+      expect(await t.service.draft(t.payload())).toEqual({
+        ok: false,
+        error: 'schema_invalid',
+        serverId: expect.any(String)
+      })
     })
 
     it('a tool list past policy.maxTools while paginating is schema_invalid with the maxTools rule', async () => {
       const t = setup()
       t.setListError(new ToolListTooLargeError())
-      expect(await t.service.draft(t.payload())).toEqual({
+      expect(await t.service.draft(t.payload())).toMatchObject({
         ok: false,
         error: 'schema_invalid',
         rule: 'customMcp.maxTools'
@@ -979,7 +1041,7 @@ describe('custom MCP service', () => {
     it('after 3 consecutive failed probes the server fails fast with probe_failed and the wire is not touched', async () => {
       const t = setup()
       t.setListError(new Error('down'))
-      expect(await t.service.draft(t.payload())).toEqual({ ok: false, error: 'probe_failed' })
+      expect(await t.service.draft(t.payload())).toMatchObject({ ok: false, error: 'probe_failed' })
       const list = await t.service.list()
       if (!list.ok) throw new Error('list refused')
       const id = list.servers[0]!.id

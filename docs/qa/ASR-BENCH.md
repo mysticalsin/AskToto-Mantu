@@ -1,5 +1,7 @@
 # ASR accuracy bench
 
+Historical: the bench runner `scripts/asr-bench/run.mjs` was removed from this repository on 2026-12-16. The command below no longer runs.
+
 The Grok end-to-end swarm scores the packaged QA app's speech engine with the
 committed corpus. The command calls the same Parakeet host the live feed and
 the careful pass use. It does not launch the QA app. Set `ASKTOTO_ASR_MODEL_DIR`

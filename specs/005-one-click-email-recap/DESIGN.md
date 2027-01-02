@@ -45,3 +45,8 @@ No em dashes in copy. English only, like the rest of the Review screen.
 
 The button is a real `<button>`; the status line is a live region so screen readers hear the outcome; focus
 stays on the button after the click.
+
+## The AI follow-up
+
+"Draft with AI" opens its text with a "Subject: " line. Open in Mail and Create Outlook draft use that line as the subject
+and leave it out of the body; Copy leaves it out too. Without such a line the subject stays "Follow-up: <meeting title>".

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { CloudSpeechEventSchema } from '@shared/cloud-speech'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
 import { SESSION_CONTEXT_IPC } from '@shared/session-context-request'
+import { meetingWithdrawn } from '../../infra/meeting-withdrawn'
 import type { AuthorizeSender } from '../../ipc/sender-auth'
 import { bindMeetingContexts, meetingPermissions, type DeliveredSpeechOwner, type MeetingContextsDeps } from './wiring'
 import { transcriptTailText } from './transcript-text'
@@ -65,7 +66,7 @@ const owner = (over: Partial<DeliveredSpeechOwner> = {}): DeliveredSpeechOwner =
 
 function setup(over: Partial<MeetingContextsDeps> = {}) {
   const revoked: Array<(ref: OwnerSessionRef, reason: OwnerSessionRevokeReason) => void> = []
-  const meetingEnd: Array<(startedAt: number) => void> = []
+  const meetingEnd: Array<(startedAt: number, saved?: boolean) => void> = []
   const handlers = new Map<string, unknown>()
   const privateView = { on: false }
   const onDegraded = vi.fn()
@@ -126,6 +127,19 @@ describe('bindMeetingContexts', () => {
     w.meetingEnd.forEach((listener) => listener(STARTED))
     expect(handle.check()).toEqual({ state: 'stale', code: 'SESSION_STOPPED' })
     expect(read(w)).toBe('<none>')
+  })
+
+  it('after a successful save, finishes the accepted ask until the meeting is withdrawn', async () => {
+    const w = setup()
+    w.contexts.onSegmentDelivered(owner(), event)
+    const handle = w.contexts.registry.acquire(FRAME, 'conversation')!
+    const running = handle.enqueue(() => new Promise<never>(() => undefined)).catch((error: unknown) => error)
+    w.meetingEnd.forEach((listener) => listener(STARTED, true))
+    expect(handle.check()).toEqual({ state: 'current' })
+    expect(read(w)).toBe('<none>')
+    await meetingWithdrawn()
+    expect(handle.check()).toEqual({ state: 'stale', code: 'SESSION_STOPPED' })
+    expect(await running).toMatchObject({ code: 'QUEUE_CLOSED' })
   })
 
   it('ends a frame context when its owner session is revoked (sign-out, renderer reset)', () => {

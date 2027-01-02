@@ -26,6 +26,7 @@ import {
   SaveAutoFilingRuleInputSchema,
   SaveRecapTemplateInputSchema,
   SaveScratchpadNotesInputSchema,
+  SetDefaultRecapTemplateInputSchema,
   SearchVoiceMemosInputSchema,
   type AutoFilingResolution,
   type AutoFilingRule,
@@ -38,7 +39,12 @@ import type { AutoFilingRuleStore } from '../features/meetings/meeting-auto-file
 import type { ContinuationResult } from '../features/meetings/meeting-continuation'
 import type { MeetingDetector } from '../features/meetings/meeting-detector'
 import type { RecapTemplateStore } from '../features/meetings/recap-templates'
-import { buildDailyDigest, type DigestDictationItem, type DigestMeetingItem } from '../features/memos/daily-digest'
+import {
+  buildDailyDigest,
+  type DigestDictationItem,
+  type DigestMeetingItem,
+  localDay
+} from '../features/memos/daily-digest'
 import type { VoiceMemoStore } from '../features/memos/voice-memo-store'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
@@ -51,7 +57,7 @@ export interface MeetingWorkflowsIpcDependencies {
     patch: Partial<MeetingDetectionConfig>
   ): Promise<MeetingDetectionConfig> | MeetingDetectionConfig
   detector: Pick<MeetingDetector, 'dismiss'>
-  templates: Pick<RecapTemplateStore, 'list' | 'save' | 'remove' | 'match'>
+  templates: Pick<RecapTemplateStore, 'list' | 'save' | 'remove' | 'match' | 'chosen' | 'choose'>
   autoFiler: Pick<AutoFilingRuleStore, 'list' | 'save' | 'remove' | 'resolve'>
   continueMeeting(input: {
     filePath: string
@@ -69,7 +75,7 @@ export interface MeetingWorkflowsIpcDependencies {
 }
 
 function todayDateIso(): string {
-  return new Date().toISOString().slice(0, 10)
+  return localDay(new Date())
 }
 
 export function registerMeetingWorkflowsIpc(deps: MeetingWorkflowsIpcDependencies): void {
@@ -177,6 +183,21 @@ export function registerMeetingWorkflowsIpc(deps: MeetingWorkflowsIpcDependencie
     ({ title }) => deps.templates.match(title)
   )
 
+  handleRead<string | null>(
+    MEETING_WORKFLOWS_IPC.getDefaultRecapTemplate,
+    'getDefaultRecapTemplate',
+    () => null,
+    async () => (await deps.templates.chosen())?.id ?? null
+  )
+
+  handleValidated(
+    MEETING_WORKFLOWS_IPC.setDefaultRecapTemplate,
+    'setDefaultRecapTemplate',
+    SetDefaultRecapTemplateInputSchema,
+    failAck,
+    async ({ id }) => ({ ok: ((await deps.templates.choose(id))?.id ?? null) === id })
+  )
+
   handleRead<AutoFilingRule[]>(
     MEETING_WORKFLOWS_IPC.listAutoFilingRules,
     'listAutoFilingRules',
@@ -268,16 +289,14 @@ export function registerMeetingWorkflowsIpc(deps: MeetingWorkflowsIpcDependencie
     if (!signedIn || !parsed.success) {
       return buildDailyDigest({ date, meetings: [], memos: [], dictations: [] })
     }
-    try {
-      const [sources, memos] = await Promise.all([deps.getDigestSources(date), deps.voiceMemos.list()])
-      return buildDailyDigest({
-        date,
-        meetings: sources.meetings,
-        memos,
-        dictations: sources.dictations
-      })
-    } catch {
-      return buildDailyDigest({ date, meetings: [], memos: [], dictations: [] })
-    }
+    // Meetings and dictations that cannot be read reject: the screen then offers to try again, and never shows an
+    // empty day. A memo file that cannot be opened may stay so, and must not hide the rest of the day.
+    const [sources, memos] = await Promise.all([deps.getDigestSources(date), deps.voiceMemos.list().catch(() => [])])
+    return buildDailyDigest({
+      date,
+      meetings: sources.meetings,
+      memos,
+      dictations: sources.dictations
+    })
   })
 }

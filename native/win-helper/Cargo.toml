@@ -1,0 +1,25 @@
+[package]
+name = "win-helper"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "UNLICENSED"
+
+# Standard library only: the few Windows functions are declared by hand in src/win.rs.
+[dependencies]
+
+[[bin]]
+name = "metis-win-helper"
+path = "src/main.rs"
+
+# `--cfg metis_typecheck` lets `cargo check` read the Windows code on another system. Nothing is built that way.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(metis_typecheck)"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+# Not abort: abort opens the Windows error reporter, while a panic that unwinds only ends the program (exit 101).
+panic = "unwind"

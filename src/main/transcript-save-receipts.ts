@@ -27,8 +27,10 @@ export interface TranscriptSaveReceipt {
   settings?: Settings
   durablePath?: string
   deferredIngest?: boolean
-  /** Background work launched by the receipt; meeting discard joins it before deleting the file. */
+  /** Background work that may rewrite the file; meeting discard joins it before deleting the file. */
   backgroundWork?: Promise<void>
+  /** Background work that only reads the file (graph build, extraction); a discard joins it after the file is gone. */
+  derivedReading?: Promise<void>
   /** Set by Disregard before joining saves; active stage runners stop before starting another effect. */
   discardRequested?: boolean
   /** A confirmed user discard tombstones this exact receipt so a stale retry cannot recreate it. */
@@ -216,8 +218,11 @@ export class TranscriptSaveReceiptStore {
     return [...paths.values()]
   }
 
-  /** Close admission synchronously, then join every save and receipt-owned background operation. */
-  async sealMeetingAndJoin(startedAt: number, authGeneration: number): Promise<void> {
+  /**
+   * Close admission synchronously, then join every save and every operation that may rewrite the file.
+   * `reading` settles when the work that only reads it has ended: what that work made is removed after it.
+   */
+  async sealMeetingAndJoin(startedAt: number, authGeneration: number): Promise<{ reading: Promise<unknown> }> {
     const ownerKey = this.meetingKey(startedAt, authGeneration)
     this.#sealedMeetings.add(ownerKey)
     for (const entry of this.#entries.values()) {
@@ -250,8 +255,21 @@ export class TranscriptSaveReceiptStore {
           )
         )
       // The seal prevents a new matching receipt from appearing after the final snapshot.
-      return
+      return { reading: Promise.allSettled(entries.map((entry) => entry.receipt.derivedReading)) }
     }
+  }
+
+  /** Joins the saves of this meeting still running. True when one wrote its file or the person discarded it. */
+  async meetingSaveSettled(startedAt: number): Promise<boolean> {
+    const suffix = `:${startedAt}`
+    const own = (): ReceiptEntry[] => [...this.#entries.values()].filter((entry) => entry.ownerKey?.endsWith(suffix))
+    let pending: Promise<string>[]
+    while ((pending = own().flatMap((entry) => (entry.pending ? [entry.pending] : []))).length)
+      await Promise.allSettled(pending)
+    return (
+      own().some((entry) => entry.receipt.durablePath !== undefined) ||
+      [...this.#sealedMeetings, ...this.#discardedMeetings.keys()].some((key) => key.endsWith(suffix))
+    )
   }
 
   releaseMeetingSeal(startedAt: number, authGeneration: number): void {

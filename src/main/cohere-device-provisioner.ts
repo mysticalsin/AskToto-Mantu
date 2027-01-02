@@ -7,14 +7,17 @@
  * main thread never blocks on disk I/O.
  */
 import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createWriteStream } from 'node:fs'
 import { access, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { appFetch } from './net/app-request'
+import { isNetworkFailure } from '@shared/bundle-response'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   COHERE_DEVICE_TIERS,
+  COHERE_MIN_DISK_BYTES,
   COHERE_TIER_PRIORITY,
   cohereTierFileUrl,
   evaluateCohereHardware,
@@ -25,13 +28,16 @@ import {
   type CohereDeviceTierSpec,
   type CohereTierFile
 } from '@shared/cohere-device-tier'
+import { bytesOnDisk, continuesPart, openResumablePart, proxyFetch } from './resumable-part'
 import { packagedParakeetRuntimeAvailable } from './features/components/speech-pack/package-runtime-state'
 import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
 import * as loggerMod from './logger'
 import { hostAllowed } from './net/egress-policy'
 import { parakeetRelease, type CohereSherpaFiles } from './parakeet'
+import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlockedNow } from './speech-downloads-blocked'
 import * as storeMod from './store'
 import { readFreeDiskBytes } from './whisper-device-provisioner'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 const GIB = 1024 ** 3
 const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
@@ -51,9 +57,11 @@ export interface CohereProvisionerDeps {
   readSpecs: (refreshMemory: boolean) => Promise<CohereDeviceHardwareSpecs>
   runtimeAvailable: () => Promise<boolean>
   isCloudOnly: () => boolean
+  /** Why the company allows no download now: `localSpeechPack: blocked`, or a policy that cannot be verified. */
+  downloadsBlocked?: () => boolean | string | Promise<boolean | string>
   egressAllowed: (host: string) => boolean
   selectedEngine: () => string
-  fetchImpl: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>
+  fetchImpl: (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<Response>
   releaseHost: () => Promise<void>
   log: { info: (...args: unknown[]) => void; warn: (...args: unknown[]) => void }
 }
@@ -64,6 +72,12 @@ const GENERIC_ERROR = 'Cohere Transcribe 2 could not be downloaded. Try again.'
 const VERIFY_ERROR = 'The downloaded Cohere Transcribe 2 model did not pass SHA-256 verification.'
 
 /** Sanitized error message safe for UI display (never leaks local filesystem paths). */
+/** For a computer that can run the model, only not at this moment: what the person can do about it. */
+const shortNow = ({ freeDiskBytes }: CohereDeviceHardwareSpecs): string =>
+  typeof freeDiskBytes === 'number' && freeDiskBytes < COHERE_MIN_DISK_BYTES
+    ? 'Not enough free disk space for Cohere Transcribe 2. It needs at least 1.2 GB.'
+    : 'Not enough free memory for Cohere Transcribe 2 right now. Close other apps, then try again.'
+
 export function cohereDeviceUserError(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error)
   if (text.startsWith('Not enough free disk space') || text.startsWith('This device does not meet')) return text
@@ -73,7 +87,7 @@ export function cohereDeviceUserError(error: unknown): string {
   if (/sha256|did not verify|expected /i.test(text)) return VERIFY_ERROR
   const leaked = /\/Users|\\Users|Application Support|[A-Za-z]:\\/.test(text)
   if (leaked && /\b(ENOENT|EACCES|EPERM|ENOSPC|EIO)\b/.test(text)) return SAVE_ERROR
-  if (/\b(ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN)\b|network|offline|fetch failed/i.test(text)) {
+  if (isNetworkFailure(text) || /network|offline/i.test(text)) {
     return CONNECTION_ERROR
   }
   if (leaked || /[\\/]/.test(text)) return GENERIC_ERROR
@@ -87,16 +101,6 @@ async function pathExists(filePath: string): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-function sha256File(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(filePath)
-    stream.on('data', (chunk: string | Buffer) => hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
 }
 
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY'])
@@ -180,7 +184,7 @@ async function downloadAndVerifyFile(
   onBytes: (delta: number) => void
 ): Promise<void> {
   const partPath = `${destPath}.part`
-  await rm(partPath, { force: true })
+  const resume = await openResumablePart(partPath, file.bytes)
   const controller = new AbortController()
   const onParentAbort = (): void => {
     if (!controller.signal.aborted) controller.abort(signal.reason ?? new Error('cancelled'))
@@ -198,13 +202,14 @@ async function downloadAndVerifyFile(
   let out: ReturnType<typeof createWriteStream> | null = null
   let closed: Promise<void> | null = null
   try {
-    const res = await fetchImpl(url, { signal: controller.signal })
+    const res = await fetchImpl(url, { signal: controller.signal, headers: resume.headers })
     if (controller.signal.aborted) throw abortedError(controller.signal)
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     if (!res.body) throw new Error('Empty response body')
 
-    const hash = createHash('sha256')
-    out = createWriteStream(partPath, { flags: 'w', mode: 0o600 })
+    const appending = await continuesPart(res, resume)
+    const hash = appending ? resume.hash : createHash('sha256')
+    out = createWriteStream(partPath, { flags: appending ? 'a' : 'w', mode: 0o600 })
     let streamErr: Error | null = null
     closed = new Promise<void>((resolve) => {
       out!.once('close', () => resolve())
@@ -215,7 +220,8 @@ async function downloadAndVerifyFile(
     })
 
     const reader = res.body.getReader()
-    let written = 0
+    let written = appending ? resume.have : 0
+    if (written) onBytes(written)
     let streamDone = false
     try {
       while (true) {
@@ -321,6 +327,7 @@ async function downloadAndVerifyFile(
     }
     const digest = hash.digest('hex')
     if (digest !== file.sha256) {
+      await rm(partPath, { force: true })
       throw new Error(`SHA-256 mismatch for ${file.filename}`)
     }
     await atomicReplace(partPath, destPath)
@@ -331,7 +338,7 @@ async function downloadAndVerifyFile(
       out = null
       closed = null
     }
-    await rm(partPath, { force: true }).catch(() => undefined)
+    // What arrived stays for the next try; bytes that cannot be right are dropped when it opens.
     throw err
   } finally {
     signal.removeEventListener('abort', onParentAbort)
@@ -366,9 +373,10 @@ function defaultDeps(): CohereProvisionerDeps {
     readSpecs: (refreshMemory) => defaultReadSpecs(rootDir(), refreshMemory),
     runtimeAvailable: () => packagedParakeetRuntimeAvailable(),
     isCloudOnly: () => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})),
+    downloadsBlocked: speechDownloadsBlockedNow,
     egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
     selectedEngine: () => storeMod.getSettings?.().asrEngine ?? 'parakeet',
-    fetchImpl: (url, init) => net.fetch(url, init),
+    fetchImpl: proxyFetch((url, init) => appFetch(url, init)),
     releaseHost: () => parakeetRelease(),
     log: {
       info: (...args) => loggerMod.mainLog.info(...args),
@@ -379,7 +387,9 @@ function defaultDeps(): CohereProvisionerDeps {
 
 export interface CohereDeviceProvisioner {
   getState(): Promise<CohereDeviceState>
+  canEverRun(): Promise<boolean>
   install(options?: { explicit?: boolean }): Promise<InstalledCohereTier | null>
+  stop(): Promise<void>
   remove(): Promise<void>
   bestInstalledTier(): Promise<InstalledCohereTier | null>
   triggerAutoProvisionIfSelected(): void
@@ -449,7 +459,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     if (pending) return pending
     const task = (async (): Promise<boolean> => {
       try {
-        const digest = await sha256File(filePath)
+        const digest = await sha256OfFile(filePath)
         if (digest !== spec.sha256) {
           verifiedCache.delete(filePath)
           return false
@@ -497,8 +507,28 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     return { tier: spec, files: filesForTier(spec) }
   }
 
+  /** What already arrived needs no more room, or a full disk would rule out the model that is nearly here. */
+  const readSpecs = async (refreshMemory: boolean): Promise<CohereDeviceHardwareSpecs> => {
+    const specs = await deps.readSpecs(refreshMemory)
+    const free = specs.freeDiskBytes
+    if (free === null || free === undefined) return specs
+    const id = COHERE_TIER_PRIORITY[0]
+    const kept = await bytesOnDisk(tierDir(id), tiers[id].files)
+    // Nor is a resume whose remainder fits held to the floor for starting a download.
+    const fits = kept > 0 && free + kept >= tiers[id].totalBytes + DISK_HEADROOM_BYTES
+    return { ...specs, freeDiskBytes: fits ? Math.max(free + kept, COHERE_MIN_DISK_BYTES) : free + kept }
+  }
+
+  /** Cores, total memory and runtime only: free memory, room and kept bytes change between two presses. */
+  const canEverRun = async (): Promise<boolean> => {
+    if (deps.isCloudOnly() || !(await deps.runtimeAvailable())) return false
+    const specs = await deps.readSpecs(false)
+    return evaluateCohereHardware({ ...specs, availableMemoryBytes: specs.totalMemoryBytes, freeDiskBytes: null })
+      .eligible
+  }
+
   const getState = async (): Promise<CohereDeviceState> => {
-    const specs = await deps.readSpecs(!memoryRefreshedOnce)
+    const specs = await readSpecs(!memoryRefreshedOnce)
     memoryRefreshedOnce = true
     const decision = evaluateCohereHardware(specs)
     const runtimeOk = !deps.isCloudOnly() && (await deps.runtimeAvailable())
@@ -515,15 +545,18 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     const done = installedTierId && !inflight ? tiers[installedTierId].totalBytes : bytesDone
     const progress = installedTierId && !inflight ? 1 : total > 0 ? Math.max(0, Math.min(1, done / total)) : 0
 
-    const effectiveStatus: CohereDeviceModelStatus = !available
-      ? 'unavailable'
-      : inflight
-        ? 'downloading'
-        : activeTierId !== null
-          ? 'ready'
-          : status === 'error'
-            ? 'error'
-            : 'idle'
+    // A transfer under way stays 'downloading' when free memory drops meanwhile: nothing may start a second one.
+    const effectiveStatus: CohereDeviceModelStatus = activeDownloadTierId
+      ? 'downloading'
+      : !available
+        ? 'unavailable'
+        : inflight
+          ? 'downloading'
+          : activeTierId !== null
+            ? 'ready'
+            : status === 'error'
+              ? 'error'
+              : 'idle'
 
     return {
       status: effectiveStatus,
@@ -566,11 +599,12 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
         if (!explicit && (await isUserRemoved())) return null
         if (abort.signal.aborted || removeDepth > 0) return null
 
-        const specs = await deps.readSpecs(true)
+        const specs = await readSpecs(true)
         memoryRefreshedOnce = true
         if (abort.signal.aborted || removeDepth > 0) return null
         const decision = evaluateCohereHardware(specs)
         if (!decision.eligible) {
+          if (await canEverRun()) throw new Error(shortNow(specs))
           throw new Error(`This device does not meet Cohere Transcribe 2 requirements (${decision.reason}).`)
         }
 
@@ -586,6 +620,9 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
         }
         if (abort.signal.aborted || removeDepth > 0) return null
 
+        const blocked = await deps.downloadsBlocked?.()
+        if (blocked) throw new Error(typeof blocked === 'string' ? blocked : SPEECH_DOWNLOADS_BLOCKED)
+        if (abort.signal.aborted || removeDepth > 0) return null
         if (!deps.egressAllowed(HUGGINGFACE_HOST)) {
           throw new Error('Model downloads from huggingface.co are blocked by network policy.')
         }
@@ -666,6 +703,12 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     return run
   }
 
+  /** Stop on a model card: what arrived stays for the next try, and nothing restarts it by itself. */
+  const stop = async (): Promise<void> => {
+    await setUserRemoved(true)
+    stopDownload?.abort(new Error('cancelled'))
+  }
+
   const remove = async (): Promise<void> => {
     removeDepth += 1
     try {
@@ -701,7 +744,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     })
   }
 
-  return { getState, install, remove, bestInstalledTier, triggerAutoProvisionIfSelected }
+  return { getState, canEverRun, install, stop, remove, bestInstalledTier, triggerAutoProvisionIfSelected }
 }
 
 let singleton: CohereDeviceProvisioner | null = null
@@ -710,8 +753,10 @@ function getSingleton(): CohereDeviceProvisioner {
 }
 
 export const getCohereDeviceState = (): Promise<CohereDeviceState> => getSingleton().getState()
+export const canEverRunCohere = (): Promise<boolean> => getSingleton().canEverRun()
 export const installCohereModel = (options?: { explicit?: boolean }): Promise<InstalledCohereTier | null> =>
   getSingleton().install(options)
+export const stopCohereDownload = (): Promise<void> => getSingleton().stop()
 export const removeCohereModel = (): Promise<void> => getSingleton().remove()
 export const bestInstalledCohereTier = (): Promise<InstalledCohereTier | null> => getSingleton().bestInstalledTier()
 export const maybeAutoInstallCohereForDevice = (options?: {

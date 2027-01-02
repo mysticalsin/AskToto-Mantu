@@ -1,5 +1,6 @@
 import { app, shell, safeStorage } from 'electron'
-import { readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { forgetHeldWrite, heldBytes, saveKeepingNewest } from './infra/storage/held-writes'
 import { join } from 'node:path'
 import type { ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
@@ -8,10 +9,13 @@ import { auditSubjectId, redactedSignInDenial } from './auth-audit-id'
 import { auditLog, mainLog, setAuditActor } from './logger'
 import { usesMasterKeyBackend, encryptSecret, decryptSecret } from './secrets'
 import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
-import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
+import { adminManagedConfigPath } from './win-security'
+import { forgetKnownFiles, knownToExist } from './infra/storage/known-files'
+import { adminPolicyText, signInText, userPolicyText } from './sign-in-files'
 import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
   embeddedAzure,
+  envAzure,
   leaseEnforced,
   lkgWriteAllowed,
   managedRankFields,
@@ -65,36 +69,24 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
  * Goal (per Tony): Métis can only be used by someone signed in with a Mantu Microsoft account, so usage is attributable and tied to the user's Dust identity. Sign-in is locked to the org tenant AND the allowed email domain.
  *
  * Activation needs an Entra app registration ("Mobile and desktop applications" platform, redirect
- * `http://localhost`). Provide via env, managed-config, or Keychain service name:
+ * `http://localhost`). Provide via managed-config or Keychain service name, in a development run also via env:
  *   AZURE_CLIENT_ID        — Entra application (client) ID
  *   AZURE_TENANT_ID        — Mantu tenant ID (locks sign-in to the org)
  *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" or "mantu.com,amaris.com" (rejects accounts outside these domains)
  *
  * Until those are set, a packaged build fails closed: requireAuth() stays false and the SignInWall stays
- * up (see noSsoAccessAllowed). Unpackaged dev builds, machine-wide managed-config `allowNoSso: true`, or
- * ASKTOTO_ALLOW_NO_SSO=1 keep the single-user pass-through where signIn() reports configured:false. Validated identity is encrypted to survive restarts.
+ * up (see noSsoAccessAllowed). Unpackaged dev builds, machine-wide managed-config `allowNoSso: true`, or ASKTOTO_ALLOW_NO_SSO=1
+ * on a harness launch (inspector live) keep the single-user pass-through where signIn() reports configured:false. Validated identity is encrypted to survive restarts.
  */
 
 type Session = AuthSession
 
-function readUserManagedRaw(): string | null {
-  try {
-    return readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8')
-  } catch {
-    return null
-  }
-}
-
-/** Env, then a usable admin triple, then the build-time default, then Keychain, then Settings, then sticky LKG. */
+/** Env (development only), a usable admin triple, the build-time default, Keychain, Settings, sticky LKG. */
 function rankCurrentAzure(): RankedAzure | null {
   const sticky = isStickyConfigured()
   return rankAzureConfig({
-    env: {
-      clientId: process.env.AZURE_CLIENT_ID,
-      tenantId: process.env.AZURE_TENANT_ID,
-      allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN
-    },
-    ...managedRankFields(readTrustedAdminManaged(), readUserManagedRaw()),
+    env: envAzure(),
+    ...managedRankFields(adminPolicyText(), userPolicyText()),
     embedded: embeddedAzure(),
     keychain: readKeychainAzure,
     settings: readSettingsAzure(),
@@ -128,20 +120,22 @@ function writeStickyConfigured(): void {
       /* best-effort */
     }
   }
+  forgetKnownFiles(path)
 }
 
 function clearStickyConfigured(): void {
+  const path = stickyConfiguredPath()
   try {
-    const path = stickyConfiguredPath()
     if (existsSync(path)) rmSync(path)
   } catch {
     /* best-effort */
   }
+  forgetKnownFiles(path)
 }
 
 function isStickyConfigured(): boolean {
   try {
-    return existsSync(stickyConfiguredPath())
+    return knownToExist(stickyConfiguredPath())
   } catch {
     return false
   }
@@ -167,6 +161,7 @@ function writeLkgConfig(config: AzureConfig): boolean {
   } catch {
     return false
   }
+  forgetKnownFiles(lkgConfigPath())
   const readBack = readLkgConfig()
   return (
     readBack.clientId === config.clientId &&
@@ -177,7 +172,7 @@ function writeLkgConfig(config: AzureConfig): boolean {
 
 function readLkgConfig(): Partial<AzureConfig> {
   try {
-    const value = JSON.parse(readFileSync(lkgConfigPath(), 'utf8'))
+    const value = JSON.parse(signInText(lkgConfigPath()) ?? '')
     const clientId = String(value?.clientId || '').trim()
     const tenantId = String(value?.tenantId || '').trim()
     const allowedDomain = String(value?.allowedDomain || '')
@@ -191,38 +186,33 @@ function readLkgConfig(): Partial<AzureConfig> {
 }
 
 function clearLkgConfig(): void {
+  const path = lkgConfigPath()
   try {
-    const path = lkgConfigPath()
     if (existsSync(path)) rmSync(path)
   } catch {
     /* best-effort */
   }
+  forgetKnownFiles(path)
 }
 
 function msalCachePath(): string {
   return join(app.getPath('userData'), 'msal-cache.bin')
 }
 
-/** Write a secret file via tmp+rename so a crash or full disk never leaves a truncated session or token
- *  cache. `bestEffort` swallows the failure for the read-path migrations, which retry on the next launch. */
+/** Durable write; a held file is written later. `bestEffort` is for the read-path migrations, which retry next launch. */
 function writeSecretFileAtomically(path: string, blob: Buffer, bestEffort = false): void {
-  const tmp = `${path}.tmp`
   try {
-    writeFileSync(tmp, blob, { mode: 0o600 })
-    renameSync(tmp, path)
+    saveKeepingNewest(path, blob, 0o600)
   } catch (e) {
     if (!bestEffort) throw e
-  } finally {
-    rmSync(tmp, { force: true }) // gone already after a successful rename
   }
 }
 
 /**
- * An MSAL token cache persisted to disk, encrypted at rest (same discipline as saveSession + the
- * API-key vault). File backend is used in dev; safeStorage in prod. Migration: if the file was
- * written by safeStorage it is re-saved with the current backend on first read.
- * This is what lets a Graph access token survive past the interactive sign-in so getGraphToken()
- * can acquireTokenSilent later (e.g. to read the calendar). Never logged.
+ * An MSAL token cache persisted to disk, encrypted at rest (same discipline as saveSession + the API-key vault).
+ * File backend in dev, safeStorage in prod; a file written by safeStorage is re-saved with the current backend on
+ * first read. This is what lets a Graph access token survive past the interactive sign-in, so getGraphToken() can
+ * acquireTokenSilent later (e.g. to read the calendar). Never logged.
  */
 export function makeCachePlugin(): ICachePlugin {
   let cacheFileRead = false // set by beforeCacheAccess; afterCacheAccess never creates the file for an emptied store
@@ -230,7 +220,7 @@ export function makeCachePlugin(): ICachePlugin {
     beforeCacheAccess: async (ctx: TokenCacheContext): Promise<void> => {
       let json: string | null = null
       try {
-        const buf = readFileSync(msalCachePath())
+        const buf = heldBytes(msalCachePath()) ?? readFileSync(msalCachePath())
         cacheFileRead = true
         if (usesMasterKeyBackend()) {
           try {
@@ -374,6 +364,7 @@ export function resetSpeechAuthProfile(): void {
 /** Call after the profile archive/path switch has completed. This releases the pre-archive reload
  * suspension so the next boundary can read only the new profile's session file. */
 export function completeSpeechAuthProfileReset(): void {
+  forgetKnownFiles(app.getPath('userData'))
   profileBoundaryEpoch += 1
   suspendedSpeechAuthProfilePath = null
   session = null
@@ -410,6 +401,8 @@ function clearSession(): void {
   invalidateSpeechAuthLease()
   speechAuthSessionEpoch += 1
   session = null
+  forgetHeldWrite(sessionPath())
+  forgetHeldWrite(msalCachePath())
   try {
     if (existsSync(sessionPath())) rmSync(sessionPath())
   } catch {
@@ -546,7 +539,7 @@ function loadSession(): void {
   loaded = true
   loadedForUserData = currentUserData
   try {
-    const buf = readFileSync(sessionPath())
+    const buf = heldBytes(sessionPath()) ?? readFileSync(sessionPath())
     let json: string | null = null
 
     // Try the master-key backend first (dev/QA file keystore AND packaged macOS login-Keychain master key).
@@ -720,7 +713,10 @@ export function isSpeechAuthLeaseCurrent(lease: SpeechAuthLease | null): boolean
 
 const purgeDeps: PurgeDeps = {
   hasSession: () => (loadSession(), !!session),
-  wipeCache: () => rmSync(msalCachePath(), { force: true })
+  wipeCache: () => {
+    forgetHeldWrite(msalCachePath())
+    rmSync(msalCachePath(), { force: true })
+  }
 }
 
 export async function signIn(opts?: { beforeOpenBrowser?: () => void }): Promise<SignInResult> {

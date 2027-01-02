@@ -7,26 +7,19 @@
  * `scripts/tar-bz2-extract.mjs`, verifies the extracted ONNX byte length + SHA-256, and atomically
  * renames it into `<userData>/models/speaker/segmentation.onnx`.
  */
-import { createHash } from 'node:crypto'
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  renameSync,
-  rmSync,
-  statSync,
-  statfsSync
-} from 'node:fs'
-import { rename } from 'node:fs/promises'
+import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statfsSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { app, net } from 'electron'
+import { appFetch } from './net/app-request'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { extractTarBz2Windows } from '../../scripts/tar-bz2-extract.mjs'
 import { mainLog } from './logger'
 import * as storeMod from './store'
+import { renameWhenFree } from './infra/storage/durable-write'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 export const SEGMENTATION_MODEL_URL =
   'https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx'
@@ -94,19 +87,9 @@ export function resolveSegmentationModelPath(
   return bundled
 }
 
-function sha256OfFile(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(filePath)
-    stream.on('data', (chunk: string | Buffer) => hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
-}
-
 async function fileMatchesPinned(filePath: string, expectedBytes: number, expectedSha256: string): Promise<boolean> {
   try {
-    if (statSync(filePath).size !== expectedBytes) return false
+    if ((await stat(filePath)).size !== expectedBytes) return false
     const actual = await sha256OfFile(filePath)
     return actual.toLowerCase() === expectedSha256.toLowerCase()
   } catch {
@@ -237,7 +220,7 @@ async function ensureOnce(deps: EnsureSegmentationModelDeps): Promise<EnsureSegm
   safeUnlink(extractDir)
   safeUnlink(modelPartial)
 
-  const fetchImpl = deps.fetchImpl ?? (net && typeof net.fetch === 'function' ? net.fetch.bind(net) : fetch)
+  const fetchImpl = deps.fetchImpl ?? (net && typeof net.fetch === 'function' ? appFetch : fetch)
   if (!isTarBz2) {
     try {
       await downloadToFile(url, modelPartial, fetchImpl)
@@ -251,7 +234,7 @@ async function ensureOnce(deps: EnsureSegmentationModelDeps): Promise<EnsureSegm
         safeUnlink(modelPartial)
         return { ok: false, reason: 'verify', error: 'PyAnnote model.onnx failed SHA-256 verification.' }
       }
-      await rename(modelPartial, dest)
+      await renameWhenFree(modelPartial, dest)
       mainLog.info('[speaker-segmentation] PyAnnote 3.0 segmentation model ready at', dest)
       return { ok: true, path: dest, source: 'downloaded' }
     } catch (err) {
@@ -291,7 +274,7 @@ async function ensureOnce(deps: EnsureSegmentationModelDeps): Promise<EnsureSegm
     }
     renameSync(candidate, modelPartial)
     safeUnlink(extractDir)
-    renameSync(modelPartial, dest)
+    await renameWhenFree(modelPartial, dest)
     mainLog.info('[speaker-segmentation] PyAnnote 3.0 segmentation model ready at', dest)
     return { ok: true, path: dest, source: 'downloaded' }
   } catch (err) {

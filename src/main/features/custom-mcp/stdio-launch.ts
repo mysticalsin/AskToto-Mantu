@@ -5,13 +5,13 @@
  * immediately before every spawn. Everything the OS or the registration supplies is injected, so the Windows rules
  * are testable on any host. Verdicts carry closed reason words, never a path, hash or environment value.
  */
-import { createHash } from 'node:crypto'
-import { createReadStream, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import type { CustomMcpTransport } from '@shared/custom-mcp'
 import { listedHttpsServer, type CustomMcpPolicy, type PolicyServer } from './policy'
 import { buildStdioEnv, StdioEnvError } from './stdio-env'
 import { buildSpawn, defaultSpawnDeps, normalizeExecPath, samePinnedPath, type SpawnDeps } from './win-spawn'
+import { sha256OfFile } from '../../infra/storage/file-digest'
 
 type StdioTransportSpec = Extract<CustomMcpTransport, { kind: 'stdio' }>
 
@@ -63,17 +63,6 @@ export type StdioPrepare = () => Promise<{
 const INTERPRETER =
   /^(cmd|powershell|powershell_ise|pwsh|bash|sh|zsh|dash|ksh|csh|tcsh|fish|python[\d.]*w?|py|pyw|uv|uvx|java|javaw|deno|bun|node|wscript|cscript|mshta|rundll32|regsvr32|perl|ruby|php|docker)(\.exe|\.cmd|\.bat|\.com)?$/i
 
-/** SHA-256 of a file, read as a stream (never loaded whole). */
-export function sha256File(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    createReadStream(file)
-      .on('error', reject)
-      .on('data', (chunk) => hash.update(chunk))
-      .on('end', () => resolve(hash.digest('hex')))
-  })
-}
-
 /** Bare `node` means the managed Node running the pinned script (the first argument). */
 const isNodeMode = (t: StdioTransportSpec): boolean => /^node(\.exe)?$/i.test(t.executable)
 
@@ -82,7 +71,7 @@ const deny = (reason: StdioRefusalReason): StdioVerdict => ({ ok: false, rule: R
 export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
   const platform = deps.platform ?? process.platform
   const realpath = deps.realpath ?? ((p: string) => realpathSync.native(p))
-  const hashFile = deps.hashFile ?? sha256File
+  const hashFile = deps.hashFile ?? sha256OfFile
   const pathApi = platform === 'win32' ? path.win32 : path.posix
 
   /**
@@ -150,18 +139,17 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
       (p) => p !== null && INTERPRETER.test(p.split(/[\\/]/).pop() ?? '')
     )
     if (policy.servers === null) return interpreter ? null : { sha256: pin.sha256, server: null }
-    const server = policy.servers.find(
+    const entries = policy.servers.filter(
       (s): s is Extract<PolicyServer, { kind: 'command' }> =>
         s.kind === 'command' && s.sha256 === pin.sha256 && samePinned(s.path)
     )
-    if (!server) return null
-    if (interpreter && !server.args) return null
-    // The pin covers the invocation: the registration's arguments (after the script in node mode) must equal the pinned ones.
-    if (server.args) {
-      const given = isNodeMode(t) ? t.args.slice(1) : t.args
-      if (given.length !== server.args.length || given.some((a, i) => a !== server.args![i])) return null
-    }
-    return { sha256: pin.sha256, server }
+    // The pin covers the invocation: the registration's arguments (after the script in node mode) must equal the pinned
+    // ones. One program can serve several entries, so the arguments also say which entry this is.
+    const given = isNodeMode(t) ? t.args.slice(1) : t.args
+    const server =
+      entries.find((s) => s.args?.length === given.length && s.args.every((a, i) => a === given[i])) ??
+      (interpreter ? undefined : entries.find((s) => !s.args))
+    return server ? { sha256: pin.sha256, server } : null
   }
 
   return {

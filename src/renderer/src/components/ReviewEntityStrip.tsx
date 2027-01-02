@@ -37,9 +37,16 @@ export interface StripChip {
   id?: string
 }
 
+/** A title is compared without case or its "..." cut mark. */
+const titleKey = (name: string | undefined): string =>
+  (name ?? '')
+    .replace(/(\.{3}|…)\s*$/, '')
+    .trim()
+    .toLowerCase()
+
 /** The chips one extraction yields: every named person, the account, and the deal (skipping blanks).
  *  Order mirrors the extraction's own emphasis: account first, then people, then the deal. */
-export function stripChips(x: MeetingExtraction | null): StripChip[] {
+export function stripChips(x: MeetingExtraction | null, title?: string): StripChip[] {
   if (!x) return []
   const chips: StripChip[] = []
   if (x.account && x.account.name.trim()) {
@@ -49,34 +56,45 @@ export function stripChips(x: MeetingExtraction | null): StripChip[] {
     if (p.name.trim()) chips.push({ kind: 'person', name: p.name, confidence: p.confidence })
   }
   if (x.deal && x.deal.name.trim()) {
-    // The extraction's deal object carries no own confidence field — a deal chip inherits the account's
-    // read when present (a deal is only ever named alongside its account), else EXTRACTED.
-    chips.push({ kind: 'deal', name: x.deal.name, confidence: x.account?.confidence ?? 'EXTRACTED' })
+    // The extraction gives a deal no confidence of its own, and the company's says nothing about it.
+    chips.push({ kind: 'deal', name: x.deal.name, confidence: 'INFERRED' })
   }
-  return chips
+  // The meeting's own title is not something found in the meeting.
+  const own = [titleKey(title), titleKey(x.title24)].filter(Boolean)
+  return chips.filter((chip) => !own.includes(titleKey(chip.name)))
 }
 
-/** Resolve each chip's entity id by exact (case-insensitive) name/alias match against the brain's live
- *  entities. A chip that resolves nothing stays id-less (display-only). Pure — no IPC here. */
+/**
+ * Resolve each chip's entity by exact (case-insensitive) name/alias match against the brain's live entities, and show
+ * the name that entity has now: after a correction the meeting's own spelling is only an alias. A chip that resolves
+ * nothing stays id-less (display-only). Pure: no IPC here.
+ */
 export function resolveEntityIds(chips: StripChip[], read: BrainRead): StripChip[] {
-  const index = new Map<string, string>()
-  const register = (kind: EntityKind, name: string, id: string): void => {
+  type Entity = { id: string; name: string; aliases: string[] }
+  const groups: [EntityKind, Entity[]][] = [
+    ['person', read.people],
+    ['account', read.accounts],
+    ['deal', read.deals]
+  ]
+  const index = new Map<string, Entity>()
+  const register = (kind: EntityKind, name: string, entity: Entity): void => {
     const key = `${kind}:${name.trim().toLowerCase()}`
-    if (!index.has(key)) index.set(key, id)
+    if (!index.has(key)) index.set(key, entity)
   }
-  for (const p of read.people) {
-    register('person', p.name, p.id)
-    for (const a of p.aliases) register('person', a, p.id)
-  }
-  for (const a of read.accounts) {
-    register('account', a.name, a.id)
-    for (const al of a.aliases) register('account', al, a.id)
-  }
-  for (const d of read.deals) {
-    register('deal', d.name, d.id)
-    for (const al of d.aliases) register('deal', al, d.id)
-  }
-  return chips.map((c) => ({ ...c, id: index.get(`${c.kind}:${c.name.trim().toLowerCase()}`) }))
+  // Current names first, so an old alias never takes a name another entity has now.
+  for (const [kind, list] of groups) for (const entity of list) register(kind, entity.name, entity)
+  for (const [kind, list] of groups)
+    for (const entity of list) for (const alias of entity.aliases) register(kind, alias, entity)
+  const seen = new Set<string>()
+  return chips.flatMap((chip): StripChip[] => {
+    const hit = index.get(`${chip.kind}:${chip.name.trim().toLowerCase()}`)
+    if (!hit) return [{ ...chip, id: undefined }]
+    // Two spellings of one record are one chip.
+    const key = `${chip.kind}:${hit.id}`
+    if (seen.has(key)) return []
+    seen.add(key)
+    return [{ ...chip, name: hit.name, id: hit.id }]
+  })
 }
 
 /** Confidence → badge rendering decision: EXTRACTED is plain (no badge), INFERRED gets a hollow badge,
@@ -107,7 +125,7 @@ function Badge({ badge }: { badge: { label: string; variant: 'hollow' | 'warn' }
   )
 }
 
-export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Element | null {
+export function ReviewEntityStrip({ file, title }: { file: string | null; title?: string }): JSX.Element | null {
   const [chips, setChips] = useState<StripChip[] | null>(null)
   const [dismissed, setDismissed] = useState(false)
   const [editing, setEditing] = useState<number | null>(null)
@@ -137,7 +155,7 @@ export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Elemen
         if (x) {
           const read = await window.toto.brainRead()
           if (cancelled) return
-          setChips(resolveEntityIds(stripChips(x), read))
+          setChips(resolveEntityIds(stripChips(x, title), read))
           return
         }
       } catch {
@@ -159,7 +177,7 @@ export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Elemen
       cancelled = true
       if (timer) window.clearTimeout(timer)
     }
-  }, [file])
+  }, [file, title])
 
   if (!file || dismissed || !chips || chips.length === 0) return null
 

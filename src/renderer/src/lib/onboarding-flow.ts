@@ -73,10 +73,11 @@ export function sceneAfterCoach(): OnboardingScene {
   return 'appearance'
 }
 
-/** Only "Turn on now" switches the coach on; the default and "Turn on later" leave it off. */
+/** "Turn on now" switches the coach on; "Turn on later" leaves it off, and switches it off if it was on. */
 export type CoachChoice = 'later' | 'now'
-export function coachSettingsPatch(choice: CoachChoice): { liveCoach: true } | null {
-  return choice === 'now' ? { liveCoach: true } : null
+export function coachSettingsPatch(choice: CoachChoice, on = false): { liveCoach: boolean } | null {
+  if (choice === 'now') return { liveCoach: true }
+  return on ? { liveCoach: false } : null
 }
 
 /** Appearance Continue lands on Your setup. */

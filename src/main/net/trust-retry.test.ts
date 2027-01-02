@@ -9,7 +9,7 @@ const trustError = () =>
 function setup(opts: { settled?: boolean; status?: string } = {}) {
   let settled = opts.settled ?? false
   let generation = 0
-  const install = vi.fn(() => {
+  const install = vi.fn(async () => {
     settled = true
     if ((opts.status ?? 'installed') === 'installed') generation += 1
     return { status: opts.status ?? 'installed' }
@@ -97,6 +97,25 @@ describe('CA-DEFER withOsTrustRetry', () => {
     const results = await both
     expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled'])
     expect(install).toHaveBeenCalledTimes(1)
+    expect(base).toHaveBeenCalledTimes(4)
+  })
+
+  it('waits for an install that is still reading the store; every request that failed meanwhile gets its retry', async () => {
+    let answer!: (outcome: { status: string }) => void
+    const reading = new Promise<{ status: string }>((resolve) => (answer = resolve))
+    const deps: TrustRetryDeps = { isSettled: () => false, install: () => reading, generation: () => 0 }
+    const asked = new Set<unknown>()
+    const base = vi.fn(async (input: string | URL | Request) => {
+      if (asked.has(input)) return new Response('ok')
+      asked.add(input)
+      throw trustError()
+    })
+    const wrapped = withOsTrustRetry(base as unknown as typeof fetch, deps)
+    const both = Promise.all([wrapped('https://a.example/'), wrapped('https://b.example/')])
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(base).toHaveBeenCalledTimes(2)
+    answer({ status: 'installed' })
+    await expect(both).resolves.toHaveLength(2)
     expect(base).toHaveBeenCalledTimes(4)
   })
 

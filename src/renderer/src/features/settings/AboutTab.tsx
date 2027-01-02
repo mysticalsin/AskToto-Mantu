@@ -88,7 +88,7 @@ export function AboutTab({ onOpenReport }: { onOpenReport?: () => void } = {}): 
       <Section title="Why “Métis”" icon={Sparkles}>
         <div className="mx-auto flex max-w-[460px] flex-col items-center gap-3 px-2 py-1 text-center">
           <MetisMark size={76} />
-          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[color:var(--cl-primary)]">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[color:var(--color-accent-text)]">
             Μῆτις · Greek Mythology
           </span>
           <div className="h-px w-10 bg-[var(--cl-border)]" aria-hidden="true" />
@@ -104,7 +104,7 @@ export function AboutTab({ onOpenReport }: { onOpenReport?: () => void } = {}): 
             href="https://www.linkedin.com/in/marc-bisiou-1a79ba78/"
             target="_blank"
             rel="noopener noreferrer"
-            className="no-drag font-medium text-[color:var(--cl-primary)] transition-colors hover:underline"
+            className="no-drag font-medium text-[color:var(--color-accent-text)] transition-colors hover:underline"
           >
             Marc Bisiou
           </a>
@@ -117,7 +117,7 @@ export function AboutTab({ onOpenReport }: { onOpenReport?: () => void } = {}): 
             href="https://www.linkedin.com/in/berichard/"
             target="_blank"
             rel="noopener noreferrer"
-            className="no-drag font-medium text-[color:var(--cl-primary)] transition-colors hover:underline"
+            className="no-drag font-medium text-[color:var(--color-accent-text)] transition-colors hover:underline"
           >
             Benjamin Richard
           </a>{' '}
@@ -126,7 +126,7 @@ export function AboutTab({ onOpenReport }: { onOpenReport?: () => void } = {}): 
             href="https://www.linkedin.com/in/yanezsondagur/"
             target="_blank"
             rel="noopener noreferrer"
-            className="no-drag font-medium text-[color:var(--cl-primary)] transition-colors hover:underline"
+            className="no-drag font-medium text-[color:var(--color-accent-text)] transition-colors hover:underline"
           >
             Yanez Sondagur
           </a>
@@ -138,7 +138,7 @@ export function AboutTab({ onOpenReport }: { onOpenReport?: () => void } = {}): 
             href="https://www.linkedin.com/in/tonywalteur/"
             target="_blank"
             rel="noopener noreferrer"
-            className="no-drag font-medium text-[color:var(--cl-primary)] transition-colors hover:underline"
+            className="no-drag font-medium text-[color:var(--color-accent-text)] transition-colors hover:underline"
           >
             Tony Walteur
           </a>

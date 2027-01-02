@@ -42,6 +42,13 @@ function offsetMs(text: string): Array<number | undefined> | undefined {
   }
 }
 
+/** The words said in a saved meeting. Its headings, recap, speaker labels and the app's own notes are not words. */
+export function spokenWordCount(document: string): number {
+  return readLegacyTranscript(document)
+    .filter((line) => !(line.speaker === 'unknown' && line.name === 'Note'))
+    .reduce((sum, line) => sum + line.text.split(/\s+/).filter(Boolean).length, 0)
+}
+
 /** Backward-compatible public Markdown parser; it makes no claim of retained word provenance. */
 export function readLegacyTranscript(text: string, startedAt?: number): TranscriptLine[] {
   // Format written by saveMeeting: **[HH:MM:SS] Them:**, **You:**, or an imported recording's **Speaker:**.

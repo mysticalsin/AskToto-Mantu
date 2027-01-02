@@ -1,6 +1,11 @@
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { CloudSpeechController } from './cloud-speech-controller'
-import type { ListenAudioChannel, ListenMicCapture, ListenSpeaker } from './listen-audio-channels'
+import {
+  tellWorklet,
+  type ListenAudioChannel,
+  type ListenMicCapture,
+  type ListenSpeaker
+} from './listen-audio-channels'
 
 const PAUSE_ACCEPT_MS = 8000
 const PAUSE_DRAIN_CEILING_MS = 4000
@@ -25,6 +30,7 @@ function suspendChannels(channels: Partial<Record<ListenSpeaker, ListenAudioChan
 /** Resume contexts that were suspended for a refused pause. A closed context is already finished. */
 export function resumeListenChannels(channels: Partial<Record<ListenSpeaker, ListenAudioChannel>>): void {
   for (const channel of Object.values(channels)) {
+    tellWorklet(channel, 'resume')
     const ctx = channel?.ctx
     if (!ctx) continue
     void ctx.resume().catch((error: unknown) => {
@@ -106,22 +112,12 @@ export function beginListenPauseEffects(host: ListenPauseEffectHost): void {
     void pauseOperation.finally(() => host.finishBrokerPause(pauseOperation))
     return
   }
-  const flushAll = (): void => {
-    for (const channel of Object.values(host.channels())) {
-      try {
-        channel?.worklet.port.postMessage('flush')
-      } catch {
-        /* a closed worklet port has nothing left to flush */
-      }
-    }
-  }
-  flushAll()
+  for (const channel of Object.values(host.channels())) tellWorklet(channel, 'pause')
   const startedAt = Date.now()
   const waitThenSuspend = (): void => {
     if (!host.paused()) return
     const drained = host.queueEmpty() && !host.busy()
     if (drained || Date.now() - startedAt > PAUSE_DRAIN_CEILING_MS) {
-      flushAll()
       suspendChannels(host.channels())
       return
     }
@@ -230,6 +226,11 @@ export function createListenPauseController(runtime: () => ListenPauseRuntime): 
       if (phase === 'capturing') void commit(false)
     },
     afterCommit: (previous, next, mainCapturing) => {
+      if (hold && next === 'paused' && !flight) {
+        // Main accepted after the time limit and only published it: the pause is in force, so nothing may be taken in.
+        hold = false
+        runtime().beginEffects(runtime().epoch())
+      }
       if (!hold || next !== 'capturing') return
       if (!mainCapturing && previous === 'capturing') return
       void commit(mainCapturing)

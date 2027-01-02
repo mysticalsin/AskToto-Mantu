@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FEEDBACK_TEXT_MAX_CHARS } from '@shared/feedback-contract'
 import type { FeedbackPreview } from '@shared/feedback-ipc'
 import { mountComponent, textOf, type El } from '../../test-helpers/hook-runtime'
+import { ToggleRow } from '../../ui/Toggle'
 import { NavigationGuardService } from '../../lib/navigation-guard'
 import { provisionalOnboardingSettings } from '../../lib/onboarding-boot'
 import { AboutTab } from '../settings/AboutTab'
@@ -11,6 +12,7 @@ import {
   SettingsReportSidebarFooter
 } from '../settings/SettingsReportModal'
 import { Settings } from '../settings/SettingsRoot'
+import { SettingsSidebar } from '../settings/SettingsSidebar'
 import {
   FeedbackOpenBridge,
   ReporterForm,
@@ -38,8 +40,9 @@ function press(view: ReturnType<typeof mountComponent>, label: string): void {
   button.props.onClick?.({ preventDefault() {}, stopPropagation() {} })
 }
 
+/** The settings switch row with this name: it draws on and off, and its label is the switch's spoken name. */
 function switched(view: ReturnType<typeof mountComponent>, label: string): El {
-  return view.one((el) => el.props.role === 'switch' && el.props['aria-label'] === label, label)
+  return view.one((el) => el.type === ToggleRow && el.props.label === label, label)
 }
 
 function previewOf(): FeedbackPreview {
@@ -116,27 +119,26 @@ describe('ReporterForm', () => {
   it('stays blank until begin settles, then Problem includes logs and not a screenshot', async () => {
     const { view } = await form('bug')
     expect(view.text()).toContain('Problem')
-    expect(switched(view, 'Include logs').props['aria-checked']).toBe(true)
-    expect(switched(view, 'Include a screenshot of the Métis window').props['aria-checked']).toBe(false)
+    expect(switched(view, 'Include logs').props.on).toBe(true)
+    expect(switched(view, 'Include a screenshot of the Métis window').props.on).toBe(false)
     expect(view.one((el) => textOf(el) === 'Send', 'send').props.disabled).toBe(true)
     view.unmount()
   })
 
   it('keeps logs on by default across Problem, Idea, Feedback, and crash segments', async () => {
     const idea = await form('feature')
-    expect(switched(idea.view, 'Include logs').props['aria-checked']).toBe(true)
-    expect(idea.view.text()).toContain('twalteur@amaris.com')
-    expect(idea.view.text()).toContain('tberbessou@mantu.com')
+    expect(switched(idea.view, 'Include logs').props.on).toBe(true)
+    expect(idea.view.text()).not.toContain('@') // the form names nobody
     press(idea.view, 'Feedback')
     await idea.view.settle()
-    expect(switched(idea.view, 'Include logs').props['aria-checked']).toBe(true)
-    switched(idea.view, 'Include logs').props.onClick?.({ preventDefault() {}, stopPropagation() {} })
+    expect(switched(idea.view, 'Include logs').props.on).toBe(true)
+    switched(idea.view, 'Include logs').props.onChange(false)
     await idea.view.settle()
-    expect(switched(idea.view, 'Include logs').props['aria-checked']).toBe(false)
+    expect(switched(idea.view, 'Include logs').props.on).toBe(false)
     idea.view.unmount()
     const crash = await form('crash')
-    expect(switched(crash.view, 'Include logs').props['aria-checked']).toBe(true)
-    expect(switched(crash.view, 'Include a screenshot of the Métis window').props['aria-checked']).toBe(false)
+    expect(switched(crash.view, 'Include logs').props.on).toBe(true)
+    expect(switched(crash.view, 'Include a screenshot of the Métis window').props.on).toBe(false)
     crash.view.unmount()
   })
 
@@ -191,6 +193,20 @@ describe('ReporterForm', () => {
     expect(view.text()).toContain('hello')
     expect(view.text()).not.toContain('app.log')
     view.unmount()
+  })
+
+  it('says what the button does on each kind of computer and names nobody', async () => {
+    for (const [transport, line] of [
+      ['operator', 'Send passes the report to the Operator service of your organisation.'],
+      ['email', 'Send opens a mail draft. It goes only when you press Send there.'],
+      ['none', 'Save report writes it to a folder you choose. Nothing is sent.']
+    ] as const) {
+      begin.mockResolvedValue({ ok: true, draftId: DRAFT, availability: { transport } })
+      const { view } = await form('bug')
+      expect(view.text()).toContain(line)
+      expect(view.text()).not.toContain('@')
+      view.unmount()
+    }
   })
 
   it('saves instead of sending when transport is not configured', async () => {
@@ -319,8 +335,9 @@ describe('ReporterForm', () => {
       onClose: () => undefined
     })
     await view.settle()
-    const privacy = view.one((el) => el.props.id === 'settings-tab-privacy', 'privacy')
-    privacy.props.onClick?.({})
+    // The sidebar is its own component (specs/006-settings-focus); its props are the interface a click reaches.
+    const sidebar = view.one((el) => el.type === SettingsSidebar, 'sidebar')
+    sidebar.props.onSelect?.('privacy', 'click')
     await view.settle()
     expect(view.all().some((el) => el.type === AboutTab)).toBe(false)
     requestReporter('crash')
@@ -367,8 +384,9 @@ describe('ReporterForm', () => {
     })
     await view.settle()
     const headerBtn = view.one((el) => el.type === SettingsReportHeaderButton, 'header report button')
-    const sidebarBtn = view.one((el) => el.type === SettingsReportSidebarFooter, 'sidebar report button')
-    expect(sidebarBtn).toBeDefined()
+    // The sidebar's report button (SettingsReportSidebarFooter, checked above) reaches Settings through onReport.
+    const sidebar = view.one((el) => el.type === SettingsSidebar, 'sidebar')
+    expect(sidebar.props.onReport).toBeTypeOf('function')
 
     headerBtn.props.onClick?.()
     await view.settle()
@@ -380,12 +398,10 @@ describe('ReporterForm', () => {
     await view.settle()
     expect(view.all().filter((el) => el.type === SettingsReportModal)).toHaveLength(0)
 
-    const aboutTabBtn = view.one((el) => el.props.id === 'settings-tab-about', 'about tab')
-    aboutTabBtn.props.onClick?.({})
+    view.one((el) => el.type === SettingsSidebar, 'sidebar').props.onSelect?.('about', 'click')
     await view.settle()
 
-    const freshSidebarBtn = view.one((el) => el.type === SettingsReportSidebarFooter, 'sidebar report button on about')
-    freshSidebarBtn.props.onClick?.()
+    view.one((el) => el.type === SettingsSidebar, 'sidebar on about').props.onReport?.()
     await view.settle()
     expect(view.all().filter((el) => el.type === SettingsReportModal)).toHaveLength(1)
     expect(view.all().filter((el) => el.type === ReporterForm)).toHaveLength(0)
@@ -518,6 +534,38 @@ describe('ReporterForm', () => {
     view.unmount()
   })
 
+  it.each([
+    ['outlook-desktop-eml', 'Your report is ready as a mail in Outlook. It is sent only when you press Send there.'],
+    ['outlook-web', 'Your report is ready as a mail in Outlook Web. It is sent only when you press Send there.'],
+    ['mailto', 'Your report is ready as a mail. It is sent only when you press Send in your mail app.']
+  ] as const)('says the report is not sent yet when only a draft was opened (%s)', async (delivery, expected) => {
+    send.mockResolvedValueOnce({ ok: true, status: 'sent', ticketId: 'MFB-1234ABCD', delivery })
+    const { view } = await form('bug')
+    await type(view, 'once')
+    press(view, 'Send')
+    await view.settle()
+    expect(textOf(view.one((el) => el.props['aria-live'] === 'polite', 'result line'))).toBe(expected)
+    const receipt = textOf(view.one((el) => el.props['data-reporter'] === 'sent-receipt', 'receipt'))
+    expect(receipt).toContain('Not sent yet')
+    view.unmount()
+  })
+
+  it('keeps Sent for a report Métis delivered itself, and says when it is still waiting', async () => {
+    for (const [status, line, card] of [
+      ['sent', 'Sent', 'Sent to Operator & local log bundle saved'],
+      ['queued', 'Queued; it will send when Métis is online.', 'Waiting to go to Operator & local log bundle saved']
+    ] as const) {
+      send.mockResolvedValueOnce({ ok: true, status, ticketId: 'MFB-1234ABCD', delivery: 'operator' })
+      const { view } = await form('bug')
+      await type(view, 'once')
+      press(view, 'Send')
+      await view.settle()
+      expect(textOf(view.one((el) => el.props['aria-live'] === 'polite', 'result line'))).toBe(line)
+      expect(textOf(view.one((el) => el.props['data-reporter'] === 'sent-receipt', 'receipt'))).toContain(card)
+      view.unmount()
+    }
+  })
+
   it('PLATFORM-AC-37: a crash report sends with logs on, previews the zip entries and names the zip in the receipt', async () => {
     preview.mockResolvedValue({
       ok: true,
@@ -534,7 +582,7 @@ describe('ReporterForm', () => {
       }
     })
     const { view } = await form('crash')
-    expect(switched(view, 'Include logs').props['aria-checked']).toBe(true)
+    expect(switched(view, 'Include logs').props.on).toBe(true)
     press(view, 'Preview')
     await view.settle()
     const shown = view.one((el) => el.props['data-preview'] === 'feedback', 'preview')

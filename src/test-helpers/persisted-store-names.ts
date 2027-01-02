@@ -42,6 +42,9 @@ export function mainSources(mainRoot: string): string[] {
   return out
 }
 
+/** A store that keeps one file per account puts the account's mark in the name: it is the same store to disclose and erase. */
+const ACCOUNT_MARK = /\$\{(?:localMark|currentMark|voiceprintMark)\(\)\}/g
+
 /** Modules whose persisted names all sit inside one folder that another row already covers. */
 export const SKIPPED_MODULE_PREFIXES: ReadonlyMap<string, string> = new Map([
   ['brain/', 'files inside the brain root, erased whole by the brain rows'],
@@ -54,7 +57,7 @@ export const SKIPPED_MODULE_PREFIXES: ReadonlyMap<string, string> = new Map([
 
 export function scanPersistedNames(mainRoot: string): PersistedHit[] {
   const files = mainSources(mainRoot)
-  const texts = new Map(files.map((file) => [file, readFileSync(file, 'utf8')]))
+  const texts = new Map(files.map((file) => [file, readFileSync(file, 'utf8').replace(ACCOUNT_MARK, '')]))
   const globalConsts = new Map<string, string | null>()
   for (const text of texts.values()) {
     for (const m of text.matchAll(CONST_DECL)) {
@@ -128,7 +131,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['store.ts::key-${provider}.bin', skip(CREDENTIAL)],
   ['store.ts::managed-config.json', store('managed-config.json')],
   ['store.ts::settings.json', store('settings.json')],
-  ['embedded-cloudflare-key.ts::key.json', skip(RESOURCE)],
   ['embedded-operator-enroll.ts::enroll.json', skip(RESOURCE)],
   ['license-lease-key.ts::pubkey.json', skip(RESOURCE)],
   ['operator-skill-key.ts::pubkey.json', skip(RESOURCE)],
@@ -158,8 +160,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/dictation/dictation-dictionary.ts::${partition}.dd1', store('dictation-memory')],
   ['features/dictation/dictation-history.ts::${partition}.dh1', store('dictation-memory')],
   ['features/dictation/dictation-journal.ts::${id}.dj1', store('dictation-memory')],
-  ['features/dictation/clip-recovery.ts::.active.json', store('dictation-recovery')],
-  ['features/dictation/clip-recovery.ts::.clip.json', store('dictation-recovery')],
   ['features/dictation/voice-insights.ts::voice-insights.json', store('dictation-insights')],
   ['features/user-memory/user-memory-store.ts::${partition}.um1', store('user-memory')],
   ['features/export/diagnostics-bundle.ts::boot-incomplete.json', store('boot-incomplete.json')],
@@ -182,6 +182,8 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['profile-recovery-files.ts::auth-configured.flag', store('auth-configured.flag')],
   ['profile-recovery-files.ts::auth-session.bin', store('auth-session.bin')],
   ['profile-recovery-files.ts::settings.json', store('settings.json')],
+  ['profile-recovery-files.ts::voice-memos.json', store('voice-memos.json')],
+  ['removed-cloudflare-key.ts::key-cloudflare.bin', skip(CREDENTIAL)],
   ['selftest.ts::managed-config.json', store('managed-config.json')],
   ['selftest.ts::settings.json', store('settings.json')],
   ['graphify.ts::graph.json', store('graph')],
@@ -213,7 +215,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['logger.ts::audit.log', store('logs')],
   ['logger.ts::main.log', store('logs')],
   ['metrics.ts::audit.log', store('logs')],
-  ['mcp/pushQueue.ts::mcp-push-queue.json', store('mcp-push-queue.json')],
+  ['lifecycle/mcp-push-queue-runtime.ts::mcp-push-queue.json', store('mcp-push-queue.json')],
   ['memory-partition/erasure-fence.ts::erasures.v1.json', store('identity')],
   ['memory-partition/partition-ledger.ts::memory-partitions.v1.json', store('identity')],
   ['mode-skills.ts::lock.json', skip(MANIFEST)],
@@ -303,7 +305,18 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['lifecycle/next-wave-wiring.ts::webhook-outbox.json', store('webhook-outbox.json')],
   ['lifecycle/next-wave-wiring.ts::recap-templates.json', store('recap-templates.json')],
   ['lifecycle/next-wave-wiring.ts::auto-filing-rules.json', store('auto-filing-rules.json')],
-  ['lifecycle/next-wave-wiring.ts::voice-memos.json', store('voice-memos.json')]
+  ['lifecycle/next-wave-wiring.ts::voice-memos.json', store('voice-memos.json')],
+  ['features/meetings/recap-templates.ts::recap-template-choice.json', store('metis-workflows')],
+  ['lifecycle/speech-speed-wiring.ts::speech-speed.json', store('speech-speed.json')],
+  ['lifecycle/speech-models-wiring.ts::speech-speed.json', store('speech-speed.json')],
+  ['update/update-receipt.ts::update-failed-version.json', store('update-failed-version.json')],
+  ['features/answer-cache/general-answer-cache-store.ts::${mine}.bin', store('general-answer-cache')],
+  ['features/data-rights/erasers.ts::unsaved-meetings', store('unsaved-meetings')],
+  ['account-stores.ts::receipts.v1.json', store('transcript-receipts')],
+  ['account-stores.ts::manifest.json', store('meeting-audio')],
+  ['features/export/diagnostics-zip.ts::README.txt', skip('a file inside the diagnostics ZIP the owner exports')],
+  ['features/export/diagnostics-zip.ts::main.log', skip('a file inside the diagnostics ZIP the owner exports')],
+  ['features/export/diagnostics-zip.ts::audit.log', skip('a file inside the diagnostics ZIP the owner exports')]
 ])
 
 /** The review of one hit, or undefined when none exists (the tests then fail with the hit's key). */

@@ -95,8 +95,8 @@ describe('OptionalComponentsSection (G87)', () => {
       expect(text).toContain(`Privacy note of ${id}`)
     }
     expect(text).toContain('huggingface.co')
-    expect(text).toContain('150 MB download')
-    expect(text).toContain('200 MB on disk')
+    expect(text).toContain('157 MB download')
+    expect(text).toContain('210 MB on disk')
   })
 
   it('lists the components that are not removable, with provider and privacy', () => {
@@ -139,7 +139,7 @@ describe('OptionalComponentsSection (G87)', () => {
     expect(before.text).not.toContain('Confirm remove')
     const after = render({ plan })
     expect(after.text).toContain('Remove Whisper (offline speech)?')
-    expect(after.text).toContain('frees about 200 MB')
+    expect(after.text).toContain('frees about 210 MB')
     expect(after.text).toContain('Cloud speech or Apple Speech')
     expect(after.text).toContain('meetings and notes are not touched')
     expect(after.text).toContain('Confirm remove')
@@ -149,16 +149,18 @@ describe('OptionalComponentsSection (G87)', () => {
   it('shows the receipt with freed bytes', () => {
     const { text } = render({ receipt, receipts: [receipt] })
     expect(text).toContain('Removed Whisper (offline speech)')
-    expect(text).toContain('Freed 200 MB (measured)')
+    expect(text).toContain('Freed 210 MB (measured)')
     expect(text).toContain('Files confirmed gone.')
-    expect(text).toContain('Free disk space: 5.0 GB before, 5.2 GB after')
+    expect(text).toContain('Free disk space: 5.37 GB before, 5.58 GB after')
     expect(text).toContain('Removal history (1)')
   })
 
   it('formats sizes without inventing precision', () => {
     expect(formatBytes(1536)).toBe('2 KB')
     expect(formatBytes(5 * 1024 * 1024)).toBe('5 MB')
-    expect(formatBytes(3 * 1024 ** 3)).toBe('3.0 GB')
+    expect(formatBytes(3 * 1024 ** 3)).toBe('3.22 GB')
+    // The pinned Whisper Base of the model cards reads the same here as there.
+    expect(formatBytes(160_609_290)).toBe('161 MB')
   })
 
   it('remove and confirm buttons show visible focus (G91)', () => {

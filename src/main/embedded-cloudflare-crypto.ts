@@ -1,6 +1,7 @@
 /**
- * embedded-cloudflare-crypto.ts — the RUNTIME decryptor for the optional installer-embedded Cloudflare
- * proxy key (docs/CLOUDFLARE.md). This is the shipped counterpart of the build-time encryptor in
+ * embedded-cloudflare-crypto.ts: the RUNTIME decryptor for the embedded operator enrolment token
+ * (embedded-operator-enroll.ts). The name is older: it once also read an embedded Cloudflare key, which no
+ * build writes any more. This is the shipped counterpart of the build-time encryptor in
  * scripts/lib/embedded-cloudflare-crypto.mjs; both read the SAME parameters from embedded-key-material.json,
  * and embedded-cloudflare-crypto.test.ts encrypts with the script and decrypts here so the two can never
  * silently drift.
@@ -10,7 +11,7 @@
  *
  * SECURITY HONESTY: the passphrase (appId + obfuscationSecret) ships inside the app, so this is
  * OBFUSCATION, not secrecy. Anyone with the binary can re-derive the key and decrypt the blob — it only
- * raises the bar above a plaintext file. The token-never-ships option is the Worker proxy. Do NOT claim
+ * raises the bar above a plaintext file. Do NOT claim
  * this "cannot be reverse engineered".
  */
 import { createDecipheriv, scryptSync } from 'node:crypto'

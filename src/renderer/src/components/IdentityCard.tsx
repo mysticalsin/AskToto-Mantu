@@ -17,13 +17,16 @@ export function passAriaLabel(snap: IdentitySnapshot, managedTier: ManagedTier =
   return `Métis member pass. Member ${snap.memberNumberLabel}. ${snap.deviceName}. License ${licenseWord(snap, managedTier)}.`
 }
 
+// "Personal" names an activated personal edition only. With nothing activated the pass says so, rather than
+// implying a personal licence the person never chose (specs/006-settings-focus, D-2).
 function licenseWord(snap: IdentitySnapshot, managedTier: ManagedTier = null): string {
   if (managedTier) return managedTier === 'metis-light' ? 'Métis Light' : 'Métis'
   if (snap.license.state === 'licensed' || snap.license.state === 'grace') {
     if (snap.license.edition === 'enterprise') return 'Enterprise'
     if (snap.license.edition === 'pro') return 'Pro'
+    return 'Personal'
   }
-  return 'Personal'
+  return 'Not activated'
 }
 
 export function IdentityCard({
@@ -108,16 +111,24 @@ export function IdentityCard({
       // settled card retains its last transform instead of rewriting two styles every screen refresh.
       const xSettled = Math.abs(sx.pos - tiltTarget.current.x) < 0.01 && Math.abs(sx.vel) < 0.05
       const ySettled = Math.abs(sy.pos - tiltTarget.current.y) < 0.01 && Math.abs(sy.vel) < 0.05
-      if (xSettled) { sx.pos = tiltTarget.current.x; sx.vel = 0 }
-      if (ySettled) { sy.pos = tiltTarget.current.y; sy.vel = 0 }
+      if (xSettled) {
+        sx.pos = tiltTarget.current.x
+        sx.vel = 0
+      }
+      if (ySettled) {
+        sy.pos = tiltTarget.current.y
+        sy.vel = 0
+      }
       tilt.current = { x: sx.pos, y: sy.pos }
       tiltVel.current = { x: sx.vel, y: sy.vel }
       applyTransform()
       if (moving || !xSettled || !ySettled) raf = requestAnimationFrame(tick)
     }
     const onVisibility = (): void => {
-      if (document.hidden) { cancelAnimationFrame(raf); raf = 0 }
-      else wake()
+      if (document.hidden) {
+        cancelAnimationFrame(raf)
+        raf = 0
+      } else wake()
     }
     wakeAnimation.current = wake
     document.addEventListener('visibilitychange', onVisibility)
@@ -240,10 +251,12 @@ export function IdentityCard({
           <p className="metis-pass-copy">
             {managedTier
               ? 'Managed licence verified. Features and AI readiness are shown below.'
-              : 'Activate your Métis licence below to connect this device to managed AI.'}
+              : 'No organisation seat is active on this device.'}
           </p>
           {snapshot.license.managedFilePresent && (
-            <p className="metis-pass-copy metis-pass-copy--soft">An offline licence file is on this device. Managed AI uses the Métis licence below.</p>
+            <p className="metis-pass-copy metis-pass-copy--soft">
+              An offline licence file is on this device. Managed AI uses the Métis licence below.
+            </p>
           )}
           {snapshot.license.seats != null && snapshot.license.state !== 'unlicensed' && (
             <p className="metis-pass-copy metis-pass-copy--soft">

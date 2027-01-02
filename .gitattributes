@@ -49,3 +49,6 @@ operator/**/*.woff2 binary
 # '\n      - name: ...\n' byte search. Pin LF so a Windows runner's core.autocrlf does not rewrite
 # the checked-out workflow into CRLF and break that search (same failure class as the entries above).
 .github/workflows/*.yml text eol=lf
+
+# Vendored TinyASR sources are checked byte for byte (native/tinyasr-core/SHA256SUMS): never rewrite line endings.
+native/tinyasr-core/vendor/** -text

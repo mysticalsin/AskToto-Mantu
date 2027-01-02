@@ -128,9 +128,7 @@ describe('window boundary cleanup', () => {
     expect(dropRepeatedBoundary('Send the proposal.', 'Proposal goes to legal today.')).toBe(
       'Proposal goes to legal today.'
     )
-    expect(dropRepeatedBoundary('close the meeting.', 'Meeting notes follow now.')).toBe(
-      'Meeting notes follow now.'
-    )
+    expect(dropRepeatedBoundary('close the meeting.', 'Meeting notes follow now.')).toBe('Meeting notes follow now.')
     expect(dropRepeatedBoundary('I will send the report', 'the report to legal tomorrow')).toBe(
       'the report to legal tomorrow'
     )
@@ -140,24 +138,23 @@ describe('window boundary cleanup', () => {
     expect(dropRepeatedBoundary('heard the word', 'word')).toBe('word')
     expect(restoreEchoMark('questions à la fin.', 'Fin.')).toBe('questions à la fin.')
     expect(restoreEchoMark('questions à la fin!', 'Fin.')).toBe('questions à la fin!')
-    expect(dropTrailingEcho('Nous déciderons. questions à la fin Fin.')).toBe(
-      'Nous déciderons. questions à la fin.'
-    )
-    expect(dropTrailingEcho('Nous déciderons. questions à la fin Fin!')).toBe(
-      'Nous déciderons. questions à la fin!'
-    )
-    expect(dropTrailingEcho('Nous déciderons. questions à la fin Fin?')).toBe(
-      'Nous déciderons. questions à la fin?'
-    )
+    expect(dropTrailingEcho('Nous déciderons. questions à la fin Fin.')).toBe('Nous déciderons. questions à la fin.')
+    expect(dropTrailingEcho('Nous déciderons. questions à la fin Fin!')).toBe('Nous déciderons. questions à la fin!')
+    expect(dropTrailingEcho('Nous déciderons. questions à la fin Fin?')).toBe('Nous déciderons. questions à la fin?')
     expect(dropTrailingEcho('Nous déciderons. questions à la fin Fin.\r\n')).toBe(
       'Nous déciderons. questions à la fin.'
     )
-    expect(dropTrailingEcho('Nous déciderons. une équipe Équipe.')).toBe(
-      'Nous déciderons. une équipe.'
-    )
+    expect(dropTrailingEcho('Nous déciderons. une équipe Équipe.')).toBe('Nous déciderons. une équipe.')
     expect(dropTrailingEcho('fin Fin…')).toBe('fin.')
     expect(dropRepeatedBoundary('à la fin!', 'Fin')).toBe('')
     expect(dropRepeatedBoundary('   ', 'en premier')).toBe('en premier')
     expect(dropTrailingEcho('...')).toBe('...')
+  })
+})
+
+describe('lines a recognizer writes for a noise', () => {
+  it('drops punctuation alone and a sound named between asterisks, and keeps words', () => {
+    for (const line of ['...', '…', '*Bang*', '*crashing*']) expect(isNonSpeechLine(line)).toBe(true)
+    for (const line of ['1.0', 'Yes...', 'the *main* risk']) expect(isNonSpeechLine(line)).toBe(false)
   })
 })

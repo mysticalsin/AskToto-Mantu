@@ -100,43 +100,48 @@ function isStrongTeamsCallTitle(lower: string, linkedTitleLower: string): boolea
  * Deliberately excludes idle Teams/Zoom home & chat windows to avoid false triggers.
  */
 export function hasActiveCallWindow(titles: readonly string[], linkedCalendarTitle?: string | null): boolean {
+  return activeCallWindow(titles, linkedCalendarTitle) !== null
+}
+
+/** The title that makes this a call, or null. */
+export function activeCallWindow(titles: readonly string[], linkedCalendarTitle?: string | null): string | null {
   const linkedLower = normalizeTitle(linkedCalendarTitle ?? '')
   let teamsWindowCount = 0
-  let hasNonIdleTeamsWindow = false
+  let nonIdleTeamsWindow: string | null = null
 
   for (const raw of titles) {
     const lower = normalizeTitle(raw)
     if (!lower) continue
 
     if (lower.includes('zoom meeting') || lower.includes('zoom webinar') || lower.includes('meeting id')) {
-      return true
+      return raw
     }
     if (lower.includes('meet - ') || (lower.includes('google meet') && MEET_CODE_RE.test(lower))) {
-      return true
+      return raw
     }
     if (
       lower.includes('webex') &&
       (lower.includes('meeting') || lower.includes('call') || lower.includes('réunion') || lower.includes('appel'))
     ) {
-      return true
+      return raw
     }
     if (lower.includes('slack') && lower.includes('huddle')) {
-      return true
+      return raw
     }
     if (isStrongTeamsCallTitle(lower, linkedLower)) {
-      return true
+      return raw
     }
     if (isTeamsWindowTitle(lower)) {
       teamsWindowCount += 1
       const firstSegment = lower.split('|')[0]?.trim() ?? ''
       if (firstSegment && !TEAMS_IDLE_TABS.has(firstSegment)) {
-        hasNonIdleTeamsWindow = true
+        nonIdleTeamsWindow ??= raw
       }
     }
   }
 
   // New Teams opens a dedicated top-level meeting window alongside the main app window.
-  return teamsWindowCount >= 2 && hasNonIdleTeamsWindow
+  return teamsWindowCount >= 2 ? nonIdleTeamsWindow : null
 }
 
 export interface LinkedCalendarWindow {
@@ -145,11 +150,10 @@ export interface LinkedCalendarWindow {
 }
 
 const CALENDAR_START_LEAD_MS = 15 * 60_000
-const CALENDAR_END_GRACE_MS = 5 * 60_000
 
 /**
- * Find the scheduled non-all-day calendar meeting overlapping `sessionStartedAt`.
- * Returns null if no event overlaps or timestamps are unparseable.
+ * Find the scheduled meeting on, or about to start, at `sessionStartedAt`. A meeting already over or a block with
+ * nobody else and no call link says nothing about this recording: its end must not stop an unplanned call.
  */
 export function resolveLinkedCalendarWindow(
   events: readonly CalendarEvent[],
@@ -159,10 +163,11 @@ export function resolveLinkedCalendarWindow(
   let best: { title: string; endsAt: number; distance: number } | null = null
   for (const ev of events) {
     if (ev.allDay || !ev.start || !ev.end) continue
+    if (ev.attendees === 0 && !ev.online) continue
     const startMs = parseTimeMs(ev.start)
     const endMs = parseTimeMs(ev.end)
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue
-    if (sessionStartedAt < startMs - CALENDAR_START_LEAD_MS || sessionStartedAt > endMs + CALENDAR_END_GRACE_MS) {
+    if (sessionStartedAt < startMs - CALENDAR_START_LEAD_MS || sessionStartedAt >= endMs) {
       continue
     }
     const distance = Math.abs(sessionStartedAt - startMs)
@@ -196,6 +201,8 @@ export function formatAutoStopNotification(
 export interface SmartAutoStopControllerDeps {
   getConfig: () => MeetingDetectionConfig
   isListening: () => boolean
+  /** A paused meeting keeps its reservation; nothing said then is not silence. */
+  isPaused?: () => boolean
   /**
    * Enumerate currently open top-level window titles, or return `null` when window
    * enumeration is unavailable (e.g. macOS without Screen Recording permission).
@@ -293,6 +300,7 @@ export function createSmartAutoStopController(deps: SmartAutoStopControllerDeps)
       if (!listening || sessionStartedAt === null) {
         startSession(now)
       }
+      if (deps.isPaused?.()) lastSpeechAt = now
       const config = deps.getConfig()
       if (!config.smartAutoStop || stopTriggered) {
         return null

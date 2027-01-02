@@ -9,6 +9,11 @@ export interface UpdateReadyState {
   percent?: number
 }
 
+/** A failed download closes the progress toast; Settings reports the error. A ready or offered update stays. */
+export function afterUpdateError(prev: UpdateReadyState): UpdateReadyState {
+  return !prev.available && !prev.version && prev.percent != null ? { open: false } : prev
+}
+
 /** Mirrors main's updater events into App's `updateReady` state. */
 export function useUpdateReadySubscription(setUpdateReady: Dispatch<SetStateAction<UpdateReadyState>>): void {
   useEffect(() => {
@@ -29,7 +34,9 @@ export function useUpdateReadySubscription(setUpdateReady: Dispatch<SetStateActi
         prev.version && !prev.available ? prev : { open: true, available: false, percent: d?.percent }
       )
     )
+    const offError = window.toto.onUpdateError?.(() => setUpdateReady(afterUpdateError))
     return () => {
+      offError?.()
       offAvailable?.()
       offReady()
       offProgress()

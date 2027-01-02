@@ -122,13 +122,13 @@ export function createMonidClient(deps: MonidClientDeps) {
         return { ok: false, status: res.status, data: parsed, error: errorLabel(res.status, parsed) }
       }
       return { ok: true, status: res.status, data: parsed }
-    } catch (err) {
-      const aborted = controller.signal.aborted
+    } catch {
+      // The network's own words ("fetch failed") tell the person nothing.
       return {
         ok: false,
         status: 0,
         data: null,
-        error: aborted ? 'Monid lookup timed out.' : err instanceof Error ? err.message.slice(0, 140) : 'Network error.'
+        error: controller.signal.aborted ? 'Monid lookup timed out.' : 'Could not reach Monid.'
       }
     } finally {
       clearTimeout(timer)

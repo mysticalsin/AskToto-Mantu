@@ -20,7 +20,10 @@ import {
   selectActiveCalendarMeeting,
   setActiveMeetingContext
 } from './meeting-attendees-context'
+import { registerMeetingAttendeesIpc } from '../../ipc/meeting-attendees-ipc'
+import { noteCallWindowTitles, noteRecording, pinRecordingInvite } from '../../recording-invite'
 import type { CalendarEventWithAttendees } from '../../calendar'
+import { IPC } from '@shared/ipc'
 
 const NOW = Date.parse('2026-11-30T14:00:00Z')
 const MIN = 60_000
@@ -74,7 +77,7 @@ describe('attendee display name normalization and filtering', () => {
 })
 
 describe('active calendar meeting selection and attendee extraction', () => {
-  it('selects an ongoing or starting meeting overlapping [now - 15m, now + 20m] and skips cancelled/all-day', () => {
+  it('selects an ongoing or starting meeting running or starting within 5 minutes, and skips cancelled/all-day', () => {
     const chosen = selectActiveCalendarMeeting(
       [
         meeting({ subject: 'All day', allDay: true, startMs: NOW - 60 * MIN, endMs: NOW + 600 * MIN }),
@@ -84,8 +87,8 @@ describe('active calendar meeting selection and attendee extraction', () => {
         meeting({ subject: 'Ended too long ago', startMs: NOW - 60 * MIN, endMs: NOW - 20 * MIN }),
         meeting({
           subject: 'Starting soon',
-          startMs: NOW + 10 * MIN,
-          endMs: NOW + 40 * MIN,
+          startMs: NOW + 4 * MIN,
+          endMs: NOW + 34 * MIN,
           attendees: [{ name: 'Nia Quill', email: 'nia.quill@acme.test' }]
         })
       ],
@@ -126,7 +129,7 @@ describe('active calendar meeting selection and attendee extraction', () => {
     })
   })
 
-  it('prefers an Outlook invite with real attendees over a running solo Focus Time block', () => {
+  it('keeps a running solo block ahead of an invite that has not started', () => {
     const result = extractMeetingAttendees({
       nowMs: NOW,
       operatorEmail: 'quinn.host@acme.test',
@@ -152,7 +155,7 @@ describe('active calendar meeting selection and attendee extraction', () => {
     })
     expect(result).toEqual({
       operatorName: 'Quinn Host',
-      attendees: ['Marie Laurent']
+      attendees: []
     })
   })
 })
@@ -183,6 +186,9 @@ describe('refreshActiveMeetingAttendees and 1-on-1 safety invariant', () => {
   })
 
   it('resolves 1-on-1 single attendee only while at most 1 remote cluster exists', () => {
+    noteRecording(true, NOW, NOW)
+    pinRecordingInvite(NOW, { operatorName: 'Quinn Host', attendees: ['Sera Voss'], subject: 'Product sync' })
+    noteCallWindowTitles(['Product sync | Microsoft Teams'])
     setActiveMeetingContext({ operatorName: 'Quinn Host', attendees: ['Sera Voss'] })
     expect(activeSingleAttendeeName()).toBe('Sera Voss')
     expect(resolveSingleAttendeeForLiveCluster('Speaker 1', 1)).toBe('Sera Voss')
@@ -195,5 +201,31 @@ describe('refreshActiveMeetingAttendees and 1-on-1 safety invariant', () => {
     setActiveMeetingContext({ operatorName: 'Quinn Host', attendees: ['Sera Voss', 'Orin Pell'] })
     expect(activeSingleAttendeeName()).toBeNull()
     expect(resolveSingleAttendeeForLiveCluster('Speaker 1', 1)).toBeNull()
+    noteRecording(false)
+  })
+})
+
+describe('invitees asked for by the page after a call', () => {
+  /** The handler as the app registers it; the calendar as of now already holds the next meeting. */
+  function ask(startedAt?: number): Promise<{ attendees: string[] }> {
+    const handlers = new Map<string, (event: unknown, startedAt?: number) => Promise<{ attendees: string[] }>>()
+    registerMeetingAttendeesIpc({
+      ipcMain: { handle: (channel: string, handler: never) => void handlers.set(channel, handler) },
+      assertMainWindow: () => {},
+      requireAuth: () => true,
+      refreshAttendees: async () => ({ operatorName: null, attendees: ['Orin Pell'] })
+    })
+    return handlers.get(IPC.meetingActiveAttendees)!(undefined, startedAt)
+  }
+
+  it('are those of the invite the recording is booked on, never of the meeting that runs now', async () => {
+    const startedAt = NOW + 10 * MIN
+    noteRecording(true, startedAt, startedAt)
+    pinRecordingInvite(startedAt, { operatorName: null, attendees: ['Sera Voss'], subject: 'Product sync' })
+    expect((await ask(startedAt)).attendees).toEqual(['Orin Pell'])
+    noteRecording(false)
+    expect((await ask(startedAt)).attendees).toEqual(['Sera Voss'])
+    // A recording without an invite names nobody.
+    expect((await ask(startedAt + 1)).attendees).toEqual([])
   })
 })

@@ -62,7 +62,7 @@ export function DailyDigestToggle(): JSX.Element {
               Loading today&apos;s digest...
             </div>
           ) : digest ? (
-            <DailyDigestPanel digest={digest} />
+            <DailyDigestPanel digest={digest} onChanged={() => void loadDigest()} />
           ) : (
             <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3 py-2 text-[12px] text-[color:var(--color-ink-3)]">
               <span>Could not load today&apos;s digest.</span>

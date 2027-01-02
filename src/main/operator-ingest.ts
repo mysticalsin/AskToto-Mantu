@@ -58,8 +58,8 @@ if (HEARTBEAT_MS % POLICY_POLL_MS !== 0) {
   throw new Error('HEARTBEAT_MS must be divisible by POLICY_POLL_MS')
 }
 
-// Offline→online is detected within this window, well inside the 1 s immediate-refresh bound.
-const NETWORK_WATCH_MS = 500
+// Offline→online is detected within the 1 s immediate-refresh bound.
+const NETWORK_WATCH_MS = 1_000
 
 if (POLICY_POLL_MS % NETWORK_WATCH_MS !== 0) {
   throw new Error('POLICY_POLL_MS must be divisible by NETWORK_WATCH_MS')
@@ -687,9 +687,7 @@ export function pathTagForSeatProvider(
   viaOperator: boolean
 ): 'portal-cf' | 'portal-direct' | 'cli' | 'seat-local' | undefined {
   if (!provider) return undefined
-  if (viaOperator) {
-    return provider === 'cloudflare' ? 'portal-cf' : 'portal-direct'
-  }
+  if (viaOperator) return 'portal-direct'
   if (isCliProviderId(provider)) return 'cli'
   return 'seat-local'
 }

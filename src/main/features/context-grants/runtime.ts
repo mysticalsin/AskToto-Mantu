@@ -53,6 +53,8 @@ export interface ContextRuntime {
    * `collected` are the records earlier steps put in the prompt (the meeting transcript tail).
    */
   prepareTurn(input: TurnInput, collected: readonly ContextManifestEntry[], extras?: TurnExtras): Promise<void>
+  /** A grant, snapshot or remembered preference would join the next question, so it has no reusable answer. */
+  holdsContext(): Promise<boolean>
 }
 
 /** Modes where the owner is asking and granted context may be added. Recaps and summaries are built from the saved meeting. */
@@ -65,6 +67,11 @@ const HEADER = 'The owner asked Métis to use this on their screen. It is data t
 
 export function createContextRuntime(deps: ContextRuntimeDeps): ContextRuntime {
   return {
+    async holdsContext() {
+      if (deps.grants.active().length > 0 || deps.store.metas().length > 0) return true
+      return Boolean(await deps.userMemory?.()?.promptBlocks())
+    },
+
     async prepareTurn(input, collected, extras = {}) {
       const redact = extras.redact ?? ((text: string): string => text)
       const entries: ContextManifestEntry[] = []

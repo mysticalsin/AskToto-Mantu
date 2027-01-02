@@ -35,6 +35,12 @@ describe('t1171u screen-share default', () => {
     expect(hiddenFromScreenShare(true)).toBe(true)
   })
 
+  it('reads as visible on a system that cannot hide a window, whatever the setting says', () => {
+    expect(hiddenFromScreenShare(true, 'Linux x86_64')).toBe(false)
+    expect(hiddenFromScreenShare(true, 'MacIntel')).toBe(true)
+    expect(hiddenFromScreenShare(true, 'Win32')).toBe(true)
+  })
+
   it('does not fall back to hidden while renderer settings are still missing', () => {
     const app = readAppSurface()
     expect(app).not.toMatch(/contentProtection \?\? true/)

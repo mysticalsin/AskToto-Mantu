@@ -10,6 +10,7 @@ import {
   Panel,
   panelMaxHeight
 } from './Panel'
+import { TranscriptDisclosure } from './review/ReviewTranscript'
 import { readModuleSource } from '../../../test-helpers/module-source'
 
 function readAppSurface(): string {
@@ -32,8 +33,7 @@ function readAppSurface(): string {
  * Same class of bug as MQA-198 (in-bar answer), sibling surface, different reserve.
  */
 
-const read = (...p: string[]): string =>
-  readFileSync(join(__dirname, ...p), 'utf8').replace(/\r\n/g, '\n')
+const read = (...p: string[]): string => readFileSync(join(__dirname, ...p), 'utf8').replace(/\r\n/g, '\n')
 
 function stubAvail(availHeight: number): void {
   vi.stubGlobal('window', { screen: { availHeight } })
@@ -55,9 +55,7 @@ describe('MQA-291 — summary / recap Panel fits or scrolls, never clips', () =>
   it('MQA-291 — stays under the workArea-48 ceiling main clamps to, on every display size', () => {
     for (const avail of DISPLAYS) {
       const cap = panelMaxHeight(avail)
-      expect(cap + PANEL_CHROME_PX + RESIZE_QUANTIZE_PX).toBeLessThanOrEqual(
-        avail - WINDOW_BOTTOM_RESERVE_PX
-      )
+      expect(cap + PANEL_CHROME_PX + RESIZE_QUANTIZE_PX).toBeLessThanOrEqual(avail - WINDOW_BOTTOM_RESERVE_PX)
     }
   })
 
@@ -103,6 +101,16 @@ describe('MQA-291 — summary / recap Panel fits or scrolls, never clips', () =>
     const app = readAppSurface()
     const review = read('Review.tsx')
     const panel = read('Panel.tsx')
+    const transcript = renderToStaticMarkup(
+      <TranscriptDisclosure
+        speechLines={[{ t: 0, speaker: 'them', text: 'last line of the meeting' }]}
+        open
+        onOpenChange={() => undefined}
+        copied={false}
+        copyError=""
+        onCopy={() => undefined}
+      />
+    )
     // Review is the post-meeting Summary Tony opens. It must render inside <Panel>, not a second
     // overflow:hidden shell of its own.
     expect(app).toMatch(/<Panel>/)
@@ -111,7 +119,9 @@ describe('MQA-291 — summary / recap Panel fits or scrolls, never clips', () =>
     expect(panel).toMatch(/overscroll-y-contain/)
     expect(panel).toMatch(/data-panel-scroll/)
     // Transcript is intentionally not a nested 300px box — one panel scroll for the whole recap.
-    expect(review).toMatch(/No inner scroll/)
+    expect(review).toMatch(/<ReviewTranscript\b/)
+    expect(transcript).toContain('last line of the meeting')
+    expect(transcript).not.toMatch(/overflow(-y)?-(auto|scroll)|max-h-/)
     expect(review).toMatch(/<ListTree[\s\S]*Summary/)
   })
 })

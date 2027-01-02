@@ -17,6 +17,7 @@ type Unsub = () => void
 export function createCommandConfirmPreloadApi(ipc: Pick<IpcRenderer, 'on' | 'removeListener' | 'invoke'>): {
   onMetisCommandNotice(cb: (notice: MetisCommandNotice) => void): Unsub
   takeMetisCommandRecoveryNotices(): Promise<MetisCommandRecoveryNotice[]>
+  postOfferedTeamsNotice(index: number): Promise<void>
 } {
   return {
     onMetisCommandNotice(cb) {
@@ -31,6 +32,9 @@ export function createCommandConfirmPreloadApi(ipc: Pick<IpcRenderer, 'on' | 're
       }
       ipc.on(COMMAND_CONFIRM_IPC.notice, listener)
       return () => ipc.removeListener(COMMAND_CONFIRM_IPC.notice, listener)
+    },
+    async postOfferedTeamsNotice(index) {
+      await ipc.invoke(COMMAND_CONFIRM_IPC.postTeamsNotice, index)
     },
     async takeMetisCommandRecoveryNotices() {
       const raw: unknown = await ipc.invoke(COMMAND_CONFIRM_IPC.recoveryNotices)

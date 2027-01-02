@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { askToTurnCoachOn } from '../../lib/live-coach/turn-coach-on'
+import { reportImportCommandError } from '../../components/import-command-error'
+import { pickedFiles, skippedImportMessage, unstartedImportMessage } from '../../components/import-queue'
 import { adaptAcceleratorForPlatform } from '@shared/accelerator'
 import { DEFAULT_SHORTCUTS, type HotkeyAction, type PublicSettings } from '@shared/ipc'
 import type { CoachCue } from '@shared/live-coach/types'
@@ -10,8 +13,11 @@ import {
   type CommandPaletteState
 } from '../../lib/command-palette'
 import { isMac, isWindows } from '../../lib/keys'
+import { meetingNotes } from '../../lib/meeting-notes-live'
+import { ipcErrorMessage } from '../../lib/save-failure'
 import type { RecentMeetingRef } from '../../components/CompanyPrepPanel'
 import type { QuickKind } from '../../components/QuickActions'
+import { systemCanHideWindows } from '@shared/screen-share-visibility'
 
 export interface UseCommandPaletteInput {
   settings: PublicSettings | null
@@ -70,23 +76,6 @@ export interface QuickCommandsBuilderInput {
   includeOpenSettings?: boolean
 }
 
-const SCRATCHPAD_KEY = 'metis.coach.scratchpad'
-
-function appendLocalScratchpad(text: string): void {
-  const clean = text.trim()
-  if (!clean) return
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const raw = window.localStorage.getItem(SCRATCHPAD_KEY)
-      const prev: unknown = raw ? JSON.parse(raw) : []
-      const list = Array.isArray(prev) ? prev.filter((item): item is string => typeof item === 'string') : []
-      window.localStorage.setItem(SCRATCHPAD_KEY, JSON.stringify([...list, clean]))
-    }
-  } catch {
-    // Best-effort local storage persistence
-  }
-}
-
 export function buildCueDeeperPrompt(cue: CoachCue): string {
   const cite = cue.citation ? ` (source: ${cue.citation})` : ''
   return `Unpack this live call cue into 3 crisp, concrete talking points I can say right now: "${cue.say}"${cite}. Context: ${cue.why}`
@@ -109,21 +98,20 @@ export async function importMeetingAudioFromCommand(onOpenHistory?: () => void, 
   if (typeof pick !== 'function') return
   try {
     const picked = await pick()
-    if (!picked || picked.cancelled || picked.error) return
-    const tokens =
-      Array.isArray(picked.files) && picked.files.length > 0
-        ? picked.files
-            .map((file) => file.token)
-            .filter((token): token is string => typeof token === 'string' && token.length > 0)
-        : typeof picked.token === 'string' && picked.token.length > 0
-          ? [picked.token]
-          : []
-    if (tokens.length === 0) return
-    await window.toto?.importAudioStartBatch?.(tokens)
+    if (!picked || picked.cancelled) return
+    const tokens = pickedFiles(picked)
+      .map((file) => file.token)
+      .filter(Boolean)
+    const started = tokens.length ? await window.toto.importAudioStartBatch(tokens) : []
+    const problem = tokens.length
+      ? (unstartedImportMessage(tokens.length, started?.length ?? tokens.length) ?? skippedImportMessage(picked))
+      : (skippedImportMessage(picked) ?? 'Could not prepare the selected recordings.')
+    if (problem) reportImportCommandError(problem)
     afterRun?.()
     onOpenHistory?.()
-  } catch {
-    // Picker or batch start failed; leave the current view intact.
+  } catch (caught) {
+    reportImportCommandError(ipcErrorMessage(caught, 'Could not start the import.'))
+    onOpenHistory?.()
   }
 }
 
@@ -276,17 +264,23 @@ export function buildQuickCommands(input: QuickCommandsBuilderInput): CommandIte
           return
         }
         afterRun?.()
-        void patch?.({ liveCoach: !(settings?.liveCoach ?? false) })
+        if (settings?.liveCoach) void patch?.({ liveCoach: false })
+        else void askToTurnCoachOn(patch)
       }
     },
-    {
-      id: 'toggle-stealth',
-      label: settings?.contentProtection ? 'Show in screen share' : 'Hide from screen share',
-      group: 'Presence',
-      icon: 'privacy',
-      keywords: ['stealth', 'invisible', 'privacy', 'capture', 'zoom', 'teams'],
-      run: runAndFinish(onToggleStealth)
-    },
+    // Not offered where the system cannot hide a window: the command could change nothing.
+    ...(systemCanHideWindows()
+      ? [
+          {
+            id: 'toggle-stealth',
+            label: settings?.contentProtection ? 'Show in screen share' : 'Hide from screen share',
+            group: 'Presence',
+            icon: 'privacy',
+            keywords: ['stealth', 'invisible', 'privacy', 'capture', 'zoom', 'teams'],
+            run: runAndFinish(onToggleStealth)
+          } as const
+        ]
+      : []),
     {
       id: 'toggle-private-view',
       label: settings?.privateView ? 'Disable Private View' : 'Enable Private View',
@@ -358,7 +352,7 @@ export function buildQuickCommands(input: QuickCommandsBuilderInput): CommandIte
       label: 'Power and integrations',
       group: 'Settings',
       icon: 'settings',
-      keywords: ['mcp', 'webhooks', 'phone', 'qr', 'companion', 'local tools', 'connections'],
+      keywords: ['mcp', 'phone', 'qr', 'companion', 'local tools', 'connections'],
       run: () => openSettingsTab?.('connections')
     },
     {
@@ -519,9 +513,7 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
     )
   }, [])
 
-  const pinToScratchpad = useCallback((text: string): void => {
-    appendLocalScratchpad(text)
-  }, [])
+  const pinToScratchpad = useCallback((text: string): void => meetingNotes.add(text), [])
 
   const askDeeperFromCue = useCallback((cue: CoachCue): void => {
     const cbs = callbacksRef.current

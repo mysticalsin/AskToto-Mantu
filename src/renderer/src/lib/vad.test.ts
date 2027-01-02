@@ -227,6 +227,26 @@ describe('isSpeechLikeWindow — steady-background gate (them-channel boost fall
     expect(isSpeechLikeWindow(buf, buf.length)).toBe(false)
   })
 
+  it('drops a click on a digitally silent microphone, where there is no bed to compare it with', () => {
+    // A noise-suppressed or idle device delivers exact zeros. A device pop or a key press inside them is
+    // not speech, and the recognizer writes words nobody said when it is handed one.
+    const buf = envelope([
+      { rms: 0, sec: 0.2 },
+      { rms: 0.2, sec: 0.05 },
+      { rms: 0, sec: 0.7 }
+    ])
+    expect(isSpeechLikeWindow(buf, buf.length)).toBe(false)
+  })
+
+  it('keeps a short reply on a digitally silent microphone', () => {
+    const buf = envelope([
+      { rms: 0, sec: 0.2 },
+      { rms: 0.08, sec: 0.3 },
+      { rms: 0, sec: 0.7 }
+    ])
+    expect(isSpeechLikeWindow(buf, buf.length)).toBe(true)
+  })
+
   it('fails open on windows too short to judge (< 0.4s)', () => {
     const buf = envelope([{ rms: 0.03, sec: 0.3 }])
     expect(isSpeechLikeWindow(buf, buf.length)).toBe(true)

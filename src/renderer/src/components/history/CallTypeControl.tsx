@@ -138,7 +138,7 @@ export function CallTypeControl({ file, tabIndex }: { file: string; tabIndex?: n
         title={chip.title}
         disabled={working}
         onClick={() => setOpen((v) => !v)}
-        className={`no-drag focus-ring flex max-w-[150px] shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${
+        className={`no-drag focus-ring flex max-w-[220px] shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${
           error
             ? 'bg-black/25 text-[var(--color-danger)] ring-1 ring-inset ring-[var(--color-danger)]/40'
             : needs

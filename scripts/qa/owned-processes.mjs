@@ -44,7 +44,7 @@ function parseDarwinTable(output) {
 function parseWin32Table(output) {
   let parsed
   try {
-    parsed = JSON.parse(output)
+    parsed = JSON.parse(output.replace(/^\uFEFF/, ''))
   } catch {
     return []
   }
@@ -80,8 +80,11 @@ Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{
   started = if ($_.CreationDate) { [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() } else { 0 };
   exe = $_.ExecutablePath; cmd = $_.CommandLine } } | ConvertTo-Json -Compress`
 
-/** @returns {ProcessEntry[]} */
-export function listProcesses(platform) {
+/**
+ * @param {{ timeout?: number, maxBuffer?: number }} [limits] bounds for the Windows query
+ * @returns {ProcessEntry[]}
+ */
+export function listProcesses(platform, limits = {}) {
   if (platform === 'darwin') {
     const output = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,lstart=,comm='], {
       env: { ...process.env, LC_ALL: 'C' },
@@ -100,7 +103,8 @@ export function listProcesses(platform) {
       'powershell.exe'
     )
     const output = execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', WIN32_POWERSHELL_QUERY], {
-      encoding: 'utf8'
+      encoding: 'utf8',
+      ...limits
     })
     return parseProcessTable('win32', output)
   }
@@ -182,5 +186,9 @@ export function survivors(owned, table, { installRoot, platform }) {
 export function roleCounts(entries) {
   const counts = {}
   for (const entry of entries) counts[entry.role] = (counts[entry.role] ?? 0) + 1
-  return Object.fromEntries(Object.keys(counts).sort().map((role) => [role, counts[role]]))
+  return Object.fromEntries(
+    Object.keys(counts)
+      .sort()
+      .map((role) => [role, counts[role]])
+  )
 }

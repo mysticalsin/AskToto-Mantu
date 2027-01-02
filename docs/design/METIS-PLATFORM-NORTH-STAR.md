@@ -300,7 +300,7 @@ What "posture" means (mention, do not build):
 | Concern | Now | Later (after pack, when seats are real) |
 | --- | --- | --- |
 | Auth | Access allowlist of two. HMAC devices. | Same split. Per-tenant ingest secrets if a second company exists. |
-| Queues | Heartbeat ~60s. Skill poll 6h. CRM `pushQueue` on the seat. | Worker's existing rate limit + nonce window. No Kafka. |
+| Queues | Heartbeat ~60s. Skill poll 6h. No CRM push queue: each write is confirmed and sent once. | Worker's existing rate limit + nonce window. No Kafka. |
 | Caching | Prompt cache always on for supported cloud APIs. Prefix byte-stable. | Same. Cost charts read cache hit rate. Missing usage is "not reported", never fake $0. |
 | Observability | Packed Overview: live seats, DAU/WAU, versions, cache, estimated cost, map from `cf`. | Indexes on D1 `deviceId` / `lastSeen`. Honest empty map. |
 | Skills | Draft / Approve / Push. ed25519. Never auto-apply a draft. | Same. Push is the scale lever, not a new CMS. |

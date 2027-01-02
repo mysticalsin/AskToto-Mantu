@@ -29,6 +29,7 @@ const JOIN_B = `https://join.example.test/l/meetup-join/${encodeURIComponent(THR
 const LEAKS = [THREAD_A, THREAD_B, JOIN_A, JOIN_B, 'meetup-join']
 
 interface CalendarEvent {
+  subject?: string
   isCancelled?: boolean
   start?: { dateTime?: string }
   end?: { dateTime?: string }
@@ -60,6 +61,7 @@ function spanned(joinUrl: string, startMs: number, endMs: number, extra: Calenda
     start: { dateTime: new Date(startMs).toISOString() },
     end: { dateTime: new Date(endMs).toISOString() },
     onlineMeeting: { joinUrl },
+    subject: 'Weekly review',
     ...extra
   }
 }
@@ -72,7 +74,10 @@ function sentenceFrom(raw: string): string {
   } catch {
     content = raw
   }
-  return content.replace(/<img\b[^>]*>/gi, '').replace(/<[^>]+>/g, '').trim()
+  return content
+    .replace(/<img\b[^>]*>/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .trim()
 }
 
 function leaks(text: string): boolean {
@@ -90,6 +95,7 @@ function createNotice(state: { now: number; events: CalendarEvent[] }): NoticeDo
   const deps: TeamsNoticeDeps = {
     now: () => state.now,
     toldDir,
+    callTitles: async () => ['Weekly review | Microsoft Teams'],
     readLogo: async () => Buffer.from('iVBORw0KGgo=', 'base64'),
     getToken: vi.fn(async () => 'tok'),
     log: (message) => {
@@ -110,13 +116,7 @@ function createNotice(state: { now: number; events: CalendarEvent[] }): NoticeDo
   return { deps, messages, logs, urls }
 }
 
-function setup(
-  options: {
-    notice?: boolean
-    events?: CalendarEvent[]
-    now?: number
-  } = {}
-): Desk {
+function setup(options: { notice?: boolean; events?: CalendarEvent[]; now?: number } = {}): Desk {
   const state = {
     now: options.now ?? NOW_A,
     events: options.events ?? [meeting(JOIN_A, NOW_A), meeting(JOIN_B, NOW_B)]
@@ -294,6 +294,7 @@ describe('Graph times and one meeting', () => {
     const now = Date.parse('2026-11-24T15:00:00Z')
     const events = [
       {
+        subject: 'Weekly review',
         start: { dateTime: naive },
         end: { dateTime: '2026-11-24T15:30:00.0000000' },
         onlineMeeting: { joinUrl: JOIN_A }

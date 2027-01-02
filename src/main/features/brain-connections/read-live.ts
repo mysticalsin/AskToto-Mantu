@@ -35,7 +35,8 @@ export async function readSavedBrainConnection(
   query: string,
   deps: SavedBrainReadDeps = {}
 ): Promise<string[]> {
-  if (conn.kind === 'odoo') {
+  // JSON-RPC only for a direct Odoo (database and login), the same test the write side makes.
+  if (conn.kind === 'odoo' && conn.odooDatabase?.trim() && conn.odooLogin?.trim()) {
     const read = await readOdooCoach(conn, query, {
       fetch: deps.fetch ?? fetch,
       apiKey: deps.apiKey !== undefined ? deps.apiKey : getMcpApiKey(conn.id)

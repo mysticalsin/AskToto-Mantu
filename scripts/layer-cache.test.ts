@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { computeOkfOrganizerInputHash, okfOrganizerUpToDate } from './build-okf-organizer.mjs'
 import { computeIntelligenceInputHash, intelligenceBundleUpToDate } from './ensure-intelligence-bundle.mjs'
@@ -38,6 +38,40 @@ describe('Mac and Windows build layer caching', () => {
     const afterEdit = intelligenceBundleUpToDate(root)
     expect(afterEdit.upToDate).toBe(false)
     expect(afterEdit.hash).not.toBe(hash1)
+  })
+
+  it('builds the Intelligence bundle again when code it shares with the app changes', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'metis-intel-shared-'))
+    dirs.push(repo)
+    const root = join(repo, 'intelligence')
+    const shared = join(repo, 'src', 'shared')
+    for (const dir of [join(root, 'dist'), shared]) mkdirSync(dir, { recursive: true })
+    writeFileSync(join(root, 'dist', 'index.html'), '<html>built</html>')
+    writeFileSync(join(shared, 'labels.json'), '"old"')
+    writeFileSync(join(root, '.dist-build-hash'), computeIntelligenceInputHash(root))
+    expect(intelligenceBundleUpToDate(root).upToDate).toBe(true)
+
+    writeFileSync(join(shared, 'labels.json'), '"new"')
+    expect(intelligenceBundleUpToDate(root).upToDate).toBe(false)
+  })
+
+  it('watches every folder the Intelligence dashboard takes code from', () => {
+    const root = join(REPO, 'intelligence', 'src')
+    const outside = readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+      .flatMap((file) =>
+        [...readFileSync(join(root, file), 'utf8').matchAll(/(?:from|import)\s*\(?\s*['"](\.\.?\/[^'"]+)['"]/g)].map(
+          (hit) => relative(REPO, join(dirname(join(root, file)), hit[1])).replace(/\\/g, '/')
+        )
+      )
+      .filter((path) => !path.startsWith('intelligence/'))
+    expect(outside.length).toBeGreaterThan(0)
+    expect(outside.filter((path) => !path.startsWith('src/shared/'))).toEqual([])
+
+    const keys =
+      readFileSync(join(REPO, '.github/workflows/build.yml'), 'utf8').match(/key: intelligence-dist-.*/g) ?? []
+    expect(keys.length).toBeGreaterThan(0)
+    for (const key of keys) expect(key).toContain("'src/shared/**'")
   })
 
   it('skips re-encoding tray icons and preserves mtime when build/icon.png is unchanged', () => {
@@ -107,5 +141,42 @@ describe('Mac and Windows build layer caching', () => {
     expect(electronDist).toContain("join(REPO_ROOT, 'build', `.electron-shasums-v${version}.txt`)")
     expect(electronDist).toContain('sha256Of(dest) === expected')
     expect(intel).toContain("join(intelligenceRoot, '.deps-lock-hash')")
+  })
+
+  it('caches verified layers cleanly and keeps unverified build caches out of release.yml', () => {
+    const build = readFileSync(join(REPO, '.github/workflows/build.yml'), 'utf8')
+    const release = readFileSync(join(REPO, '.github/workflows/release.yml'), 'utf8')
+    const pkg = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+
+    // Never cache the Electron SHASUMS manifest alongside the Electron zip archives it verifies.
+    expect(build).not.toContain('.electron-shasums-v*.txt')
+    expect(release).not.toContain('.electron-shasums-v*.txt')
+
+    // build.yml caches stamps, Playwright shell, Rust helpers, and packaging downloads.
+    expect(build).toContain('build/.mac-helper.sha256')
+    expect(build).toContain('key: playwright-chromium-shell-v1-')
+    expect(build).toContain('key: win-helper-v1-')
+    expect(build).toContain('key: ontology-engine-v1-')
+    expect(build).toContain('key: managed-node-v1-')
+    expect(build).toContain('key: electron-dist-darwin-v1-')
+    expect(build).toContain('key: electron-builder-tools-v1-')
+
+    // Protected release.yml restores only cryptographically self-verified download caches + test browser.
+    expect(release).toContain('key: playwright-chromium-shell-v1-')
+    expect(release).toContain('key: managed-node-v1-')
+    expect(release).toContain('key: electron-dist-darwin-v1-')
+    expect(release).not.toContain('key: electron-builder-tools-v1-')
+    expect(release).not.toContain('key: intelligence-dist-')
+    expect(release).not.toContain('key: win-helper-v1-')
+    expect(release).not.toContain('build/.mac-helper.sha256')
+
+    for (const script of ['predist', 'dist:win', 'dist:win:appx']) {
+      expect(pkg.scripts[script], `${script} should reuse ensure-intelligence-bundle.mjs`).toContain(
+        'node scripts/ensure-intelligence-bundle.mjs'
+      )
+      expect(pkg.scripts[script], `${script} must not bypass Intelligence cache`).not.toContain(
+        'npm run build:intelligence'
+      )
+    }
   })
 })

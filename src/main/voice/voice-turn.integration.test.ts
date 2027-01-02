@@ -51,6 +51,7 @@ function rig() {
     qaIdentity: true,
     getSettings: () => ({ voiceActions: stored }),
     requireAuth: () => true,
+    currentContext: () => ({ authSessionGeneration: 1, contextRevision: 1 }),
     authority,
     activation,
     mainFrame: () => frame,

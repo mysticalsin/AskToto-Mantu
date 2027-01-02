@@ -4,7 +4,7 @@
  * requireAuth pass-through. Dust keychain probes are not part of this gate (channel gone).
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
@@ -251,7 +251,8 @@ describe('signed-out second profile against the auth module', () => {
     expect(deactivated).toMatchObject({ state: 'unlicensed', orgId: profile })
     expect(deactivate).not.toHaveBeenCalled()
     expect(seenStatusProfiles.at(-1)).toBe(profile)
-    expect(String((deactivated as { orgId?: string }).orgId)).not.toContain('profile-a')
+    // The last folder only: the random part of the test folder can itself contain "profile-a".
+    expect(basename(String((deactivated as { orgId?: string }).orgId))).toBe('profile-b')
 
     const profileC = join(root, 'profile-c')
     mkdirSync(profileC)

@@ -509,8 +509,9 @@ export class PhoneCompanionLanServer {
         ? Math.round(rec.durationMs)
         : undefined
 
-    if (!text.trim() && !audioBase64) {
-      sendJson(res, 400, { ok: false, error: 'empty_capture' })
+    // Nothing turns a recording into text, so one that came without words is not kept: the phone must hear that.
+    if (!text.trim()) {
+      sendJson(res, audioBase64 ? 422 : 400, { ok: false, error: audioBase64 ? 'no_words' : 'empty_capture' })
       return
     }
 
@@ -524,11 +525,16 @@ export class PhoneCompanionLanServer {
       receivedAt,
       clientLabel: session.clientLabel
     }
-    await this.onCapture({
-      ...baseItem,
-      ...(audioBase64 ? { audioBase64 } : {}),
-      ...(mimeType ? { mimeType } : {})
-    })
+    try {
+      await this.onCapture({
+        ...baseItem,
+        ...(audioBase64 ? { audioBase64 } : {}),
+        ...(mimeType ? { mimeType } : {})
+      })
+    } catch {
+      sendJson(res, 500, { ok: false, error: 'not_saved' })
+      return
+    }
     if (!this.isActiveGeneration(reqGen)) {
       sendJson(res, 503, { ok: false, error: 'server_stopped' })
       return

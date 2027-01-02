@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   requestSourceRefresh: vi.fn(async () => {}),
   enqueueIngest: vi.fn(async () => {}),
   acknowledgeMetadataEdit: vi.fn(async () => {}),
+  meetingSourceVersion: vi.fn(async (): Promise<string | undefined> => 'v1'),
   appendDebrief: vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true })),
   renameMeeting: vi.fn(async () => ({ ok: true })),
   updateMeetingRecap: vi.fn(async () => ({ ok: true })),
@@ -23,7 +24,9 @@ const mocks = vi.hoisted(() => ({
   setMeetingCrmPushed: vi.fn(async () => ({ ok: true })),
   publishAll: vi.fn(async () => {}),
   publishMeetingCard: vi.fn(async () => {}),
-  exciseDeletedMeeting: vi.fn(async () => ({ gone: true })),
+  exciseDeletedMeeting: vi.fn(async () => ({ gone: true, complete: true })),
+  retractMeeting: vi.fn(async (..._a: unknown[]) => ({ complete: true })),
+  pendingRetractions: vi.fn((): Array<{ file: string }> => []),
   listMeetings: vi.fn(async (): Promise<{ file?: string }[]> => [{}, {}]),
   isOwnedMeetingFile: vi.fn(async (_folder: string, _file: string): Promise<boolean | symbol> => true),
   purgeBrain: vi.fn(() => ({ ok: true })),
@@ -33,6 +36,7 @@ const mocks = vi.hoisted(() => ({
   scheduleRebuild: vi.fn(async () => {}),
   setMeetingPushMarker: vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true })),
   reingestAfterUnflag: vi.fn(async (..._a: unknown[]) => true),
+  updateIndex: vi.fn(async (..._a: unknown[]) => {}),
   onMemoryPartitionChange: vi.fn((_listener: (change: { from: string | null; to: string | null }) => void) => () => {})
 }))
 
@@ -49,6 +53,8 @@ vi.mock('electron', () => ({ app: { getPath: () => dirs.userData } }))
 vi.mock('../brain/brain-root', () => ({ brainDir: () => dirs.brain, FORGOTTEN_FILE: 'forgotten.json' }))
 vi.mock('../memory-partition/memory-access', () => ({
   memoryAccess: () => ({ status: 'ok', partitionId: 'legacy' }),
+  // Nobody is signed in: the journals and receipts of the person who holds the data are theirs without an owner key.
+  verifiedMemoryScope: () => null,
   onMemoryPartitionChange: mocks.onMemoryPartitionChange
 }))
 vi.mock('../store', () => ({ getSettings: () => settings }))
@@ -56,8 +62,15 @@ vi.mock('../logger', () => ({ auditLog: mocks.auditLog, mainLog: { warn: vi.fn()
 vi.mock('../brain/ingest', () => ({
   enqueueIngest: mocks.enqueueIngest,
   acknowledgeMetadataEdit: mocks.acknowledgeMetadataEdit,
+  meetingSourceVersion: mocks.meetingSourceVersion,
   exciseDeletedMeeting: mocks.exciseDeletedMeeting,
-  requestSourceRefresh: mocks.requestSourceRefresh
+  requestSourceRefresh: mocks.requestSourceRefresh,
+  updateIndex: mocks.updateIndex
+}))
+vi.mock('../brain/retract-meeting', () => ({
+  retractMeeting: mocks.retractMeeting,
+  pendingRetractions: mocks.pendingRetractions,
+  pruneWarnings: (warnings: string[], needles: string[]) => warnings.filter((w) => !needles.some((n) => w.includes(n)))
 }))
 vi.mock('../brain/publish', () => ({
   publishAll: mocks.publishAll,
@@ -92,6 +105,7 @@ vi.mock('../graphify', () => ({
 vi.mock('../meeting-privacy', () => ({ isOwnedMeetingFile: mocks.isOwnedMeetingFile }))
 
 import { registerRecallIpc } from './recall-ipc'
+import { RENAME_SPEAKER_IPC } from '@shared/speaker-rename'
 
 type Handler = (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<unknown>
 
@@ -107,7 +121,8 @@ const CHANNELS = [
   IPC.recallBackfillSpeakers,
   IPC.debriefSave,
   IPC.recallDeleteAll,
-  RECALL_DELETE_ALL_IPC.status
+  RECALL_DELETE_ALL_IPC.status,
+  RENAME_SPEAKER_IPC
 ]
 
 function setup(overrides: { requireAuth?: () => boolean; response?: number } = {}) {
@@ -213,7 +228,17 @@ describe('recall IPC', () => {
     expect(mocks.deleteMeeting).toHaveBeenCalledWith('a.md')
     expect(mocks.auditLog).toHaveBeenCalledWith('transcript.deleted', { meetingRef: 'other' })
     expect(mocks.exciseDeletedMeeting).toHaveBeenCalledWith(settings, 'a.md')
-    expect(mocks.requestSourceRefresh).toHaveBeenCalledWith(settings)
+    expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
+  })
+
+  it('has the other meetings read again only when a removal could not finish', async () => {
+    const { handler } = setup()
+    mocks.exciseDeletedMeeting.mockResolvedValueOnce({ gone: true, complete: false })
+    expect(await handler(IPC.recallDelete)(event, 'a.md', 'A')).toEqual({ ok: true })
+    expect(mocks.requestSourceRefresh).toHaveBeenCalledTimes(1)
+    mocks.exciseDeletedMeeting.mockRejectedValueOnce(new Error('locked'))
+    expect(await handler(IPC.recallDelete)(event, 'a.md', 'A')).toEqual({ ok: true })
+    expect(mocks.requestSourceRefresh).toHaveBeenCalledTimes(2)
   })
 
   it('recallDelete prunes the deleted meeting from the graph and schedules a rebuild', async () => {
@@ -239,6 +264,44 @@ describe('recall IPC', () => {
     expect(await handler(IPC.recallDelete)(event, name, 'A')).toEqual({ ok: true })
     expect(mocks.auditLog).toHaveBeenCalledWith('transcript.deleted', { meetingRef: '2026-10-25_143005' })
     expect(JSON.stringify(mocks.auditLog.mock.calls)).not.toContain('budget')
+  })
+
+  it('says where copies remain after a delete only when the retraction is unfinished', async () => {
+    const clean = setup()
+    await clean.handler(IPC.recallDelete)(event, 'a.md', 'A')
+    expect(clean.showMessageBox).toHaveBeenCalledTimes(1)
+    mocks.pendingRetractions.mockReturnValueOnce([{ file: 'a.md' }])
+    const left = setup()
+    expect(await left.handler(IPC.recallDelete)(event, 'a.md', 'A')).toEqual({ ok: true })
+    expect(left.showMessageBox).toHaveBeenCalledTimes(2)
+    const notice = left.showMessageBox.mock.calls[1][0] as { detail?: string }
+    expect(notice.detail).toContain(join(dirs.brain, 'Second-Brain'))
+    expect(notice.detail).toContain('the next time it starts')
+  })
+
+  it('reports a confidential flag as saved but unfinished when copies remain', async () => {
+    const { handler } = setup()
+    const flag = () => handler(IPC.recallSetConfidential)(event, { file: 'a.md', confidential: true })
+    expect(await flag()).toEqual({ ok: true })
+    mocks.retractMeeting.mockResolvedValueOnce({ complete: false })
+    expect(await flag()).toMatchObject({
+      ok: false,
+      flagSaved: true,
+      error: expect.stringContaining(join(dirs.brain, 'Second-Brain'))
+    })
+  })
+
+  it('moves the brain to a new revision when a meeting is flagged confidential, so open dashboards reload', async () => {
+    const { handler } = setup()
+    mocks.retractMeeting.mockResolvedValueOnce({ complete: true, warningNeedles: ['a.md'] } as never)
+    expect(await handler(IPC.recallSetConfidential)(event, { file: 'a.md', confidential: true })).toEqual({ ok: true })
+    const mutate = mocks.updateIndex.mock.calls[0]?.[1] as ((idx: object) => void) | undefined
+    const index = { revision: 1, warnings: ['a.md could not be read', 'other'] }
+    mutate?.(index)
+    expect(index).toEqual({ revision: 2, warnings: ['other'] })
+    expect(mocks.updateIndex.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.retractMeeting.mock.invocationCallOrder[0]
+    )
   })
 
   it('exports the decrypted copy through the shared export service', async () => {
@@ -324,6 +387,19 @@ describe('recall IPC', () => {
     })
     await handler(IPC.recallDeleteAll)(event)
     expect(showMessageBox).toHaveBeenCalledTimes(1)
+  })
+
+  it('says that nothing was deleted when the meetings folder does not answer', async () => {
+    mocks.listMeetings.mockRejectedValueOnce(new Error('The meetings folder did not answer.'))
+    const { handler, showMessageBox } = setup()
+    await expect(handler(IPC.recallDeleteAll)(event)).resolves.toMatchObject({
+      ok: false,
+      deleted: 0,
+      error:
+        'The meetings folder does not answer, so nothing was deleted. Reconnect it or choose another folder in Settings, then try again.'
+    })
+    expect(showMessageBox).not.toHaveBeenCalled()
+    expect(mocks.deleteAllMeetings).not.toHaveBeenCalled()
   })
 
   it('keeps and pushes counts and the sentence only, never the names of the files the wipe touched', async () => {
@@ -473,6 +549,26 @@ describe('recall IPC', () => {
       expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
     })
 
+    it('a tick starts no reading of the meeting; a changed word does, and the flag stays in main', async () => {
+      mocks.updateMeetingRecap.mockResolvedValueOnce({ ok: true, ticksOnly: true } as never)
+      const { handler } = setup()
+      expect(await handler(IPC.recallUpdateRecap)(event, { file: 'a.md', recap: '- [x] Send it' })).toEqual({
+        ok: true
+      })
+      // With the version ahead of the write, so a change from outside that was not read yet stays unread.
+      expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledExactlyOnceWith(settings, MEETING, 'v1')
+      expect(mocks.meetingSourceVersion.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.updateMeetingRecap.mock.invocationCallOrder[0]!
+      )
+      expect(mocks.enqueueIngest).not.toHaveBeenCalled()
+      expect(mocks.scheduleRebuild).not.toHaveBeenCalled()
+      expect(mocks.auditLog).toHaveBeenCalledWith('transcript.recap_edited', expect.anything())
+
+      await handler(IPC.recallUpdateRecap)(event, { file: 'a.md', recap: '- [x] Send the deck' })
+      expect(mocks.enqueueIngest).toHaveBeenCalledExactlyOnceWith(MEETING, { force: true, reingest: true })
+      expect(mocks.scheduleRebuild).toHaveBeenCalledTimes(1)
+    })
+
     it('a failed rename or recap write schedules no ingest', async () => {
       mocks.renameMeeting.mockResolvedValueOnce({ ok: false } as never)
       mocks.updateMeetingRecap.mockResolvedValueOnce({ ok: false } as never)
@@ -487,8 +583,8 @@ describe('recall IPC', () => {
       await handler(IPC.recallSetConfidential)(event, { file: 'a.md', confidential: true })
       await handler(IPC.recallSetCrmPushed)(event, { file: 'a.md', key: 'abc123' })
       expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledTimes(2)
-      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(1, settings, MEETING)
-      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(2, settings, MEETING)
+      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(1, settings, MEETING, undefined)
+      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(2, settings, MEETING, 'v1')
       expect(mocks.enqueueIngest).not.toHaveBeenCalled()
       expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
     })
@@ -566,7 +662,7 @@ describe('recall IPC — honest flags and bounded debriefs (Q07)', () => {
     expect(await marker(event, { file: 'a.md', field: 'clickup_pushed', key: 'k1' })).toEqual({ ok: true })
     expect(mocks.setMeetingPushMarker).toHaveBeenCalledWith(settings, 'a.md', 'clickup_pushed', 'k1')
     // Metadata-only write (Q04b): acknowledged, never an ingest or a whole-brain refresh.
-    expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledWith(settings, join('/meetings', 'a.md'))
+    expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledWith(settings, join('/meetings', 'a.md'), 'v1')
     expect(mocks.enqueueIngest).not.toHaveBeenCalled()
     expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
   })

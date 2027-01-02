@@ -29,6 +29,18 @@ export class ByteBudgetCache<V> {
     return this.total
   }
 
+  keys(): string[] {
+    return [...this.entries.keys()]
+  }
+
+  /** Caches `value` only if it fits without dropping another entry; says whether it did. */
+  offer(key: string, value: V, bytes: number): boolean {
+    this.delete(key)
+    if (this.total + bytes > this.maxBytes || this.entries.size >= this.maxEntries) return false
+    this.set(key, value, bytes)
+    return true
+  }
+
   /** The cached value, now the warmest entry. */
   get(key: string): V | undefined {
     const entry = this.entries.get(key)
@@ -65,5 +77,5 @@ export class ByteBudgetCache<V> {
   }
 }
 
-/** History's decrypted-text budget: about 200 hour-long meetings stay warm, the rest are read again. */
+/** History's decrypted-text budget on a machine that is not weak (history-cache.ts). */
 export const READ_CACHE_MAX_BYTES = 32 * 1024 * 1024

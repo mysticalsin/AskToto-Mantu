@@ -11,6 +11,8 @@
  */
 
 import { slug } from './slug'
+import { localDay } from '../../../src/shared/brain-decision-labels'
+import { dayOf } from './dates'
 
 /** The minimal shape every function below needs — a superset of the fields each one actually reads. */
 export interface MeetingLike {
@@ -22,6 +24,8 @@ export interface MeetingLike {
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const WEEK_MS = 7 * DAY_MS
+/** The unit of the rate, one month, is also the shortest history that makes one. */
+const RATE_SPAN_DAYS = 30
 
 /**
  * Parses a leading `YYYY-MM-DD` off a date string as a UTC midnight timestamp, rejecting anything
@@ -49,6 +53,11 @@ function isoWeekStartUTC(ms: number): number {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + mondayOffset)
 }
 
+/** The person's own calendar day of `now`, as the UTC midnight the parsed meeting days use. */
+function todayUTC(now: number): number {
+  return Date.parse(`${localDay(new Date(now))}T00:00:00Z`)
+}
+
 function toISODate(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10)
 }
@@ -72,14 +81,14 @@ export interface MeetingsPerWeekResult {
  * not a full-history one) — only genuinely undated meetings are pulled out into `undated`.
  */
 export function meetingsPerWeek(meetings: MeetingLike[], now: number, weeks = 12): MeetingsPerWeekResult {
-  const nowWeekStart = isoWeekStartUTC(now)
+  const nowWeekStart = isoWeekStartUTC(todayUTC(now))
   const bucketStarts: number[] = []
   for (let i = weeks - 1; i >= 0; i--) bucketStarts.push(nowWeekStart - i * WEEK_MS)
 
   const counts = new Map<number, number>(bucketStarts.map((s) => [s, 0]))
   let undated = 0
   for (const meeting of meetings) {
-    const t = meeting.date ? parseDateUTC(meeting.date) : null
+    const t = meeting.date ? parseDateUTC(dayOf(meeting.date)) : null
     if (t === null) {
       undated++
       continue
@@ -117,7 +126,7 @@ export function sentimentSeries(meetings: MeetingLike[]): SentimentPoint[] {
     if (!meeting.date) continue
     const score = sentimentScore(meeting.sentiment)
     if (score === null) continue
-    out.push({ date: meeting.date.slice(0, 10), score })
+    out.push({ date: dayOf(meeting.date), score })
   }
   return out.sort((a, b) => a.date.localeCompare(b.date))
 }
@@ -145,8 +154,9 @@ export interface AccountCadence {
   lastDate: string
   daysSinceLast: number
   /** count / (days since the account's first dated meeting, in months) — a full-tenure rate, so a
-   *  cooling account's cadence visibly declines rather than freezing at its old peak frequency. */
-  meetingsPerMonth: number
+   *  cooling account's cadence visibly declines rather than freezing at its old peak frequency.
+   *  Null before there is a month of history: a few days would be stretched into a rate. */
+  meetingsPerMonth: number | null
 }
 
 /** Per-account meeting cadence, sorted stalest-first (longest quiet first) — the same "entropy is
@@ -156,7 +166,7 @@ export function accountCadence(meetings: MeetingLike[], now: number): AccountCad
   const datesByAccount = new Map<string, { label: string; dates: number[] }>()
   for (const meeting of meetings) {
     if (!meeting.account || !meeting.date) continue
-    const t = parseDateUTC(meeting.date)
+    const t = parseDateUTC(dayOf(meeting.date))
     if (t === null) continue
     const key = slug(meeting.account) || meeting.account.trim().toLowerCase()
     const bucket = datesByAccount.get(key)
@@ -167,20 +177,21 @@ export function accountCadence(meetings: MeetingLike[], now: number): AccountCad
     }
   }
 
+  const today = todayUTC(now)
   const out: AccountCadence[] = []
   for (const { label: account, dates: datesRaw } of datesByAccount.values()) {
     const dates = [...datesRaw].sort((a, b) => a - b)
     const first = dates[0]
     const last = dates[dates.length - 1]
     const count = dates.length
-    const daysSinceLast = Math.max(0, (now - last) / DAY_MS)
-    const tenureDays = Math.max(1, (now - first) / DAY_MS)
+    const daysSinceLast = Math.max(0, (today - last) / DAY_MS)
+    const tenureDays = (today - first) / DAY_MS
     out.push({
       account,
       count,
       lastDate: toISODate(last),
       daysSinceLast: Math.floor(daysSinceLast),
-      meetingsPerMonth: (count / tenureDays) * 30
+      meetingsPerMonth: tenureDays >= RATE_SPAN_DAYS ? (count / tenureDays) * 30 : null
     })
   }
 

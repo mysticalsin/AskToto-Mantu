@@ -114,7 +114,7 @@ export function interpretVisionReply(text: string): VisionReplyVerdict {
 
 export function formatProbeMessage(ok: boolean): string {
   return ok
-    ? 'Screen capture works (OS probe). Check again so a model can see a real shot.'
+    ? 'Screen capture works (OS probe). Check again to read a real shot on this device.'
     : 'Screen capture probe failed. Enable Screen Recording in System Settings → Privacy & Security, then restart Métis if you just granted it.'
 }
 
@@ -135,5 +135,5 @@ export function formatVisionMessage(input: {
   }
   const who = input.backendLabel ? ` (${input.backendLabel})` : ''
   const detail = input.reason ? ` ${input.reason}` : ''
-  return `The model could not see the screenshot${who}.${detail}`.trim()
+  return `The screenshot could not be read on this device${who}.${detail}`.trim()
 }

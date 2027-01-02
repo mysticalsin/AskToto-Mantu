@@ -1,8 +1,8 @@
-import type { PackageRuntimeContract } from './package-contract'
+import type { PackageRuntimeContract, PackageRuntimeContractProvider } from './package-contract'
 import { resolveOptionalRuntimeReadiness } from './runtime-components'
 import { app } from 'electron'
 
-let loadContract: (() => Promise<PackageRuntimeContract>) | null = null
+let loadContract: PackageRuntimeContractProvider | (() => Promise<PackageRuntimeContract>) | null = null
 
 /** Installed by the main startup boundary before ASR/LLM consumers can run. */
 export function configurePackageRuntimeContractProvider(provider: () => Promise<PackageRuntimeContract>): void {
@@ -22,6 +22,20 @@ export async function getPackageRuntimeContract(): Promise<PackageRuntimeContrac
   } catch {
     return { status: 'invalid', reason: 'inventory-invalid', profile: null, inventory: null }
   }
+}
+
+const damagedListeners = new Set<() => void>()
+
+/** For what is started on the first answer: called when the check of the files then finds the package damaged. */
+export function onPackageDamaged(listener: () => void): void {
+  damagedListeners.add(listener)
+}
+
+/** Reads every file the package lists. Started once per launch, from the boot-work queue; damage closes speech. */
+export async function checkPackageFiles(mayGoOn: () => Promise<void>): Promise<void> {
+  if (!loadContract || !('checkFiles' in loadContract)) return
+  await loadContract.checkFiles(mayGoOn)
+  if ((await loadContract()).status === 'invalid') for (const listener of damagedListeners) listener()
 }
 
 export async function legacyRuntimeClosureAvailable(): Promise<boolean> {

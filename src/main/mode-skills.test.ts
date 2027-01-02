@@ -1,7 +1,7 @@
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CONVERSATION_MODES } from '@shared/ipc'
 import {
   CAVEMAN_SKILL_ID,
@@ -11,26 +11,44 @@ import {
   lockedCavemanIntensityIn,
   lockedModeSkillIdIn,
   ModeSkillIntegrityError,
-  modeSkillLock
+  modeSkillLock,
+  type ModeSkillId,
+  type ModeSkillLock
 } from '@shared/mode-skills'
 import { buildSystem } from './personas'
 import {
+  applyOverlaySkillFile,
   clearModeSkillsCacheForTests,
   loadVerifiedSkill,
   lockedSkillsAppendix,
+  readSkillsAhead,
+  setModeSkillsOverlayRoot,
   setModeSkillsRootForTests,
   sha256Utf8,
   verifySkillRaw
 } from './mode-skills'
 import type { AskStart, Profile } from '@shared/ipc'
 
+// Runs once a file has been read and before its text reaches the reader: something changes during a read.
+const reading = vi.hoisted(() => ({ done: null as ((path: string) => void) | null }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>()
+  const readFile = async (...args: Parameters<typeof real.readFile>) => {
+    const text = await real.readFile(...args)
+    reading.done?.(String(args[0]))
+    return text
+  }
+  return { ...real, readFile }
+})
+
 const EMPTY_PROFILE: Profile = { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' }
-const req = (mode: AskStart['mode']): AskStart =>
-  ({ id: 'x', mode, prompt: 'hello', history: [] }) as AskStart
+const req = (mode: AskStart['mode']): AskStart => ({ id: 'x', mode, prompt: 'hello', history: [] }) as AskStart
 
 const REPO_SKILLS = join(process.cwd(), 'skills')
 
 afterEach(() => {
+  reading.done = null
+  setModeSkillsOverlayRoot(null)
   setModeSkillsRootForTests(null)
   clearModeSkillsCacheForTests()
 })
@@ -164,5 +182,105 @@ describe('locked mode skills', () => {
       if (id !== 'humanizer') expect(body).toMatch(/## Humanizer/)
       expect(body).toMatch(/I'd be happy to/)
     }
+  })
+})
+
+const copiedSkills = (): string => {
+  const root = mkdtempSync(join(tmpdir(), 'metis-skills-ahead-'))
+  cpSync(REPO_SKILLS, root, { recursive: true })
+  setModeSkillsRootForTests(root)
+  return root
+}
+
+const overlaySkill = (version: string): string =>
+  `---\nid: interview\nversion: ${version}\nlocked: true\n---\n\nStay the candidate, edition ${version}.\n`
+
+// A question cannot wait for the disk, so the skills are read after start and then taken from memory.
+describe('skills read ahead of the first question', () => {
+  it('gives every verified skill although its file is gone since', async () => {
+    const root = copiedSkills()
+    await readSkillsAhead()
+    rmSync(root, { recursive: true, force: true })
+    for (const id of Object.keys(modeSkillLock().skills) as ModeSkillId[]) {
+      expect(loadVerifiedSkill(id).id).toBe(id)
+    }
+  })
+
+  it('still refuses a file with a wrong hash, and has the others at hand', async () => {
+    const root = copiedSkills()
+    const target = join(root, 'modes', 'interview', 'SKILL.md')
+    writeFileSync(target, `${readFileSync(target, 'utf8')}\n# tampered\n`, 'utf8')
+    await readSkillsAhead()
+    rmSync(root, { recursive: true, force: true })
+    expect(() => loadVerifiedSkill('interview')).toThrow(/hash mismatch/)
+    expect(loadVerifiedSkill('sales').id).toBe('sales')
+  })
+
+  it('says a missing file is missing and keeps the others', async () => {
+    const root = copiedSkills()
+    rmSync(join(root, 'modes', 'interview', 'SKILL.md'))
+    await readSkillsAhead()
+    expect(() => loadVerifiedSkill('interview')).toThrow(/missing file/)
+    expect(loadVerifiedSkill('sales').id).toBe('sales')
+  })
+
+  // A file can be put right while the app runs: the refusal must not last until the next start.
+  it.each([
+    'a wrong text',
+    'a missing file'
+  ])('gives a skill refused for %s once it is put right, and keeps the loaded ones', async (fault) => {
+    const root = copiedSkills()
+    const target = join(root, 'modes', 'interview', 'SKILL.md')
+    const good = readFileSync(target, 'utf8')
+    if (fault === 'a missing file') rmSync(target)
+    else writeFileSync(target, `${good}\n# tampered\n`, 'utf8')
+    await readSkillsAhead()
+    const sales = loadVerifiedSkill('sales')
+    expect(() => loadVerifiedSkill('interview')).toThrow(ModeSkillIntegrityError)
+
+    writeFileSync(target, good, 'utf8')
+    rmSync(join(root, 'modes', 'sales'), { recursive: true, force: true })
+    expect(loadVerifiedSkill('interview').raw).toBe(good)
+    expect(loadVerifiedSkill('sales')).toBe(sales)
+  })
+
+  it.each([
+    'the folder is set again',
+    'a new skill is applied'
+  ])('never answers with the older overlay when %s during the read', async (change) => {
+    const overlay = mkdtempSync(join(tmpdir(), 'metis-overlay-ahead-'))
+    const newer = mkdtempSync(join(tmpdir(), 'metis-overlay-newer-'))
+    setModeSkillsOverlayRoot(newer)
+    applyOverlaySkillFile('interview', overlaySkill('9.9.2'))
+    setModeSkillsOverlayRoot(overlay)
+    applyOverlaySkillFile('interview', overlaySkill('9.9.1'))
+    reading.done = (path) => {
+      if (path !== join(overlay, 'interview', 'SKILL.md')) return
+      reading.done = null
+      if (change === 'a new skill is applied') {
+        applyOverlaySkillFile('interview', overlaySkill('9.9.2'))
+        return
+      }
+      cpSync(newer, overlay, { recursive: true })
+      setModeSkillsOverlayRoot(overlay)
+    }
+    await readSkillsAhead()
+    expect(reading.done).toBeNull()
+    expect(loadVerifiedSkill('interview').version).toBe('9.9.2')
+  })
+
+  it('a newly applied skill is added to the lock as it is on the disk', () => {
+    const overlay = mkdtempSync(join(tmpdir(), 'metis-overlay-lock-'))
+    setModeSkillsOverlayRoot(overlay)
+    applyOverlaySkillFile('interview', overlaySkill('9.9.1'))
+    loadVerifiedSkill('interview') // the lock is now in memory
+    const lockPath = join(overlay, 'lock.json')
+    const onDisk = JSON.parse(readFileSync(lockPath, 'utf8')) as ModeSkillLock
+    onDisk.skills.sales = modeSkillLock().skills.sales
+    writeFileSync(lockPath, JSON.stringify(onDisk), 'utf8')
+    applyOverlaySkillFile('interview', overlaySkill('9.9.2'))
+    const after = JSON.parse(readFileSync(lockPath, 'utf8')) as ModeSkillLock
+    expect(after.skills.sales).toEqual(modeSkillLock().skills.sales)
+    expect(after.skills.interview.version).toBe('9.9.2')
   })
 })

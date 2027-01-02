@@ -1,19 +1,8 @@
 /**
  * default-provider.contract.test.ts — MQA-219.
  *
- * Which provider a fresh install talks to is a load-bearing product decision, and until this file it was
- * pinned by nothing: the default moved from NVIDIA NIM to Cloudflare and the entire 2962-test suite
- * stayed green. A default can break in three quiet ways, and each one ships fine without a gate:
- *
- *   1. The two declarations drift. `BaseSettingsSchema`'s `ProviderIdSchema.default(...)` is what an
- *      unparseable or partial settings.json heals to; `DEFAULT_SETTINGS` is what a brand-new profile is
- *      written with. If they disagree, a first run and a recovered run use different providers, and only
- *      one of them is the one anybody tested.
- *   2. The default is not offered. Settings splits tiles by `tier`, and 'more' is a COLLAPSED drawer. A
- *      default sitting in that drawer is a provider the user is on but cannot see.
- *   3. The default ships a placeholder endpoint. Cloudflare answers at a URL the operator supplies, and
- *      the docs and the Settings placeholder both carry `your-subdomain` examples. Shipping one of those
- *      as the real default would point every install at a host that does not exist.
+ * What a profile with nothing set up holds. A profile that never chose gets the first ready provider when settings
+ * are read (first-ready-provider.store.test.ts); this pins the placeholder under that rule.
  */
 import { describe, it, expect } from 'vitest'
 import { BaseSettingsSchema, DEFAULT_SETTINGS } from './ipc'
@@ -38,24 +27,12 @@ describe('MQA-219 — the default provider is one decision, in one state, and is
     expect(PROVIDERS[DEFAULT_SETTINGS.provider].tier).not.toBe('more')
   })
 
-  it('a default whose endpoint the operator supplies ships a real URL or none, never a placeholder', () => {
-    if (!requiresUserBaseUrl(DEFAULT_SETTINGS.provider)) return
-    const url = DEFAULT_SETTINGS.cloudflareBaseUrl
-    if (url === '') return // not preset yet: the user pastes it, which is a supported state
-    expect(url, 'a preset endpoint must be https').toMatch(/^https:\/\//i)
-    // The exact strings that live in docs/CLOUDFLARE.md and the Settings placeholder. Shipping one of
-    // them as the default would give every install a hostname that resolves to nothing.
-    expect(url).not.toMatch(/your-subdomain|<[A-Za-z_]+>|example\.(com|workers\.dev)/i)
-    // The OpenAI client appends /chat/completions, so the base has to carry the /v1 suffix.
-    expect(url.replace(/\/+$/, '')).toMatch(/\/v1$/)
+  it('the default needs no endpoint from anyone, so pasting a key is the whole setup', () => {
+    expect(requiresUserBaseUrl(DEFAULT_SETTINGS.provider)).toBe(false)
   })
 
-  it('Cloudflare is the always-on default; Local AI routing is opt-in (weights still download on open)', () => {
-    // The provider is Cloudflare. No Worker host is compiled in: Settings, managed config, or an
-    // embedded account sets the https endpoint. Local routing stays off until the user turns it on.
-    expect(DEFAULT_SETTINGS.provider).toBe('cloudflare')
-    expect(DEFAULT_SETTINGS.cloudflareBaseUrl).toBe('')
-    expect(DEFAULT_SETTINGS.cloudflareBaseUrl).not.toMatch(/workers\.dev/i)
+  it('Local AI routing is opt-in (weights still download on open)', () => {
+    expect(DEFAULT_SETTINGS.provider).toBe('anthropic')
     expect(DEFAULT_SETTINGS.localLlm.enabled).toBe(false)
     expect(DEFAULT_SETTINGS.localLlm.fallback).toBe(false)
   })

@@ -4,6 +4,7 @@ import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { safeStorage } from 'electron'
 import { SaveMeetingSchema, UpdateRecapPayloadSchema, type SaveMeeting, type Settings } from '@shared/ipc'
+import { RECAP_MAX_CHARS } from '@shared/recap-status'
 import { saveMeeting, isEncryptedFile } from './transcripts'
 import { listMeetingsNeedingRecap, recallRead, updateMeetingRecap } from './recall'
 
@@ -134,7 +135,7 @@ describe('durable summary completion state', () => {
   it('does not silently truncate an explicitly completed replacement', async () => {
     const file = await saveMeeting(settings, { ...meeting, recapStatus: 'incomplete' })
     const before = readFileSync(file)
-    const result = await updateMeetingRecap(settings, file, 'x'.repeat(20_001), 'complete')
+    const result = await updateMeetingRecap(settings, file, 'x'.repeat(RECAP_MAX_CHARS + 1), 'complete')
     expect(result.ok).toBe(false)
     expect(readFileSync(file)).toEqual(before)
   })

@@ -86,6 +86,8 @@ export interface DictationCaptureHostDeps {
   micAccess(): Promise<'granted' | 'denied'>
   /** Whether the microphone is already allowed, answered without asking. An early arm needs it; absent means never arm. */
   micGranted?(): boolean
+  /** The label of the microphone chosen in Settings, '' for the system default. */
+  micLabel?(): string
   escape: EscapeKeyPort
   focus: FocusPort
   now(): number
@@ -174,6 +176,11 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Exte
     clearTimeout(armTimer)
     armTimer = null
     return true
+  }
+  /** The HUD opens the microphone itself, so it is told which one before every arm and open. */
+  const sendMicChoice = (): void => {
+    const label = deps.micLabel?.()
+    if (label !== undefined) deps.hud.send({ type: 'mic', label })
   }
   /** A key-down that never became a turn. The hidden HUD exists only for that arm. */
   const endIdleArm = (): void => {
@@ -359,6 +366,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Exte
         armTimer = null
         endIdleArm()
       }, HUD_ARM_MS)
+      sendMicChoice()
       deps.hud.send({ type: 'arm' })
       warmRecognizer()
     },
@@ -448,6 +456,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Exte
         t.openSent = true
         t.stopArmRenew?.()
         t.stopArmRenew = null
+        sendMicChoice()
         deps.hud.send({ type: 'open', turnId, maxMs: cap, warmMs: warm === false ? 0 : warmMs })
         if (t.sealRequested) deps.hud.send({ type: 'seal', turnId })
       })()

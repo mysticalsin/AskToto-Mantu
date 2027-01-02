@@ -126,7 +126,7 @@ export async function runSelfTest(outPath: string): Promise<void> {
     // (The shipped default is encryptTranscripts:true, where the index is intentionally skipped so titles/
     //  dates don't leak and the file is ciphertext — that path is covered by its own check below.)
     setSettings({ meetingsFolder: folder, autoSaveTranscripts: true, encryptTranscripts: false })
-    ensureMeetingsFolder(getSettings())
+    await ensureMeetingsFolder(getSettings())
     const startedAt = Date.parse('2026-06-26T16:00:00')
     const lines = [
       { speaker: 'them' as const, text: 'Can you walk me through it?', t: startedAt + 1000 },
@@ -168,7 +168,7 @@ export async function runSelfTest(outPath: string): Promise<void> {
 
   // 5. Model resolution
   try {
-    ok('resolveModel anthropic default', resolveModel('anthropic', {}) === 'claude-opus-4-8')
+    ok('resolveModel anthropic default', resolveModel('anthropic', {}) === PROVIDERS.anthropic.defaultModel)
     ok('resolveModel anthropic fast = haiku', resolveModel('anthropic', {}, true) === PROVIDERS.anthropic.fastModel)
     ok('resolveModel honors chosen model', resolveModel('openai', { openai: 'gpt-4o-mini' }) === 'gpt-4o-mini')
   } catch (e) {

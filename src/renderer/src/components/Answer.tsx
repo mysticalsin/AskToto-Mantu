@@ -16,8 +16,11 @@ import {
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
 import { isSetupPrompt } from '@shared/quick-actions'
+import { isScreenOffNotice } from '@shared/screen-observation'
+import { STALE_CLAIM_MESSAGE } from '@shared/session-context-request'
 import { Markdown } from './Markdown'
 import { stripHiddenRecapSections } from './recap-section-parser'
+import { stripCitations } from '@shared/recap-owner-evidence'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
@@ -55,7 +58,7 @@ function parseVerdict(text: string): { key: string; rest: string } | null {
 }
 
 /** What fixes an error: a visit to Settings, or simply trying again. */
-type ErrorFix = 'settings' | 'retry'
+type ErrorFix = 'settings' | 'retry' | null
 
 /** Turn a raw provider error into one plain sentence and the one thing that fixes it (section B failure
  *  states). The raw message is kept so it can sit behind a Details disclosure. */
@@ -84,8 +87,15 @@ function errorHint(error: string): { sentence: string; fix: ErrorFix } | null {
 /** The error card's content: one sentence, at most one fix, and the raw message when a plainer sentence
  *  replaced it. A setup prompt is not a failure, so it is flagged to render without the red treatment. */
 function describeError(error: string): { sentence: string; detail: string | null; fix: ErrorFix; setup: boolean } {
+  // Asking again is refused while screen access is off. Only the person's own switch has somewhere to go.
+  if (isScreenOffNotice(error))
+    return { sentence: error, detail: null, fix: /Settings/.test(error) ? 'settings' : null, setup: true }
+  // Retry would ask about the same missing line: the sentence itself says what to press.
+  if (error === STALE_CLAIM_MESSAGE) return { sentence: error, detail: null, fix: null, setup: true }
   // A provider limit is a status the person waits out or routes around, not a failure of this answer: quiet status line.
-  if (/ is at its cap \(| is out of credit:| hit its usage limit| is rate-limited right now/.test(error))
+  // A rate limit passes by itself, so its sentence says to try again and the card offers that.
+  if (/ is rate-limited right now/.test(error)) return { sentence: error, detail: null, fix: 'retry', setup: true }
+  if (/ is at its cap \(| is out of credit:| hit its usage limit/.test(error))
     return { sentence: error, detail: null, fix: 'settings', setup: true }
   if (isSetupPrompt(error)) return { sentence: error, detail: null, fix: 'settings', setup: true }
   const hint = errorHint(error)
@@ -229,13 +239,13 @@ function AnswerBody({
           >
             {VERDICTS[verdict.key].label}
           </span>
-          <Markdown>{verdict.rest}</Markdown>
+          <Markdown streaming={streaming}>{verdict.rest}</Markdown>
         </div>
       ) : kind === 'factcheck' && streaming ? (
         // Hide the raw "VERDICT:" scaffold until the verdict word streams in and parses.
         <AgentStatus kind="working" size="inline" caption />
       ) : (
-        <Markdown>{stripHiddenRecapSections(text)}</Markdown>
+        <Markdown streaming={streaming}>{stripHiddenRecapSections(text)}</Markdown>
       )}
       {streaming && (
         <span
@@ -263,8 +273,10 @@ export const Answer = memo(function Answer({
   provider,
   instant,
   cached,
-  savedTokens,
+  cachedAt,
+  brainSkipped,
   awaitingFirst,
+  deeper,
   onRetry,
   onOpenSettings,
   onGoDeeper,
@@ -295,12 +307,16 @@ export const Answer = memo(function Answer({
   provider?: ProviderId
   /** Computed on this device. No byline: an instant answer is never credited to a provider. */
   instant?: boolean
-  /** Served from the local general-question cache at 0 LLM tokens. */
+  /** A saved answer, served without asking a model. */
   cached?: boolean
-  /** Estimated LLM tokens saved on this cache hit. */
-  savedTokens?: number
+  /** When that saved answer was written. */
+  cachedAt?: number
+  /** The meeting notes took too long, so this answer was written without them. */
+  brainSkipped?: boolean
   /** First output of this ask not in yet: show Thinking, never the previous answer's text. */
   awaitingFirst?: boolean
+  /** The cheap model handed this question over and the step-up model is on it. */
+  deeper?: boolean
   onRetry?: () => void
   /** Opens Settings where an error or setup prompt can be fixed. The card shows its action only when given. */
   onOpenSettings?: () => void
@@ -470,7 +486,7 @@ export const Answer = memo(function Answer({
         className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]"
       >
         {streaming ? (
-          <AgentStatus kind="working" size="inline" caption />
+          <AgentStatus kind="working" size="inline" caption="Answering" />
         ) : stopped || partial ? (
           stopped ? (
             'Stopped. Partial answer.'
@@ -480,14 +496,10 @@ export const Answer = memo(function Answer({
         ) : cached ? (
           <>
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-success)]" />
-            <span
-              title={
-                savedTokens && savedTokens > 0
-                  ? `Reused local general answer (~${savedTokens.toLocaleString()} LLM tokens saved)`
-                  : 'Reused local general answer (0 LLM tokens)'
-              }
-            >
-              Cached · 0 LLM tokens
+            <span>
+              {cachedAt
+                ? `Saved answer from ${new Date(cachedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
+                : 'Saved answer'}
             </span>
             {onRetry && (
               <button
@@ -495,7 +507,7 @@ export const Answer = memo(function Answer({
                 onClick={onRetry}
                 className="no-drag focus-ring ml-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
               >
-                Ask fresh
+                Ask again
               </button>
             )}
           </>
@@ -503,6 +515,7 @@ export const Answer = memo(function Answer({
           <>
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
             Answered by {who}
+            {brainSkipped && ' · without your meeting notes, which took too long'}
           </>
         )}
       </div>
@@ -510,7 +523,7 @@ export const Answer = memo(function Answer({
 
   const copy = (): void => {
     if (!text) return
-    void copyText(markdownToPlainText(text), navigator.clipboard).then((failure) => {
+    void copyText(markdownToPlainText(stripCitations(text)), navigator.clipboard).then((failure) => {
       if (failure) {
         setCopyError(failure)
         return
@@ -585,6 +598,11 @@ export const Answer = memo(function Answer({
             </div>
           )}
         </div>
+        {/* The menu closes on the click, and a sealed note gets no file row, so the save is said here. The region
+            stays in place so that a screen reader hears the words arrive. */}
+        <div role="status" className={saved ? 'text-[11px] text-[color:var(--color-ink-3)]' : 'sr-only'}>
+          {saved ? 'Note saved' : ''}
+        </div>
         <ArtifactChips turnId={askId} settled={!streaming} refreshKey={artifactRefresh} />
         <LinkFailureNotice />
         {saveError && (
@@ -609,7 +627,7 @@ export const Answer = memo(function Answer({
 
   if (error) {
     const { sentence, detail, fix, setup } = describeError(error)
-    const run = fix === 'settings' ? onOpenSettings : onRetry
+    const run = fix === 'settings' ? onOpenSettings : fix === 'retry' ? onRetry : undefined
     const actionLabel = fix === 'settings' ? 'Open Settings' : 'Retry'
     return (
       <div className={containerClass}>
@@ -668,7 +686,7 @@ export const Answer = memo(function Answer({
       <div className={containerClass}>
         {header}
         {notice}
-        <AgentStatus kind="thinking" size="hero" />
+        <AgentStatus kind="thinking" size="hero" caption={deeper ? 'Thinking deeper' : undefined} />
       </div>
     )
   }
@@ -683,9 +701,11 @@ export const Answer = memo(function Answer({
               which is always there. Same truthfulness rule Bar.tsx:555 already applies to its tooltip. */}
           {stopped
             ? 'Stopped before an answer.'
-            : captureAccel
-              ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
-              : 'Ask a question, or use the camera button in the bar to capture your screen.'}
+            : isScreenOffNotice(captureNotice)
+              ? 'Ask a question.' // a capture would only be refused again
+              : captureAccel
+                ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
+                : 'Ask a question, or use the camera button in the bar to capture your screen.'}
         </div>
       </div>
     )

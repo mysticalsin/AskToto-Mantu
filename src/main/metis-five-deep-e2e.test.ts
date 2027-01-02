@@ -386,8 +386,12 @@ describe('Métis 5 Deep End-to-End Feature Verifications (Hindsight 72-Lang, Cra
     expect(collapsed.toLowerCase()).toContain('ship it')
 
     // Loopback echo bleed detection (you spoke -> remote loopback echoes same phrase within live echo window)
-    expect(isLoopbackBleed('Let us review the Q4 security budget now.', 'us review the Q4 security budget now.')).toBe(true)
-    expect(isLoopbackBleed('Let us review the Q4 security budget now.', 'Elena will send the Paris contract.')).toBe(false)
+    expect(isLoopbackBleed('Let us review the Q4 security budget now.', 'us review the Q4 security budget now.')).toBe(
+      true
+    )
+    expect(isLoopbackBleed('Let us review the Q4 security budget now.', 'Elena will send the Paris contract.')).toBe(
+      false
+    )
     expect(themEchoIsLive(Date.now() - 1000)).toBe(true)
     expect(themEchoIsLive(Date.now() - 60_000)).toBe(false)
   })
@@ -459,7 +463,10 @@ describe('Métis 5 Deep End-to-End Feature Verifications (Hindsight 72-Lang, Cra
     screenMem.forget()
 
     // Stepped KV/prefix cache continuity across long transcript turns
-    const longTranscript = Array.from({ length: 140 }, (_, i) => `Speaker 1: Turn ${i} discussing staging architecture.`).join('\n')
+    const longTranscript = Array.from(
+      { length: 140 },
+      (_, i) => `Speaker 1: Turn ${i} discussing staging architecture.`
+    ).join('\n')
     const p1 = stableTranscriptTail(`${longTranscript}\nSpeaker 2: Question A?`)
     const p2 = stableTranscriptTail(`${longTranscript}\nSpeaker 2: Question A?\nSpeaker 1: Answer A.`)
     expect(p2.startsWith(p1)).toBe(true)
@@ -520,7 +527,11 @@ describe('Métis 5 Deep End-to-End Feature Verifications (Hindsight 72-Lang, Cra
                 { startSec: 4, endSec: 6, speaker: 'Speaker 1', overlap: false }
               ]
             }
-          }
+          },
+          createSession: () => false,
+          labelSessionWindow: async () => null,
+          finalizeSessionByKey: () => new Map(),
+          disposeSession: () => false
         }),
         recallRead: async () => ({
           ok: true,

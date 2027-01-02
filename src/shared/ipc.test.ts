@@ -325,48 +325,6 @@ describe('SettingsSchema', () => {
     expect(result.success).toBe(true)
   })
 
-  it('ships no Worker endpoint and no credential in the defaults', () => {
-    const preset = SettingsSchema.parse(DEFAULT_SETTINGS).cloudflareBaseUrl
-    expect(preset).toBe('')
-    expect(preset).toBe(DEFAULT_SETTINGS.cloudflareBaseUrl)
-    expect(preset).not.toMatch(/workers\.dev/i)
-    const configured = SettingsSchema.parse({
-      ...DEFAULT_SETTINGS,
-      cloudflareBaseUrl: 'https://proxy.example.test/v1'
-    }).cloudflareBaseUrl
-    expect(configured).toMatch(/^https:\/\//)
-    expect(configured.replace(/\/+$/, '')).toMatch(/\/v1$/)
-    expect(configured).not.toMatch(/@/)
-    expect(configured).not.toMatch(/[?&](key|token|secret|api[-_]?key)=/i)
-    const asJson = JSON.stringify(DEFAULT_SETTINGS)
-    expect(asJson).not.toMatch(/cfut_|CLOUDFLARE_API_TOKEN|Bearer /)
-    expect(asJson).not.toMatch(/workers\.dev/i)
-  })
-
-  it('rejects a non-https Cloudflare Worker URL', () => {
-    // The METIS_PROXY_KEY rides this connection in an Authorization header — plaintext http would leak it.
-    const invalid = { ...DEFAULT_SETTINGS, cloudflareBaseUrl: 'http://worker.example.com/v1' }
-    const result = SettingsSchema.safeParse(invalid)
-    expect(result.success).toBe(false)
-    if (!result.success) {
-      expect(result.error.issues.some((i) => i.path.includes('cloudflareBaseUrl'))).toBe(true)
-    }
-  })
-
-  it('accepts an https Cloudflare Worker URL', () => {
-    const valid = { ...DEFAULT_SETTINGS, cloudflareBaseUrl: 'https://metis-ai.example.workers.dev/v1' }
-    expect(SettingsSchema.safeParse(valid).success).toBe(true)
-  })
-
-  it('selecting Cloudflare before its URL is set still parses — readiness is enforced at request time', () => {
-    // Deliberately unlike provider:'custom', whose cross-field refine makes a bare provider patch fail the
-    // full-object re-parse — which is why Settings.tsx has to seed a placeholder URL for it. Cloudflare
-    // needs no such workaround: publicSettings().providerReady, attempt()'s eligibility chain and
-    // pickFailover all require the https endpoint, so an unconfigured Cloudflare never gets a request.
-    const midSetup = { ...DEFAULT_SETTINGS, provider: 'cloudflare' as const, cloudflareBaseUrl: '' }
-    expect(SettingsSchema.safeParse(midSetup).success).toBe(true)
-  })
-
   it('accepts the default settings', () => {
     const result = SettingsSchema.safeParse(DEFAULT_SETTINGS)
     expect(result.success).toBe(true)
@@ -591,6 +549,13 @@ describe('McpTestConnectionPayloadSchema / McpSaveConnectionPayloadSchema / McpD
     const base = { connectionId: 'bidstack', endpointUrl: 'http://localhost:4001/mcp', apiKey: 'sk-abc' }
     expect(McpSaveConnectionPayloadSchema.safeParse(base).success).toBe(false) // missing label
     expect(McpSaveConnectionPayloadSchema.safeParse({ ...base, label: 'Polo Pre-Sales' }).success).toBe(true)
+  })
+
+  it("knows no server of a person's own: those have a way in of their own, which asks the company's rule", () => {
+    const own = { connectionId: 'c-aabbccddeeff0011', endpointUrl: 'https://x.example.test/mcp', apiKey: 'k' }
+    expect(McpTestConnectionPayloadSchema.safeParse(own).success).toBe(false)
+    expect(McpSaveConnectionPayloadSchema.safeParse({ ...own, label: 'Notes' }).success).toBe(false)
+    expect(McpDisconnectPayloadSchema.safeParse(own).success).toBe(true)
   })
 
   it('Disconnect only requires a connectionId', () => {

@@ -63,7 +63,8 @@ interface Health {
 const health = new Map<ProviderId, Health>()
 
 const listeners = new Set<() => void>()
-/** Told after a provider's verdict is recorded or lifted. Only cli-limit-store listens, to persist usage limits. */
+/** Told after a provider starts cooling or is cleared. cli-limit-store listens: it persists usage limits and tells the
+ *  app, so the window shows a limit at once. */
 export function onProviderHealthChange(listener: () => void): () => void {
   listeners.add(listener)
   return () => void listeners.delete(listener)
@@ -116,7 +117,7 @@ export function isAuthFailure(message: unknown): boolean {
     /invalid[_\s-]*api[_\s-]*key/.test(text) ||
     /(api )?key.*(invalid|expired|revoked|disabled)/.test(text) ||
     /(token|session|credential|login)s?\s+(has\s+|have\s+|is\s+)?(been\s+)?(expired|invalid|revoked)/.test(text) ||
-    /expired[_\s-]+(\w+[_\s-]+)?(token|session|credential|login)/.test(text) ||
+    /expired[_\s-]+([^\W_]\w*[_\s-]+)?(token|session|credential|login)/.test(text) ||
     /permission denied/.test(text)
   )
 }
@@ -133,6 +134,7 @@ export function recordAuthFailure(provider: ProviderId, message: string, now = D
     h.reason = 'auth'
     h.coolingUntil = Math.max(h.coolingUntil ?? 0, now + COOLDOWN_MS)
     h.since = now
+    changed()
   }
   return h.coolingUntil != null
 }
@@ -168,7 +170,7 @@ function setCooling(provider: ProviderId, reason: HealthReason, until: number, m
   // A rate-limit / quota / usage-cap is a different failure class than an auth strike — don't let a prior
   // auth strike count carry over and prematurely escalate a later credential blip.
   if (reason !== 'auth') h.consecutiveAuthFailures = 0
-  if (reason === 'usage-cap') changed()
+  changed()
 }
 
 /** Any successful use clears the record — the provider demonstrably works again (half-open → closed). */

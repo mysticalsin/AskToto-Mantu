@@ -141,6 +141,17 @@ async function openRow(): Promise<ReturnType<typeof view>> {
   return view()
 }
 
+describe('Whisper import model row', () => {
+  // Without this the button shrinks in step with the long text beside it: "Download 1.61 GB" was drawn as "Dow…".
+  it('lets the long text give way, so the button keeps its whole label', async () => {
+    const { all } = await openRow()
+    const text = all.find((el) => el.type === 'span' && textOf(el).startsWith('Optional Whisper'))
+
+    expect(textOf(actionButton(all))).toBe('Download 1.61 GB')
+    expect(String(text?.props.className).split(' ')).toContain('flex-1')
+  })
+})
+
 describe('Whisper model download and removal errors (BTN-04)', () => {
   it('shows the fetch error and re-enables the button when the download is refused', async () => {
     asr.fetch.mockResolvedValue({ ok: false, error: 'Sign in required' })
@@ -222,6 +233,18 @@ describe('Whisper model download and removal errors (BTN-04)', () => {
     for (const cleanup of cleanups) cleanup()
 
     expect(view().html).not.toContain('Sign in required')
+  })
+
+  it('does not offer the download on a computer with too little memory, and keeps Remove', async () => {
+    asr.state.mockResolvedValue({ ...idle, enoughMemory: false } as typeof idle)
+    const small = await openRow()
+    expect(small.html).toContain('too little memory')
+    expect(small.html).toContain('compact base model')
+    expect(small.all.some((el) => el.type === 'button' && /Download/.test(textOf(el)))).toBe(false)
+
+    hooks.slots.clear()
+    asr.state.mockResolvedValue({ ...installed, enoughMemory: false } as typeof idle)
+    expect(textOf(actionButton((await openRow()).all))).toBe('Remove')
   })
 
   it('states that imports use Cohere Transcribe 2 when Cohere is selected', () => {

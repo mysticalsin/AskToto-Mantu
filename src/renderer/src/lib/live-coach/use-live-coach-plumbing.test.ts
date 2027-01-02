@@ -11,7 +11,7 @@ vi.mock('react', async (original) =>
 
 const SECOND = 1000
 const SETTINGS = { liveCoach: true, liveCoachIntensity: 'standard' as const }
-const QUOTE = 'weekly reporting eats two days of my team'
+const QUOTE = 'weekly reporting eats two days of my team, a real risk'
 
 let latest: LiveCoachApi
 const Harness = (input: LiveCoachInput): null => {
@@ -107,7 +107,7 @@ describe('useLiveCoach plumbing', () => {
     expect(analyze).toHaveBeenCalledTimes(1)
     expect(CHECKLIST_ITEMS.every((item) => latest.state.checklist[item] === 'done')).toBe(true)
     m.update({
-      lines: [first, { speaker: 'you', text: 'and one more sentence about the rollout plan', t: Date.now() }]
+      lines: [first, { speaker: 'them', text: 'and one more risk about the rollout plan', t: Date.now() }]
     })
     await run(11 * SECOND)
     expect(analyze).toHaveBeenCalledTimes(2)
@@ -189,7 +189,7 @@ describe('useLiveCoach plumbing', () => {
     ])
     let finish: (value: { ok: boolean }) => void = () => undefined
     mcpPush.mockImplementation(() => new Promise((resolve) => (finish = resolve)))
-    const line: TranscriptLine = { speaker: 'you', text: 'I will send the deck tomorrow', t: Date.now() - SECOND }
+    const line: TranscriptLine = { speaker: 'you', text: 'I will send the deck to the team', t: Date.now() - SECOND }
     await start({ lines: [line] })
     await run(3 * SECOND)
     if (latest.state.arbiter.visible) latest.done()
@@ -228,7 +228,7 @@ describe('useLiveCoach plumbing', () => {
     ])
     let finish: (value: { ok: boolean }) => void = () => undefined
     mcpPush.mockImplementation(() => new Promise((resolve) => (finish = resolve)))
-    const line: TranscriptLine = { speaker: 'you', text: 'I will send the deck tomorrow', t: Date.now() - SECOND }
+    const line: TranscriptLine = { speaker: 'you', text: 'I will send the deck to the team', t: Date.now() - SECOND }
     await start({ lines: [line] })
     await run(3 * SECOND)
     if (latest.state.arbiter.visible) latest.done()

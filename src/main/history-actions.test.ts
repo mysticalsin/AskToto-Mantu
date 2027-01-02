@@ -79,12 +79,13 @@ describe('meetingOpenTarget (History "Open")', () => {
     expect(readFileSync(target.path, 'utf8')).toContain('ENCRYPTED-LINE')
   })
 
-  it.skipIf(process.platform === 'win32')('encrypted Open target is read-only on POSIX', async () => {
+  it('encrypted Open target is read-only on POSIX, and stays writable on Windows so quit can remove it', async () => {
     const file = await saveEncryptedMeeting()
     const target = await meetingOpenTarget(folder, file.slice(folder.length + 1))
     if (!target.ok) throw new Error('unreachable')
     // the copy is not connected to the saved meeting: no write bit for anyone, so an editor warns before a save
-    expect(statSync(target.path).mode & 0o222).toBe(0)
+    // (not on Windows, where a read-only attribute would get in the way of the quit-time delete)
+    expect(statSync(target.path).mode & 0o222).toBe(process.platform === 'win32' ? 0o222 : 0)
     expect(statSync(target.path).mode & 0o400).toBe(0o400)
     expect(readFileSync(target.path, 'utf8')).toContain('ENCRYPTED-LINE')
   })

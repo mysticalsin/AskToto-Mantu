@@ -10,6 +10,7 @@ import {
   type CompanySharePage
 } from '@shared/brain-structure'
 import type { Settings } from '@shared/ipc'
+import { resolveMeetingsFolder } from '../infra/storage/paths'
 import { installedCompanyBrain, previewCompanyShare, shareToCompanyBrain } from '../brain/foundation/company'
 import { installedCompanyBrainLink } from '../brain/foundation/company-link'
 import { readText } from '../brain/foundation/io'
@@ -112,14 +113,17 @@ async function diskPage(root: string, rel: string): Promise<CompanySharePage | n
 }
 
 export function registerBrainStructureIpc(deps: BrainStructureIpcDeps): void {
+  // These actions are asked for by a person, so they work in the folder in force, the default one included.
+  // What starts by itself keeps to a hand-chosen folder.
+  const inForce = (): Settings => ({ ...deps.settings(), meetingsFolder: resolveMeetingsFolder(deps.settings()) })
   deps.ipcMain.handle(BRAIN_STRUCTURE_IPC, async (event, raw: unknown): Promise<BrainStructureView> => {
     deps.assertMainWindow(event)
     if (!deps.requireAuth()) return EMPTY
     const request = readRequest(raw)
     if (!request) return { ...EMPTY, error: 'invalid' }
-    if (request.op === 'status') return foundationStatus(deps.settings())
-    if (request.op === 'reorganize') return settleOp('reorganize', () => startReorganize(deps.settings()))
-    if (request.op === 'restore') return settleOp('restore', () => startRestore(deps.settings()))
+    if (request.op === 'status') return foundationStatus(inForce())
+    if (request.op === 'reorganize') return settleOp('reorganize', () => startReorganize(inForce()))
+    if (request.op === 'restore') return settleOp('restore', () => startRestore(inForce()))
     if (request.op === 'company-status') {
       const link = installedCompanyBrainLink()
       if (!link) return { ok: true, line: 'Off', items: [], progress: '' }
@@ -135,7 +139,7 @@ export function registerBrainStructureIpc(deps: BrainStructureIpcDeps): void {
         : { ok: false, error: 'refused', line: bound.line, items: [], progress: '' }
     }
     if (!request.path) return { ...EMPTY, error: 'invalid' }
-    const root = foundationRoot(deps.settings())
+    const root = foundationRoot(inForce())
     if (!root) return { ...EMPTY, error: 'unavailable' }
     const page = await diskPage(root, request.path)
     if (!page) return { ...EMPTY, error: 'invalid' }

@@ -12,6 +12,7 @@
  * Background ambient polling NEVER calls this. Blocked/Incognito/password-manager screens NEVER
  * reach this (gated in main/index.ts BEFORE escalation).
  */
+import { acceptsImages } from '@shared/model-ladder'
 
 export type VisualEscalationReason =
   | 'none'
@@ -101,11 +102,15 @@ export function shouldEscalateScreenVisual(input: {
 export function modelSupportsVision(providerId: string, model: string): boolean {
   const p = (providerId || '').toLowerCase()
   const m = (model || '').toLowerCase()
-  if (p === 'local' || p === 'cli' || p === 'deepseek') return false
+  if (p === 'local' || p === 'cli') return false
+  // The model ladder knows the ids the app ships; the patterns below are only for ids it does not name.
+  const listed = acceptsImages(p, model)
+  if (listed !== undefined) return listed
+  if (p === 'deepseek') return false
   if (p === 'anthropic' || p === 'dust') return true
   if (/deepseek-(chat|reasoner|r1|v3)|gpt-3\.5|o1-mini|text-embedding/i.test(m)) return false
   if (
-    /gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|(^|\/)o[134](-|$)|gemini|claude|grok-2-vision|grok-4|kimi-k2\.5|pixtral|llava|vision/i.test(
+    /gpt-4o|gpt-4\.1|gpt-4\.5|gpt-[5-9]|(^|\/)o[134](-|$)|gemini|claude|grok-2-vision|grok-4|kimi-k2\.5|pixtral|llava|vision/i.test(
       m
     )
   ) {

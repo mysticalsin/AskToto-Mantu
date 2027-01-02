@@ -11,6 +11,9 @@ vi.mock('./win-security', async (importOriginal) => {
     readTrustedAdminManaged: vi.fn((): string | null => null)
   }
 })
+// The allowNoSso cells use ASKTOTO_ALLOW_NO_SSO=1, which counts only for a scripted harness launch with the Node
+// inspector live (auth-enforcement.ts). Model that launch, so the cells keep meaning "the opt-out is in force".
+vi.mock('node:inspector', () => ({ url: (): string => 'ws://127.0.0.1:9229/harness' }))
 
 const GUID = '00000000-0000-4000-8000-00000000c0de'
 const ENV = [
@@ -95,11 +98,9 @@ describe('INV-35 sign-in wall agrees with requireAuth', () => {
     )
     ;(electron.app as { isPackaged?: boolean }).isPackaged = true
     for (const key of ENV) delete process.env[key]
-    if (cell.configured) {
-      process.env.AZURE_CLIENT_ID = 'client-id'
-      process.env.AZURE_TENANT_ID = GUID
-      process.env.ASKTOTO_ALLOWED_DOMAIN = 'example.com'
-    }
+    const win = await import('./win-security')
+    const azure = { clientId: 'client-id', tenantId: GUID, allowedDomain: 'example.com' }
+    vi.mocked(win.readTrustedAdminManaged).mockReturnValue(cell.configured ? JSON.stringify({ azure }) : null)
     if (cell.enforced) process.env.ASKTOTO_REQUIRE_AUTH = '1'
     if (cell.allowNoSso) process.env.ASKTOTO_ALLOW_NO_SSO = '1'
     if (cell.sticky) writeFileSync(join(dir, 'auth-configured.flag'), '1', { mode: 0o600 })
@@ -197,6 +198,9 @@ describe('INV-35 sign-in wall agrees with requireAuth', () => {
     process.env.AZURE_CLIENT_ID = 'env-client'
     process.env.AZURE_TENANT_ID = '00000000-0000-4000-8000-0000000000e1'
     process.env.ASKTOTO_ALLOWED_DOMAIN = 'env.example'
+    expect(auth.readConfig()?.clientId).toBe('settings-client')
+    const electron = await import('electron')
+    ;(electron.app as { isPackaged?: boolean }).isPackaged = false
     expect(auth.readConfig()).toEqual({
       clientId: 'env-client',
       tenantId: '00000000-0000-4000-8000-0000000000e1',

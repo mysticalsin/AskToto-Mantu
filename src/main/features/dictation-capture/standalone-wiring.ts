@@ -9,6 +9,7 @@
 import { join } from 'node:path'
 import { app, globalShortcut, systemPreferences } from 'electron'
 import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
+import { appleSpeechAvailable, appleSpeechLocale, appleSpeechTranscribe } from '../../apple-speech'
 import { startForegroundWatcher, type ForegroundWatcher } from '../../foreground-watcher'
 import { devEnv } from '../../dev-env'
 import { mainLog } from '../../logger'
@@ -23,6 +24,7 @@ import {
   type WhisperSherpaFiles
 } from '../../parakeet'
 import { getSettings } from '../../store'
+import { installedTinyAsr, tinyAsrTranscribe, type TinyAsrOptions } from '../../tiny-asr'
 import { bestInstalledWhisperTier } from '../../whisper-device-provisioner'
 import { createMenuBarActivityController } from '../../tray/menu-bar-activity'
 import { createElectronTrayActivityTarget } from '../../tray/tray-registry'
@@ -65,13 +67,22 @@ export interface StandaloneDictationSpeechDeps {
     samples: Float32Array,
     options?: { priority?: 'dictation' | 'live'; language?: string }
   ) => Promise<string>
+  installedTinyAsr?: (language: string) => Promise<unknown>
+  tinyAsrTranscribe?: (samples: Float32Array, options?: TinyAsrOptions) => Promise<string>
+  appleSpeechAvailable?: () => boolean
+  appleSpeechTranscribe?: (samples: Float32Array, locale?: string) => Promise<string>
 }
 
 export async function shouldWarmParakeetForDictation(deps: StandaloneDictationSpeechDeps): Promise<boolean> {
   const engine = deps.getSettings().asrEngine
+  if (engine === 'apple' && deps.appleSpeechAvailable?.()) return false
   if (engine === 'cohere') {
     const installedCohere = await deps.bestInstalledCohereTier().catch(() => null)
     if (installedCohere) return false
+  }
+  if (engine === 'tinyasr') {
+    const language = deps.getSettings().asrLanguage || 'auto'
+    if (await deps.installedTinyAsr?.(language).catch(() => null)) return false
   }
   if (engine === 'whisper') {
     const installedWhisper = await deps.bestInstalledWhisperTier().catch(() => null)
@@ -82,12 +93,24 @@ export async function shouldWarmParakeetForDictation(deps: StandaloneDictationSp
 
 export async function transcribeStandaloneDictation(
   samples: Float32Array,
-  deps: StandaloneDictationSpeechDeps
+  deps: StandaloneDictationSpeechDeps,
+  dictationLanguage?: string
 ): Promise<string> {
   const settings = deps.getSettings()
-  const lang = settings.asrLanguage
+  // The dictation language, when the person set one, wins over the meeting's.
+  const lang = dictationLanguage && dictationLanguage !== 'auto' ? dictationLanguage : settings.asrLanguage
   const explicitLang = lang && lang !== 'auto' ? lang : undefined
-  if (settings.asrEngine === 'cohere') {
+  // A failed Apple Speech or TinyASR run falls through to any model that is ready; reported only when none is.
+  let tinyFailure: { error: unknown } | null = null
+  let appleFailure: { error: unknown } | null = null
+  if (settings.asrEngine === 'apple' && deps.appleSpeechTranscribe && deps.appleSpeechAvailable?.()) {
+    try {
+      return await deps.appleSpeechTranscribe(samples, appleSpeechLocale(explicitLang) ?? explicitLang)
+    } catch (error) {
+      appleFailure = { error }
+    }
+  }
+  if (settings.asrEngine === 'cohere' || appleFailure) {
     const installedCohere = await deps.bestInstalledCohereTier().catch(() => null)
     if (installedCohere) {
       return deps.cohereSherpaTranscribe(samples, installedCohere.files, {
@@ -96,7 +119,21 @@ export async function transcribeStandaloneDictation(
       })
     }
   }
-  if (settings.asrEngine === 'whisper') {
+  if (settings.asrEngine === 'tinyasr' || appleFailure) {
+    const installed = await deps.installedTinyAsr?.(explicitLang ?? 'auto').catch(() => null)
+    if (installed && deps.tinyAsrTranscribe) {
+      try {
+        return await deps.tinyAsrTranscribe(samples, {
+          priority: 'dictation',
+          side: 'you',
+          language: explicitLang ?? 'auto'
+        })
+      } catch (error) {
+        tinyFailure = { error }
+      }
+    }
+  }
+  if (settings.asrEngine === 'whisper' || settings.asrEngine === 'tinyasr' || appleFailure) {
     const installedWhisper = await deps.bestInstalledWhisperTier().catch(() => null)
     if (installedWhisper) {
       return deps.whisperSherpaTranscribe(samples, installedWhisper.files, {
@@ -105,10 +142,12 @@ export async function transcribeStandaloneDictation(
       })
     }
   }
+  const failure = appleFailure ?? tinyFailure
+  if (failure && !(await deps.parakeetModelReady().catch(() => false))) throw failure.error
   let language: 'fr' | null = null
   try {
     language = resolveFrenchLanguageHint({
-      session: settings.asrLanguage,
+      session: lang,
       osLocale: deps.getOsLocale()
     })
   } catch {
@@ -117,27 +156,37 @@ export async function transcribeStandaloneDictation(
   return deps.parakeetTranscribe(samples, { priority: 'dictation', ...(language ? { language } : {}) })
 }
 
+/** What a turn of the standalone window is decoded with on this computer. */
+const standaloneSpeech = (): StandaloneDictationSpeechDeps => ({
+  getSettings,
+  getOsLocale: () => {
+    try {
+      return app.getLocale()
+    } catch {
+      return null
+    }
+  },
+  bestInstalledCohereTier,
+  bestInstalledWhisperTier,
+  parakeetModelReady,
+  cohereSherpaTranscribe,
+  whisperSherpaTranscribe,
+  parakeetTranscribe,
+  installedTinyAsr,
+  tinyAsrTranscribe,
+  appleSpeechAvailable,
+  appleSpeechTranscribe
+})
+
+/** Whether Parakeet does the turns of the standalone window, so that loading it ahead of one is of use. */
+export const standaloneTurnUsesParakeet = (): Promise<boolean> => shouldWarmParakeetForDictation(standaloneSpeech())
+
 export function createStandaloneDictationCapture(
   platform: NodeJS.Platform = process.platform
 ): DictationCaptureHost | null {
   if (platform !== 'darwin' && platform !== 'win32') return null
 
-  const speechDeps: StandaloneDictationSpeechDeps = {
-    getSettings,
-    getOsLocale: () => {
-      try {
-        return app.getLocale()
-      } catch {
-        return null
-      }
-    },
-    bestInstalledCohereTier,
-    bestInstalledWhisperTier,
-    parakeetModelReady,
-    cohereSherpaTranscribe,
-    whisperSherpaTranscribe,
-    parakeetTranscribe
-  }
+  const speechDeps = standaloneSpeech()
 
   const focusListeners = new Set<() => void>()
   let watcher: ForegroundWatcher | null = null
@@ -215,9 +264,11 @@ export function createStandaloneDictationCapture(
         hudWindow.dispose()
       }
     },
-    transcribe: (samples) => transcribeStandaloneDictation(samples, speechDeps),
+    transcribe: (samples) =>
+      transcribeStandaloneDictation(samples, speechDeps, getSettings().voiceActions?.dictation?.language),
     warm: () => recognizer.warm(),
     micAccess: () => micAccess(platform),
+    micLabel: () => getSettings().micDeviceLabel,
     micGranted: () => {
       try {
         return systemPreferences.getMediaAccessStatus('microphone') === 'granted'

@@ -215,7 +215,7 @@ export function AgentPicker({
                       </div>
                     )}
                   </div>
-                  {isSel && <Check size={13} className="shrink-0 text-[color:var(--cl-primary)]" />}
+                  {isSel && <Check size={13} className="shrink-0 text-[color:var(--color-accent-text)]" />}
                 </button>
               )
             })}

@@ -40,6 +40,7 @@ const ICON_STROKE = 1.85
 
 import { answerBodyMaxHeight } from '../lib/bar-answer-height'
 import { sharedTooltipGroup } from '../lib/luxury-motion'
+import { screenShareSentence, systemCanHideWindows } from '@shared/screen-share-visibility'
 
 export { answerBodyMaxHeight }
 
@@ -701,17 +702,11 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 screen share clicked it believing it hid something and instead REVEALED the overlay to
                 everyone on the call. The label now states what it actually does. */}
           <IconTool
-            title={
-              props.stealthLocked
-                ? 'Hidden from screen share: managed by your organization'
-                : props.stealth
-                  ? 'Hidden from screen share. Click to make Métis visible.'
-                  : 'Visible in screen share. Click to hide Métis.'
-            }
+            title={screenShareSentence(props.stealth, props.stealthLocked ?? false)}
             onClick={props.onToggleStealth}
             active={props.stealth}
             ariaPressed={props.stealth}
-            disabled={props.stealthLocked}
+            disabled={props.stealthLocked || !systemCanHideWindows()}
           >
             {props.stealth ? (
               <EyeOff size={19} strokeWidth={ICON_STROKE} />
@@ -818,24 +813,24 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               <GlassOrb
                 orbMood={props.orbMood ?? 'idle'}
                 listening={props.listening}
-                title="Minimize to the orb"
-                ariaLabel="Minimize to the orb"
+                title="Shrink Métis to a small globe. Click the globe to open it again."
+                ariaLabel="Shrink Métis to a small globe. Click the globe to open it again."
                 onActivate={closeModeThen(props.onMinimize)}
               />
             ) : overlayUsesJarvisOrb('bar', props.orbStyle) ? (
               <ObsidianOrb
                 orbMood={props.orbMood ?? 'idle'}
                 listening={props.listening}
-                title="Minimize to the orb"
-                ariaLabel="Minimize to the orb"
+                title="Shrink Métis to a small globe. Click the globe to open it again."
+                ariaLabel="Shrink Métis to a small globe. Click the globe to open it again."
                 onActivate={closeModeThen(props.onMinimize)}
               />
             ) : (
               <JarvisOrbButton
                 orbMood={props.orbMood ?? 'idle'}
                 listening={props.listening}
-                title="Minimize to the orb"
-                ariaLabel="Minimize to the orb"
+                title="Shrink Métis to a small globe. Click the globe to open it again."
+                ariaLabel="Shrink Métis to a small globe. Click the globe to open it again."
                 onActivate={closeModeThen(props.onMinimize)}
               />
             )
@@ -921,7 +916,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           ref={modePopoverRef}
           data-overlay
           data-bar-mode-popover
-          className="glass-strong absolute left-1/2 top-full z-20 mt-1.5 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[14px] p-1.5"
+          className="glass-strong absolute left-1/2 top-full z-20 bg-[rgb(from_var(--aw-glass-bot)_r_g_b_/_1)]! mt-1.5 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[14px] p-1.5"
           style={{ left: '50%' }}
         >
           <ModePicker

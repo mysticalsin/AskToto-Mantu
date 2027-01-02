@@ -187,7 +187,9 @@ export function evaluateMeetingAutoStopStep(
 
   // Evaluate hard stops in priority order
   if (silenceElapsedMs >= failsafeMs) return stopWith('continuous_silence_failsafe')
-  if (timers.windowClosedSince !== null && effNow - timers.windowClosedSince >= rejoinGraceMs) {
+  const windowGone = timers.windowClosedSince !== null && effNow - timers.windowClosedSince >= rejoinGraceMs
+  // The window guess can be wrong, so a closed window also needs the whole rejoin wait without speech.
+  if (windowGone && silenceElapsedMs >= rejoinGraceMs) {
     return stopWith('call_window_closed')
   }
   if (timers.trackedAudioEndedSince !== null && effNow - timers.trackedAudioEndedSince >= rejoinGraceMs) {
@@ -205,7 +207,7 @@ export function evaluateMeetingAutoStopStep(
   if (timers.windowClosedSince !== null) {
     pendingCandidates.push({
       reason: 'call_window_closed',
-      remainingMs: Math.max(0, rejoinGraceMs - (effNow - timers.windowClosedSince))
+      remainingMs: Math.max(0, rejoinGraceMs - (effNow - timers.windowClosedSince), rejoinGraceMs - silenceElapsedMs)
     })
   }
   if (timers.trackedAudioEndedSince !== null) {

@@ -347,11 +347,14 @@ export function McpConnectionCard({
               Cancel
             </button>
           </div>
-          <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Request only the <code className="rounded bg-white/[0.08] px-1">mcp + write</code> scope. This is a
-            push-only integration. The endpoint depends on where your {defaultLabel} backend runs; there's no default
-            beyond the placeholder shown above.
-          </span>
+          {/* The other cards on this form only read, and say their own scope above. */}
+          {kind === 'bidstack' && (
+            <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              Request only the <code className="rounded bg-white/[0.08] px-1">mcp + write</code> scope. This is a
+              push-only integration. The endpoint depends on where your {defaultLabel} backend runs; there's no default
+              beyond the placeholder shown above.
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -365,7 +368,7 @@ export const primaryBtnStyle =
 const secondaryBtnStyle =
   'no-drag cl-focus flex items-center gap-1.5 rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50'
 export const activePillStyle =
-  'flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]'
+  'flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]'
 
 export const OPERATOR_ENTITLEMENT_LABELS: Record<string, string> = {
   ask: 'Ask',

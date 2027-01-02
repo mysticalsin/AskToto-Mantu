@@ -2,15 +2,22 @@ import { app } from 'electron'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DATA_STORES } from '@shared/data-store-inventory'
-import type { DataExportDeps, ErasureHost } from '../features/data-rights'
+import {
+  reportsToOrganisation,
+  type DataExportDeps,
+  type ErasureHost,
+  type OutsideDevice
+} from '../features/data-rights'
 import type { AssistantService } from '../features/assistants'
 import type { ArtifactRegistry } from '../features/artifacts'
 import type { DictationMemory } from '../features/dictation'
 import type { UserMemory } from '../features/user-memory'
 import { createExportService, type ExportService } from '../features/export/export-service'
 import { eraseLegacyOwnedMeetings } from '../features/data-rights/legacy-meetings'
+import { forgetMeetingPeople } from '../features/speaker-attribution/active-meeting-state'
 import { legacyMeetingsFolderOf } from '../infra/storage/paths'
 import { whenDrainSettles, whenIndexWritesSettle } from '../brain/ingest'
+import { eraseHoldingOkfRuns } from '../brain/okf-mirror'
 import { brainDir } from '../brain/brain-root'
 import { removeWiki } from '../brain/publish'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson, purgeBrain } from '../brain/store'
@@ -22,11 +29,13 @@ import { MeetingNotDownloadedError, readSavedMeeting } from '../history-actions'
 import { clearMainLogFile, mainLogRotatedPresent } from '../logger'
 import { isOwnedMeetingFile } from '../meeting-privacy'
 import { memoryAccess } from '../memory-partition/memory-access'
+import { memoryServerClientEnabled } from '../memory-server/client'
 import { purgeOperatorQueue } from '../operator-queue'
 import { deleteAllMeetings } from '../recall'
 import { getSettings } from '../store'
+import { decryptSecret, encryptSecret } from '../secrets'
 import { resolveMeetingsFolder } from '../transcripts'
-import { collectExtraRecords, type ExportedEntity } from './data-rights-export-records'
+import { collectExtraRecords, voiceMemoRecords, type ExportedEntity } from './data-rights-export-records'
 import { showOverlayMessageBox, showOverlaySaveDialog } from './overlay-native-dialog'
 
 export interface ProductionDataRightsParts {
@@ -41,7 +50,7 @@ export interface ProductionDataRightsParts {
 const EXPORT_RECEIPTS = DATA_STORES.find((entry) => entry.id === 'export-receipts')?.paths?.[0] ?? ''
 
 const exportService: ExportService = createExportService({
-  // Unparented on a Mac. A sheet on the overlay never appears and leaves Export on "Exporting…".
+  // Both in front of the page: a panel behind it would leave Export on "Exporting…".
   showSaveDialog: (options) => showOverlaySaveDialog(options),
   showMessageBox: (options) => showOverlayMessageBox(options),
   receiptLogPath: () => join(app.getPath('userData'), EXPORT_RECEIPTS)
@@ -89,6 +98,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
   host: ErasureHost
   quiesce(): Promise<void>
   exportDeps: Omit<DataExportDeps, 'now'>
+  outside: OutsideDevice
 } {
   const ownedMeetings = async (): Promise<string[]> => {
     const folder = resolveMeetingsFolder(getSettings())
@@ -106,6 +116,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     meetingsFolder: () => resolveMeetingsFolder(getSettings()),
     brainRoot: () => brainDir(getSettings()),
     async deleteMeetings(ownerCurrent) {
+      forgetMeetingPeople()
       const result = await deleteAllMeetings(ownerCurrent)
       const legacy = await eraseLegacyOwnedMeetings({
         folder: legacyMeetingsFolderOf(resolveMeetingsFolder(getSettings())),
@@ -119,8 +130,8 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
       }
     },
     meetingCount: async () => (await ownedMeetings()).length,
-    purgeBrain: () => purgeBrain(getSettings(), { mode: 'erase' }),
-    removeWiki: () => removeWiki(getSettings()),
+    purgeBrain: () => eraseHoldingOkfRuns(() => purgeBrain(getSettings(), { mode: 'erase' })),
+    removeWiki: () => removeWiki(getSettings(), { copies: true }),
     purgeGraph: () => void purgeGraphArtifacts(),
     clearArtifacts: () => parts.artifacts.clear(),
     clearHistoryCache: () => clearHistoryReadCache(),
@@ -158,6 +169,11 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
         brainEntities: exportedEntities
       }))
     ],
+    voiceMemos: () =>
+      voiceMemoRecords(app.getPath('userData'), {
+        encrypt: (plain) => encryptSecret(plain).toString('base64'),
+        decrypt: (sealed) => decryptSecret(Buffer.from(sealed, 'base64'))
+      }),
     exportDirectory: (request) => exportService.exportDirectory(request),
     appVersion: () => app.getVersion()
   }
@@ -165,6 +181,10 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     host,
     // The fence has just closed admission for every queued ingest job, so this only waits for them to wind down.
     quiesce: () => bounded(whenDrainSettles().then(() => whenIndexWritesSettle())),
-    exportDeps
+    exportDeps,
+    outside: {
+      memoryServer: memoryServerClientEnabled,
+      organisation: () => reportsToOrganisation(getSettings())
+    }
   }
 }

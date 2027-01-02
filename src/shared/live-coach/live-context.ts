@@ -1,6 +1,7 @@
 import { COACH_DIGEST_MAX_CHARS } from './analysis'
 import { BRIEF_QUESTION, type BriefFact, type CoachBrief } from './brief'
-import { LIVE_COACH_COPY } from './copy'
+import { coachText } from './copy'
+import type { CoachLang } from './language'
 import type { CoachState } from './engine'
 import type { CoachMeetingContext } from './meeting-context'
 import type { CoachCue, CueLine } from './types'
@@ -58,19 +59,20 @@ function takenKeys(state: CoachState): Set<string> {
   return new Set([...seenKeys, ...queue.map((c) => c.key), ...(visible ? [visible.key] : [])])
 }
 
-function lineFor({ by, fact }: OpenCommitment): CueLine {
-  const copy = LIVE_COACH_COPY.context[by]
+function lineFor({ by, fact }: OpenCommitment, lang?: CoachLang): CueLine {
+  const table = coachText(lang).context
+  const copy = table[by]
   const room = MAX_LINE_CHARS - copy.why.replace('{text}', '').length
   const text = oneLine(fact.text)
   const shown = text.length > room ? `${text.slice(0, room - 3).trimEnd()}...` : text
-  return { chip: LIVE_COACH_COPY.context.chip, say: copy.say, why: copy.why.replace('{text}', () => shown) }
+  return { chip: table.chip, say: copy.say, why: copy.why.replace('{text}', () => shown) }
 }
 
 function nextContext(brief: CoachBrief | null, state: CoachState): { key: string; line: CueLine } | null {
   if (!brief || state.status !== 'on') return null
   const taken = takenKeys(state)
   const pick = openCommitments(brief, state).find((c) => !taken.has(c.key))
-  return pick ? { key: pick.key, line: lineFor(pick) } : null
+  return pick ? { key: pick.key, line: lineFor(pick, state.lang) } : null
 }
 
 /**

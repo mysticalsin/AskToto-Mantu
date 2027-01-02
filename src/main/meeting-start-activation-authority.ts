@@ -27,6 +27,8 @@ export interface MeetingStartActivationState {
   readonly isWindowVisible: boolean
   readonly isAuthenticated: boolean
   readonly isStartAllowed: boolean
+  /** The meeting before is stopped and being saved: a click now asks for the next one. */
+  readonly isMeetingStopping?: boolean
   readonly currentUrl: string
   readonly context: InputSessionContext
 }
@@ -38,6 +40,7 @@ interface Grant {
   readonly authSessionGeneration: number
   readonly contextRevision: number
   readonly url: string
+  readonly forNextMeeting: boolean
   readonly expiresAt: number
 }
 
@@ -71,7 +74,10 @@ export class MeetingStartActivationAuthority {
     const state = this.#state()
     if (this.mintDenial(frame, action) !== null) return false
     this.#discardInvalid()
-    const existing = [...this.#grants.values()].some((grant) => this.#matches(grant, frame, action, state))
+    const forNextMeeting = state.isMeetingStopping === true
+    const existing = [...this.#grants.values()].some(
+      (grant) => grant.forNextMeeting === forNextMeeting && this.#matches(grant, frame, action, state)
+    )
     if (existing) return true
     const id = randomUUID()
     this.#grants.set(id, {
@@ -81,6 +87,7 @@ export class MeetingStartActivationAuthority {
       authSessionGeneration: state.context.authSessionGeneration,
       contextRevision: state.context.contextRevision,
       url: state.currentUrl,
+      forNextMeeting,
       expiresAt: this.#now() + this.#ttlMs
     })
     return true
@@ -107,6 +114,18 @@ export class MeetingStartActivationAuthority {
 
   revokeAll(): void {
     this.#grants.clear()
+  }
+
+  /**
+   * The meeting is over, and what was granted before its Stop ends with it. A click made while it was being saved
+   * asked for the next meeting: that grant moves on once, into the context revision that follows, and keeps its expiry.
+   */
+  meetingReleased(): void {
+    const { contextRevision } = this.#state().context
+    for (const [id, grant] of this.#grants) {
+      if (!grant.forNextMeeting || grant.contextRevision !== contextRevision) this.#grants.delete(id)
+      else this.#grants.set(id, { ...grant, forNextMeeting: false, contextRevision: contextRevision + 1 })
+    }
   }
 
   #frameIsCurrent(frame: MeetingStartActivationFrame, state: MeetingStartActivationState): boolean {

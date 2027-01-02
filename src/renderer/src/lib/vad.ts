@@ -4,4 +4,4 @@
  * main-process import path (`vadWindowsFromPcm`). This file stays in place, unchanged in behavior, so
  * nothing that imports `./vad` from the renderer (`whisper-worklet-src.ts`, `vad.test.ts`) has to churn.
  */
-export { makeVad, isSpeechLikeWindow } from '@shared/vad'
+export { makeVad, isSpeechLikeWindow, hasVoice } from '@shared/vad'

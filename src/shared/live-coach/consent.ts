@@ -26,3 +26,10 @@ export type ConsentSetRequest = z.infer<typeof ConsentSetRequestSchema>
 
 export const ConsentReplySchema = z.object({ state: z.enum(['unset', 'accepted', 'refused']) }).strict()
 export type ConsentReply = z.infer<typeof ConsentReplySchema>
+
+/** Listen starts seconds or minutes from the calendar start, never on its millisecond. */
+const AROUND_START_MS = 10 * 60_000
+
+export function recordingIsThatMeeting(recordingKey: string, meetingKey: string): boolean {
+  return recordingKey === meetingKey || Math.abs(Number(recordingKey) - Number(meetingKey)) <= AROUND_START_MS
+}

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
 import { useCoachActions, type CoachActions } from './useCoachActions'
+import { savedLinesChanged } from './useReviewLines'
 
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -97,6 +98,13 @@ describe('useCoachActions saving', () => {
     await expect(latest.onSaveAction(ITEM)).resolves.toBe(true)
     expect(edit).toHaveBeenCalledTimes(1)
     expect(edit).toHaveBeenCalledWith({ file: '2026-11-18-weekly.md', op: 'add', kind: 'action', ...ITEM })
+  })
+
+  it('tells an open record panel to read the saved action', async () => {
+    await start()
+    const before = savedLinesChanged.get()
+    await latest.onSaveAction(ITEM)
+    expect(savedLinesChanged.get()).toBe(before + 1)
   })
 
   it('is false when the record refuses or the call fails', async () => {

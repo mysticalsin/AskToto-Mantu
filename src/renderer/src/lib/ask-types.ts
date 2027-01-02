@@ -1,6 +1,7 @@
 import type { AskMode, BuiltinMode, ChatTurn } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
 import type { AskContextRequest } from '@shared/session-context-request'
+import { typedScreenUse } from '@shared/general-answer-cache'
 
 /** Ask lifecycle types. A leaf module so the ask helpers can name them without importing state.ts (no cycle). */
 
@@ -39,12 +40,16 @@ export interface AnswerState {
   // ("Asking your Dust agent…") instead of an anonymous spinner. Follows the latest retry/failover.
   provider?: ProviderId
   tier?: 'base' | 'think' | 'deep'
+  /** The cheap model handed this question to the step-up model: the wait says so. */
+  deeper?: boolean
   /** True when the answer was computed on this device: shown as "Instant answer", never as a provider's. */
   instant?: boolean
   /** True when served from the local general-question cache at 0 LLM tokens. */
   cached?: boolean
-  /** Estimated LLM tokens saved by this cache hit. */
-  savedTokens?: number
+  /** When that saved answer was written. */
+  cachedAt?: number
+  /** The meeting notes took too long, so this answer was written without them. */
+  brainSkipped?: boolean
   /** True from the send until the new ask's first output lands: the card shows Thinking, never the previous answer. */
   awaitingFirst?: boolean
   /** The conversation mode in effect when this request was sent: the mode its answer belongs to. */
@@ -91,6 +96,11 @@ export interface AskRequest {
   wantsScreenContext?: boolean
 }
 
+/** Where an answer came from, as main reported it: saved earlier, or written without the meeting notes. */
+export function savedFlagsFromMeta(m: Pick<AnswerState, 'cached' | 'cachedAt' | 'brainSkipped'>) {
+  return { cached: m.cached, cachedAt: m.cachedAt, brainSkipped: m.brainSkipped }
+}
+
 /**
  * Stream-meta screen flags. A miss is only a miss when this ask asked to see the screen
  * (vision, or wantsScreenContext), the same question as askedForScreen in the main process.
@@ -98,9 +108,11 @@ export interface AskRequest {
  */
 export function screenFlagsFromMeta(
   usedScreen: boolean | undefined,
-  req: { mode?: string; wantsScreenContext?: boolean } | null | undefined
+  req: { mode?: string; wantsScreenContext?: boolean; inputOrigin?: string; prompt?: string } | null | undefined
 ): { usedScreen: boolean; screenMissed: boolean } | undefined {
   if (typeof usedScreen !== 'boolean') return undefined
-  const asked = req?.mode === 'vision' || req?.wantsScreenContext === true
+  // A typed question that never pointed at the screen only took it along in case it helped: nothing was missed.
+  const tookAlong = req?.inputOrigin === 'user-typed' && typedScreenUse(req.prompt ?? '') !== 'asks'
+  const asked = req?.mode === 'vision' || (req?.wantsScreenContext === true && !tookAlong)
   return { usedScreen, screenMissed: asked && !usedScreen }
 }

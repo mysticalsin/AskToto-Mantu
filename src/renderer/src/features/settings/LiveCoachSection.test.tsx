@@ -6,8 +6,7 @@ import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
 import { ToggleRow } from '../../ui/Toggle'
 import { LiveCoachSection } from './LiveCoachSection'
 
-const consentOpen = (tree: El): boolean =>
-  elementsOf(tree).some((e) => e.props['data-coach-consent'] !== undefined)
+const consentOpen = (tree: El): boolean => elementsOf(tree).some((e) => e.props['data-coach-consent'] !== undefined)
 
 function setup(
   opts: {
@@ -167,9 +166,9 @@ describe('LiveCoachSection', () => {
 
   it('reads the levels in plain words', () => {
     const text = textOf(setup().tree)
-    expect(text).toContain('Gentle: a tip every 15 to 60 seconds')
-    expect(text).toContain('Standard: a tip every 10 to 30 seconds')
-    expect(text).toContain('Strict: a tip every 5 to 10 seconds')
+    expect(text).toContain('Gentle: only answers, objections and recaps')
+    expect(text).toContain('Standard: also risks and next moves')
+    expect(text).toContain('Strict: also less certain tips, spaced closer')
     expect(text).not.toContain('Calm')
     expect(text).not.toContain('Coach me hard')
   })

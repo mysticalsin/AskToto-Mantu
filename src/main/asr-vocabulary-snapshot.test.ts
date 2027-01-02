@@ -203,6 +203,36 @@ describe('asr vocabulary snapshot', () => {
     expect(calls).toBeGreaterThanOrEqual(1)
   })
 
+  it('never serves the former account its names, not even when the new rebuild fails', async () => {
+    const snap = await import('./asr-vocabulary-snapshot')
+    let owner = 'first'
+    let fail = false
+    const deps = {
+      resolve: () => {
+        if (fail) throw new Error('unread')
+        return ['Fabrikam']
+      },
+      owner: () => owner,
+      now: () => 0,
+      schedule: () => () => undefined,
+      brainGeneration: () => 1,
+      dictionaryGeneration: () => 1,
+      signedIn: () => true,
+      entityBiasOff: () => false,
+      correctionsStamp: () => '[]',
+      subscribeDictionary: () => () => undefined,
+      subscribeKeyDown: () => () => undefined
+    }
+    snap.installAsrVocabularySnapshot(deps)
+    await expect(snap.readAsrVocabularyForDecode()).resolves.toEqual(['Fabrikam'])
+
+    owner = 'second'
+    fail = true
+
+    expect(snap.peekAsrVocabulary()).toBeNull()
+    await expect(snap.readAsrVocabularyForDecode()).resolves.toEqual([])
+  })
+
   it('keeps the previous snapshot when a rebuild fails', async () => {
     const snap = await import('./asr-vocabulary-snapshot')
     let fail = false

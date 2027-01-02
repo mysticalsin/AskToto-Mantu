@@ -13,6 +13,7 @@ import { parseLeanCheckerArgs, shouldVerifyStagedPayloadBytes } from './lib/lean
 import { leanAppIdentity } from './lib/lean-app-identity.mjs'
 import { packageInventoryIdentity, validatePackageInventory } from './lib/package-inventory.mjs'
 import { stageOcrAddon } from './lib/ocr-core-targets.mjs'
+import { stageTinyAsrAddon } from './lib/tinyasr-core-targets.mjs'
 import { assertRuntimeTrustPins } from './lib/runtime-trust-pins.mjs'
 import { leanMainBytecodeProblems } from './lib/bytecode-snapshot-policy.mjs'
 
@@ -147,22 +148,21 @@ if (platform === 'darwin') requiredResources.push(['mac-helper/metis-mac-helper'
 if (platform === 'win32') requiredResources.push(['vcredist/vc_redist.x64.exe', 'Windows VC++ runtime'])
 if (platform === 'win32') requiredResources.push(['win-ax/metis-win-ax.ps1', 'Windows dictation insertion helper'])
 if (platform === 'win32') requiredResources.push(['win-ax/metis-keywatch.ps1', 'Windows hold-to-talk key helper'])
+if (platform === 'win32') requiredResources.push(['win-helper/metis-win-helper.exe', 'Windows helper program'])
 if (platform === 'win32') requiredResources.push(['win-ocr/metis-win-ocr.ps1', 'Windows screen OCR helper'])
 for (const [relativePath, label] of requiredResources) {
   await requireFile(join(resourcesRoot, relativePath), label)
 }
 // MEETINGS-FR-26: imports decode with Chromium's own decoders; no decoder binary ships.
-if (await lstat(join(resourcesRoot, 'ffmpeg')).then(() => true, () => false)) {
+if (
+  await lstat(join(resourcesRoot, 'ffmpeg')).then(
+    () => true,
+    () => false
+  )
+) {
   throw new Error('The lean package must not contain an ffmpeg directory')
 }
-for (const relativePath of [
-  'operator',
-  'operator-embed',
-  'license-lease',
-  'cloudflare-embed',
-  'skills',
-  'intelligence'
-]) {
+for (const relativePath of ['operator', 'operator-embed', 'license-lease', 'skills', 'intelligence']) {
   let stat
   try {
     stat = await lstat(join(resourcesRoot, relativePath))
@@ -179,25 +179,30 @@ for (const relativePath of [
 const inventoryPaths = new Set(inventory.coreFiles.map(({ path }) => path))
 const signedPayloads = new Set([
   `managed-node/${managedNodeFolder}/${managedNodeBinary}`,
-  ...(platform === 'darwin' ? ['mac-helper/metis-mac-helper'] : ['vcredist/vc_redist.x64.exe'])
+  ...(platform === 'darwin'
+    ? ['mac-helper/metis-mac-helper']
+    : ['vcredist/vc_redist.x64.exe', 'win-helper/metis-win-helper.exe'])
 ])
-const ocrTarget = `${platform}-${arch}`
-const ocrAddon = `ocr-core/ocr-core.${ocrTarget}.node`
-const ocrProbe = { isFile: false, isSymbolicLink: false, size: 0, bytes: null }
-try {
-  const ocrStat = await lstat(join(resourcesRoot, ocrAddon))
-  ocrProbe.isFile = ocrStat.isFile()
-  ocrProbe.isSymbolicLink = ocrStat.isSymbolicLink()
-  ocrProbe.size = ocrStat.size
-  if (ocrProbe.isFile && !ocrProbe.isSymbolicLink && ocrProbe.size > 0) {
-    ocrProbe.bytes = await readFile(join(resourcesRoot, ocrAddon))
+const addonTarget = `${platform}-${arch}`
+for (const [addon, stage] of [
+  [`ocr-core/ocr-core.${addonTarget}.node`, stageOcrAddon],
+  [`tinyasr-core/tinyasr-core.${addonTarget}.node`, stageTinyAsrAddon]
+]) {
+  const probe = { isFile: false, isSymbolicLink: false, size: 0, bytes: null }
+  try {
+    const stat = await lstat(join(resourcesRoot, addon))
+    probe.isFile = stat.isFile()
+    probe.isSymbolicLink = stat.isSymbolicLink()
+    probe.size = stat.size
+    if (probe.isFile && !probe.isSymbolicLink && probe.size > 0)
+      probe.bytes = await readFile(join(resourcesRoot, addon))
+  } catch {
+    // Missing fails below for every Rust target.
   }
-} catch {
-  // Missing fails below for every Rust target.
+  const decision = stage(addonTarget, probe)
+  if (decision.action === 'fail') throw new Error(decision.message)
+  signedPayloads.add(addon)
 }
-const ocrDecision = stageOcrAddon(ocrTarget, ocrProbe)
-if (ocrDecision.action === 'fail') throw new Error(ocrDecision.message)
-signedPayloads.add(ocrAddon)
 const builderGeneratedResources = new Set([
   'app-update.yml',
   ...(platform === 'darwin' ? ['icon.icns'] : ['elevate.exe'])

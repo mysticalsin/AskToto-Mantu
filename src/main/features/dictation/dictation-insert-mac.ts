@@ -165,7 +165,8 @@ export function targetFromSnapshot(snapshot: AxFocusSnapshot | null, observedAtM
     kind: 'target',
     target,
     ...(snapshot.caretRect ? { caretRect: snapshot.caretRect } : {}),
-    ...(surrounding ? { surrounding } : {})
+    ...(surrounding ? { surrounding } : {}),
+    ...(snapshot.windowTitle ? { windowTitle: snapshot.windowTitle } : {})
   }
 }
 

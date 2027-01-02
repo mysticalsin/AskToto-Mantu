@@ -6,23 +6,17 @@
  * file, verifies exact byte length and SHA-256 against the pinned manifest entry, and atomically
  * renames into place.
  */
-import { createHash } from 'node:crypto'
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  renameSync,
-  rmSync,
-  statSync,
-  statfsSync
-} from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, rmSync, statfsSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { app, net } from 'electron'
+import { appFetch } from './net/app-request'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { mainLog } from './logger'
 import * as storeMod from './store'
+import { renameWhenFree } from './infra/storage/durable-write'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 export const SPEAKER_MODEL_URL =
   'https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx'
@@ -86,19 +80,9 @@ export function resolveSpeakerModelPath(
   return bundled
 }
 
-function sha256OfFile(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(filePath)
-    stream.on('data', (chunk: string | Buffer) => hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
-}
-
 async function fileMatchesPinned(filePath: string, expectedBytes: number, expectedSha256: string): Promise<boolean> {
   try {
-    if (statSync(filePath).size !== expectedBytes) return false
+    if ((await stat(filePath)).size !== expectedBytes) return false
   } catch {
     return false
   }
@@ -186,7 +170,7 @@ async function runEnsure(deps: EnsureSpeakerModelDeps): Promise<EnsureSpeakerMod
   const expectedBytes = deps.expectedBytes ?? SPEAKER_MODEL_BYTES
   const expectedSha256 = deps.expectedSha256 ?? SPEAKER_MODEL_SHA256
   const headroomBytes = deps.headroomBytes ?? SPEAKER_MODEL_DISK_HEADROOM_BYTES
-  const fetchImpl = deps.fetchImpl ?? ((u, init) => net.fetch(u, init))
+  const fetchImpl = deps.fetchImpl ?? appFetch
   const statfsImpl = deps.statfsImpl ?? ((dir: string) => statfsSync(dir))
 
   if (existsSync(bundled)) {
@@ -291,7 +275,7 @@ async function runEnsure(deps: EnsureSpeakerModelDeps): Promise<EnsureSpeakerMod
     )
     await writerClosed
 
-    const actualSize = statSync(partial).size
+    const actualSize = (await stat(partial)).size
     if (actualSize !== expectedBytes) {
       rmSync(partial, { force: true })
       return { ok: false, reason: 'verify', error: `Speaker model got ${actualSize} bytes, expected ${expectedBytes}.` }
@@ -302,7 +286,7 @@ async function runEnsure(deps: EnsureSpeakerModelDeps): Promise<EnsureSpeakerMod
       return { ok: false, reason: 'verify', error: 'Speaker model SHA-256 verification failed.' }
     }
 
-    renameSync(partial, dest)
+    await renameWhenFree(partial, dest)
     mainLog.info('[speaker-model] provisioned embedding.onnx to userData')
     return { ok: true, path: dest, source: 'downloaded' }
   } catch (error) {

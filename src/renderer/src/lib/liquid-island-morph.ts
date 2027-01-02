@@ -13,7 +13,7 @@
 
 import type { PeekView } from '../components/peek/peek-model'
 import type { DeviceTier } from '@shared/perf-onboarding-compositor'
-import { isLowVisuals, isUltraLowVisuals } from './decorative-frame-loop'
+import { createFrameLoop, isLowVisuals, isUltraLowVisuals, orbFrameBudget } from './decorative-frame-loop'
 import { subscribeOverlayHidden } from './orb-motion'
 
 export type LiquidIslandTone = 'brand' | 'live' | 'working' | 'warn' | 'quiet'
@@ -76,6 +76,11 @@ export function evalLiquidSplit(phase: number): number {
   if (t < 0.92) return 1.0 - smootherstep((t - 0.78) / 0.14)
   return 0
 }
+
+/** The parts of the cycle where the satellite slides out and back (see evalLiquidSplit). */
+const isSliding = (phase: number): boolean => (phase >= 0.14 && phase < 0.28) || (phase >= 0.78 && phase < 0.92)
+/** A split this close to its target has arrived: what is left is under half a pixel. */
+const SPLIT_SETTLED = 0.01
 
 /** Resting-idle repaint gap (004 FR-015): ~15 fps on ultra-low, ~30 fps on low-end, uncapped (0) otherwise. */
 export function liquidRestingIdleFrameMs(
@@ -393,11 +398,11 @@ export function createLiquidIslandRenderer(
   let reducedMotion = initialReducedMotion
   let paused = false
   let destroyed = false
-  let rafId = 0
   let phase = 0.24 // Start right as the liquid satellite pulls out so Tony sees the signature morph right away!
   let curSplit = evalLiquidSplit(phase)
   let lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
-  let lastPaintMs = Number.NEGATIVE_INFINITY
+  /** What the WebGL layer last drew. It has no time input, so an unchanged shape is not drawn again. */
+  let drawnShape = ''
   const restingIdleFrameMs = liquidRestingIdleFrameMs()
   let width = 432
   let height = 68
@@ -408,6 +413,18 @@ export function createLiquidIslandRenderer(
     return (
       !state.recording && !state.hovered && !state.recordHovered && (state.tone === 'brand' || state.tone === 'quiet')
     )
+  }
+
+  const lockedOpen = (): boolean => Boolean(state.hovered || state.recording)
+  const splitTarget = (): number => (lockedOpen() ? 1.0 : evalLiquidSplit(phase))
+
+  /** The frame rate the picture needs now: the full one while the shape moves, the calm one for the meter alone. */
+  function fps(): number | null {
+    const moving = Math.abs(curSplit - splitTarget()) > SPLIT_SETTLED || (!lockedOpen() && isSliding(phase))
+    const resting = restingIdleFrameMs > 0 && isRestingIdle() ? 1000 / restingIdleFrameMs : null
+    if (moving) return resting
+    const calm = orbFrameBudget({ resting: false, calm: true, engaged: true })
+    return resting === null ? calm : Math.min(resting, calm)
   }
 
   let gl: WebGL2RenderingContext | null = null
@@ -438,6 +455,7 @@ export function createLiquidIslandRenderer(
 
   function initGl(): void {
     if (!gl || glLost) return
+    drawnShape = ''
     program = createProgram(gl, FULLSCREEN_VS, METIS_METABALL_FS)
     if (!program) return
     uRes = gl.getUniformLocation(program, 'u_res')
@@ -469,6 +487,7 @@ export function createLiquidIslandRenderer(
     if (glCanvas.width !== width || glCanvas.height !== height) {
       glCanvas.width = width
       glCanvas.height = height
+      drawnShape = '' // sizing a canvas clears it
     }
     if (uiCanvas.width !== width || uiCanvas.height !== height) {
       uiCanvas.width = width
@@ -481,8 +500,7 @@ export function createLiquidIslandRenderer(
     const liveDpr = Math.min(window.devicePixelRatio || 1, 2)
     if (liveDpr !== lastDpr) resize()
     const pal = paletteForTone(state.tone)
-    const lockOpen = Boolean(state.hovered || state.recording)
-    const targetSplit = forceStatic ? 1.0 : lockOpen ? 1.0 : evalLiquidSplit(phase)
+    const targetSplit = forceStatic ? 1.0 : splitTarget()
     curSplit = forceStatic ? targetSplit : lerp(curSplit, targetSplit, dampFactor(11.0, dt))
     const split = curSplit
 
@@ -502,7 +520,10 @@ export function createLiquidIslandRenderer(
     const bridgeActivity = Math.sin(clamp(split, 0, 1) * Math.PI)
     const smoothK = (14.0 + 18.0 * bridgeActivity) * sc
 
-    if (gl && program && !glLost) {
+    const shape = [mainCenterX, mainHalfW, satCenterX, satRadius, smoothK].map((v) => v.toFixed(1)).join()
+    const shapeKey = `${shape},${width},${height},${state.tone},${state.stealth}`
+    if (gl && program && !glLost && shapeKey !== drawnShape) {
+      drawnShape = shapeKey
       gl.clear(gl.COLOR_BUFFER_BIT)
       gl.useProgram(program)
       gl.bindVertexArray(vao)
@@ -649,34 +670,32 @@ export function createLiquidIslandRenderer(
     }
   }
 
+  const loop = createFrameLoop(tick, fps, {
+    requestFrame: (callback) => window.requestAnimationFrame(callback),
+    cancelFrame: (handle) => window.cancelAnimationFrame(handle),
+    setTimer: (callback, ms) => setTimeout(callback, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    now: () => performance.now()
+  })
+
   function schedule(): void {
-    if (destroyed || rafId !== 0) return
+    if (destroyed || loop.running) return
     if (paused || reducedMotion || isHidden()) return
     lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
-    lastPaintMs = Number.NEGATIVE_INFINITY
-    rafId = window.requestAnimationFrame(tick)
+    loop.start()
   }
 
   function stopLoop(): void {
-    if (rafId !== 0) {
-      window.cancelAnimationFrame(rafId)
-      rafId = 0
-    }
+    loop.stop()
   }
 
   function tick(now: number): void {
-    rafId = 0
-    if (destroyed || paused || reducedMotion || isHidden()) return
-    if (restingIdleFrameMs > 0 && isRestingIdle() && now - lastPaintMs < restingIdleFrameMs) {
-      rafId = window.requestAnimationFrame(tick)
-      return
-    }
-    const dt = clamp((now - lastMs) * 0.001, 0.001, 0.08)
+    if (destroyed || paused || reducedMotion || isHidden()) return stopLoop()
+    // Up to 200 ms, so the choreography keeps its speed at the slowest frame rate.
+    const dt = clamp((now - lastMs) * 0.001, 0.001, 0.2)
     lastMs = now
-    lastPaintMs = now
     phase = (phase + (dt * state.morphSpeed) / DEFAULT_DURATION_S) % 1
     renderFrame(dt, false)
-    rafId = window.requestAnimationFrame(tick)
   }
 
   resize()
@@ -698,6 +717,7 @@ export function createLiquidIslandRenderer(
     if (isHidden()) {
       stopLoop()
     } else if (!reducedMotion && !paused) {
+      drawnShape = ''
       renderFrame(0.016, false)
       schedule()
     }
@@ -726,7 +746,7 @@ export function createLiquidIslandRenderer(
       state = next
       if (reducedMotion || paused || isHidden()) {
         renderFrame(0.016, reducedMotion)
-      } else if (rafId === 0) {
+      } else {
         schedule()
       }
     },

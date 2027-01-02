@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { claimRootLock, releaseRootLock, setLockReclaimHook } from './io'
 
 const roots: string[] = []
@@ -123,6 +123,26 @@ describe('brain root lock reclaim', () => {
     }
   })
 
+  it('takes a silent lock of a live pid only once it has stayed silent: a holder that slept beats first', async () => {
+    const root = await freshRoot()
+    const child = spawn('sleep', ['30'], { stdio: 'ignore' })
+    try {
+      const dir = join(root, '.metis', 'root.lock')
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, 'pid'), `${child.pid}\n`)
+      const old = new Date(Date.now() - 60 * 60_000)
+      await utimes(join(dir, 'pid'), old, old)
+      vi.useFakeTimers({ toFake: ['Date'] })
+      expect(await claimRootLock(root)).toBe(false)
+      expect(await claimRootLock(root)).toBe(false)
+      vi.setSystemTime(Date.now() + 90_000)
+      expect(await claimRootLock(root)).toBe(true)
+    } finally {
+      vi.useRealTimers()
+      await killed(child)
+    }
+  })
+
   it('keeps one winner when two claims pass the dead pid before either renames', async () => {
     const waitUntil = async (count: number, entered: () => number): Promise<void> => {
       const started = Date.now()
@@ -154,7 +174,10 @@ describe('brain root lock reclaim', () => {
         expect(entered, `round ${round} both waited before the rename`).toBe(2)
         expect(await readFile(join(dir, 'pid'), 'utf8'), `round ${round} still the dead pid`).toBe(`${dead}\n`)
         const parked = await readdir(join(root, '.metis'))
-        expect(parked.filter((name) => name.startsWith('.lock-retired-')), `round ${round} not renamed`).toEqual([])
+        expect(
+          parked.filter((name) => name.startsWith('.lock-retired-')),
+          `round ${round} not renamed`
+        ).toEqual([])
         release()
         const outcome = await Promise.race([
           Promise.all([first, second]),

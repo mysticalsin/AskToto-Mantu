@@ -2,6 +2,7 @@ import type { IpcMain } from 'electron'
 import type { CloudSpeechEvent } from '@shared/cloud-speech'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
 import type { OwnerSessionAuthority } from '../../lifecycle/owner-session-authority'
+import { onMeetingWithdrawn } from '../../infra/meeting-withdrawn'
 import { registerSessionLedgerIpc } from '../../ipc/register-session-ledger'
 import type { AuthorizeSender } from '../../ipc/sender-auth'
 import {
@@ -31,8 +32,11 @@ export interface MeetingContextsDeps {
   privateView(): boolean
   /** True only while sign-in is not configured at all (an unconfigured build); a signed-out configured app holds nothing. */
   unsignedAllowed(): boolean
-  /** Fires synchronously when a meeting's draft is finalized (saved, kept or discarded): the meeting is over. */
-  onMeetingEnd(listener: (startedAt: number) => void): () => void
+  /**
+   * Fires synchronously when a meeting's draft is finalized (saved, kept or discarded): the meeting is over. `saved`
+   * only for the cleanup that follows a successful save.
+   */
+  onMeetingEnd(listener: (startedAt: number, saved?: boolean) => void): () => void
   /** Metadata-only ledger refusal code. */
   onDegraded(code: string): void
   /**
@@ -65,6 +69,7 @@ export interface MeetingContexts {
 /**
  * Builds the main-owned transcript ledger and SessionContext registry, feeds it from delivered relay speech and from
  * renderer-committed local lines, and ends a meeting's context when the meeting ends or its owner session is revoked.
+ * After a successful save the asks already accepted still finish.
  * The disposers are discarded on purpose: these bindings live for the app lifetime.
  */
 export function bindMeetingContexts(deps: MeetingContextsDeps): MeetingContexts {
@@ -83,7 +88,10 @@ export function bindMeetingContexts(deps: MeetingContextsDeps): MeetingContexts 
     onOutputsStale: (frame, outputIds) => deps.sendOutputsStale?.(frame, outputIds)
   })
   deps.ownerSession.onRevoked((ref) => registry.closeFrame(ref.frameOwner))
-  deps.onMeetingEnd((startedAt) => registry.close(startedAt))
+  // A saved meeting still gets the answers already asked for. Keeping the draft or discarding it stops them.
+  deps.onMeetingEnd((startedAt, saved) => (saved ? registry.end(startedAt) : registry.close(startedAt)))
+  // A meeting deleted or marked confidential meanwhile: stop answering from any ended one.
+  onMeetingWithdrawn(async () => registry.closeEnded())
   registerSessionLedgerIpc({
     ipcMain: deps.ipcMain,
     authorizeSender: deps.authorizeSender,

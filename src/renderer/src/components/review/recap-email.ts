@@ -17,8 +17,9 @@ interface Section {
   lines: Array<{ text: string; code: boolean }>
 }
 
-// A closing run of # counts only after a space, so "Learn C#" keeps its #.
-const HEADING_RE = /^(#{1,3})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/
+// A closing run of # counts only after a space, so "Learn C#" keeps its #. The words start at the first character
+// that is not a blank: a long run of blanks is read once. Blanks alone make a heading without words.
+const HEADING_RE = /^(#{1,3})(?:[ \t]+((?![ \t]).+?)(?:[ \t]+#+)?[ \t]*|[ \t]{2,})$/
 const FENCE_RE = /^\s*(```|~~~)/
 const RULE_RE = /^\s*([-*_])(?:\s*\1){2,}\s*$/
 const TABLE_SEPARATOR_CELL_RE = /^:?-{2,}:?$/
@@ -93,7 +94,7 @@ function splitSections(markdown: string): Section[] {
       return
     }
     const level = match[1].length
-    const heading = match[2].trim()
+    const heading = (match[2] ?? '').trim()
     if (level <= actionLevel) actionLevel = 0
     const action = actionLevel > 0 || isActionHeading(heading)
     if (action && actionLevel === 0) actionLevel = level
@@ -120,6 +121,24 @@ function renderSection(section: Section): string {
   while (body.length > 0 && body[body.length - 1] === '') body.pop()
   const heading = section.heading ? plainInline(section.heading) : null
   return [...(heading ? [heading] : []), ...body].join('\n')
+}
+
+// "Subject:" as the AI is asked to write it, or translated anyway, with or without bold marks.
+const SUBJECT_LINE_RE =
+  /^\s*\**\s*(?:subject|objet|asunto|assunto|oggetto|betreff|onderwerp|chủ đề|tiêu đề|主题|主題|主旨|件名|temat|тема|제목|الموضوع|ämne|emne|konu|subjek|perihal)\s*\**\s*[:：](.*)$/i
+
+/**
+ * An AI follow-up as mail fields: its opening subject line becomes the subject and leaves the body.
+ * Without such a line the text is the body and the subject is the one given.
+ */
+export function followupMailFields(text: string, fallbackSubject: string): { subject: string; body: string } {
+  const lines = text.split(/\r\n|\r|\n/)
+  const first = lines.findIndex((line) => line.trim() !== '')
+  const subject = lines[first]?.normalize('NFC').match(SUBJECT_LINE_RE)?.[1].replace(/\*\*/g, '').trim()
+  if (!subject) return { subject: fallbackSubject, body: text }
+  const rest = lines.slice(first + 1)
+  while (rest.length > 0 && rest[0].trim() === '') rest.shift()
+  return { subject, body: rest.join('\n') }
 }
 
 export function buildRecapEmail(markdown: string, meta: RecapEmailMeta = {}): { subject: string; body: string } {

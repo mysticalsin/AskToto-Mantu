@@ -141,6 +141,8 @@ describe('app quit lifecycle', () => {
     expect(shutdownCalls).toBe(0)
     expect(lifecycleOrder.slice(0, 2)).toEqual(['inputs:begin', 'pack:before-quit'])
     await Promise.resolve()
+    expect(app.quits).toBe(1) // not yet: the request that was refused may still be open
+    await new Promise((done) => setImmediate(done))
     expect(app.quits).toBe(2)
     expect(beginCalls).toBe(1)
     expect(shutdownCalls).toBe(1)
@@ -158,13 +160,108 @@ describe('app quit lifecycle', () => {
       'BEFORE_QUIT_PREVENTED',
       'PACK_QUIT_RESUME',
       'QUIT_CALL_ENTER_PACK_RESUME',
+      'QUIT_CALL_RETURNED_PACK_RESUME',
       'BEFORE_QUIT_ENTER',
       'BEFORE_QUIT_ALLOWED',
       'WILL_QUIT_CLEANUP_ENTER',
       'WILL_QUIT_CLEANUP_EXIT',
-      'APP_QUIT',
-      'QUIT_CALL_RETURNED_PACK_RESUME'
+      'APP_QUIT'
     ])
+  })
+
+  describe('a quit that macOS or a termination signal asks for', () => {
+    /** Electron's own quit: whether it goes on is noted when the request returns, and windows close after that. */
+    class NativeApp extends EventEmitter {
+      private quitting = false
+      ends: string[] = []
+      constructor() {
+        super()
+        this.on('will-quit', () => this.ends.push('ended'))
+        this.on('window-all-closed', () => this.ends.push('left without a window'))
+      }
+      private allowed(): boolean {
+        const event = {
+          defaultPrevented: false,
+          preventDefault() {
+            this.defaultPrevented = true
+          }
+        }
+        this.emit('before-quit', event)
+        return !event.defaultPrevented
+      }
+      private note(allowed: boolean): void {
+        this.quitting = allowed
+        if (allowed) setImmediate(() => this.emit(this.quitting ? 'will-quit' : 'window-all-closed'))
+      }
+      /** Asked by our own code: noted before any promise callback runs. */
+      quit(): void {
+        if (!this.quitting) this.note(this.allowed())
+      }
+      /** Asked by native code: the promise callbacks run first. */
+      async quitFromOutside(): Promise<void> {
+        const callbacksRan = new Promise((done) => setImmediate(done))
+        const allowed = this.allowed()
+        await callbacksRan
+        this.note(allowed)
+      }
+      isReady(): boolean {
+        return true
+      }
+      getPath(): string {
+        return '/private-test-profile'
+      }
+    }
+
+    it.each([
+      'speech pack',
+      'speech service',
+      'both',
+      'speech that still waits'
+    ] as const)('ends the app when the %s held it back and let go at once', async (held) => {
+      const app = new NativeApp()
+      let packReady = false
+      const waiting = held === 'speech that still waits'
+      installAppQuitLifecycle(app, {
+        speechPackDesktop: () => ({
+          beforeQuit(event, quit) {
+            if (packReady || (held !== 'speech pack' && held !== 'both')) return
+            event.preventDefault()
+            void Promise.allSettled([Promise.resolve()]).then(() => {
+              packReady = true
+              quit()
+            })
+          }
+        }),
+        beginInputShutdown: () => undefined,
+        quitTrace: createQuitTrace(false, () => undefined),
+        isQuitFlushDone: () => true,
+        markQuitFlushDone: () => undefined,
+        meetingFlushPending: () => waiting,
+        window: () =>
+          waiting
+            ? ({ isDestroyed: () => false, webContents: { send: vi.fn(), executeJavaScript: async () => 0 } } as never)
+            : null,
+        hotkeyChannel: 'hotkey',
+        speechDesktop: () =>
+          held === 'speech service' || held === 'both' ? { dispose: () => Promise.resolve() } : null,
+        invalidateCloudSttOwner: () => undefined,
+        shutdownInputSessions: () => undefined,
+        setBootPowerSaveBlock: () => undefined,
+        endBootWatch: () => undefined,
+        globalShortcut: { unregisterAll: () => undefined },
+        notifTimer: () => null,
+        backgroundTimers: [],
+        observability: () => null,
+        uptime: () => 1,
+        wrapLifecycleListener: (_name, listener) => listener,
+        warn: () => undefined
+      })
+
+      await app.quitFromOutside()
+      await vi.waitFor(() => expect(app.ends).not.toEqual([]), { timeout: 15_000 })
+
+      expect(app.ends).toEqual(['ended'])
+    })
   })
 
   describe('before-quit waits for the renderer flush ack, with a 12 s ceiling', () => {
@@ -333,7 +430,7 @@ describe('app quit lifecycle', () => {
     await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 1)
     expect(app.quits).toBe(1)
     expect(shutdowns).toBe(0)
-    await vi.advanceTimersByTimeAsync(1)
+    await vi.advanceTimersByTimeAsync(2) // the ceiling, then the quit in a task of its own
     expect(app.quits).toBe(2)
     expect(shutdowns).toBe(1)
   })

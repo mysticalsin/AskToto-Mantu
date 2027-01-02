@@ -1,3 +1,4 @@
+import { markOf } from './memory-partition/item-owner'
 import { cleanTitle, pad, yamlSafeTitle } from './features/meetings/transcript-document-format'
 
 // Pure markdown builders for the meetings folder: the self-documenting README/index headers, the index
@@ -31,6 +32,8 @@ export function indexDateString(ms: number): string {
 
 /** One index.md table row (pipes in title/mode are neutralised so they cannot break the table). */
 export function formatIndexRow(dateStr: string, title: string, mode: string, durMin: number, fileName: string): string {
+  // index.md is one file for the whole folder: an item with an account's mark gets no row.
+  if (markOf(fileName)) return ''
   const safeTitle = title.replace(/\|/g, '/')
   const safeMode = mode.replace(/\|/g, '/').replace(/[\r\n]/g, ' ')
   return `| ${dateStr} | ${safeTitle} | ${safeMode} | ${durMin} min | [open](${fileName}) |\n`

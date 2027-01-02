@@ -26,6 +26,8 @@ import { acquireMic } from './listen-audio-recovery'
 import { admissionDeniedMessage } from './listen-notes'
 import { isCloudTrackNote, withoutCloudTrackNotes } from './listen-cloud-track'
 import { gateStartEngine, loadParakeet } from './listen-engine-fallback'
+import { takeCarriedNotice } from './listen-stop-drain'
+import { releaseBundledWhisper } from './listen-whisper-sherpa'
 import { createOnDeviceSwitch } from './listen-on-device-switch'
 import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import type { MeetingPhase } from '@shared/meeting-phase'
@@ -42,7 +44,9 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' }
+  const engineRef = getHost().engineRef as {
+    current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud'
+  }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const cloudSttProviderRef = getHost().cloudSttProviderRef
   const brokerSpeechRef = getHost().brokerSpeechRef
@@ -171,7 +175,7 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
   const runListenStart = async (
     source: AudioSource,
     quality: 'best' | 'fast' = 'best',
-    engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' = 'parakeet',
+    engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud' = 'parakeet',
     language: string = 'auto',
     startedAt?: number,
     cloudConsent?: CloudSpeechConsentAcknowledgement
@@ -203,9 +207,12 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
         setState((s) => ({ ...s, error: 'Confirm cloud speech disclosure before starting Listen.' }))
         return
       }
+      // The last meeting's choice of Whisper model does not carry into this one.
+      releaseBundledWhisper()
       // Enterprise-live CLOUD_ONLY: refuse local Whisper/Parakeet/Apple before any host/worker boots.
       // Honest error — never silently fall through to another local engine.
-      const startGate = await gateStartEngine(engine, enterpriseLiveRef.current, cloudSttProviderRef.current)
+      const ent = enterpriseLiveRef.current
+      const startGate = await gateStartEngine(engine, ent, cloudSttProviderRef.current, undefined, language)
       engine = startGate.engine
       if (!startGate.ok) {
         setState((s) => ({
@@ -311,7 +318,7 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
         epoch: myEpoch,
         startedAt,
         startToken: startOwner,
-        error: startGate.note,
+        error: takeCarriedNotice() ?? startGate.note,
         recognizerStatus: recognizerStatusFor(engine, null, language, null)
       })
       if (releasedStart) clearStartToken(startOwner)

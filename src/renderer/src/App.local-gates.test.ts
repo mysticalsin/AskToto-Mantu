@@ -19,7 +19,7 @@
  * doesn't break this file.
  */
 import { describe, it, expect } from 'vitest'
-import { sourceIndexOf, sourceSnippet } from '../../../scripts/lib/source-layout'
+import { sourceIndexOf, sourceSliceBetween, sourceSnippet } from '../../../scripts/lib/source-layout'
 import { readModuleSource } from '../../test-helpers/module-source'
 import { noDecisionAsk } from './lib/ask-context'
 
@@ -100,11 +100,19 @@ describe('No-Decision Honk gate (H2)', () => {
   })
 })
 
-describe('requireProvider(local?) call-site contract (H1)', () => {
-  it('askScreen fires ask.run({ mode: "vision", ... }) -> requireProvider(\'vision\')', () => {
-    expect(requireProviderArgAfter('const askScreen = useCallback(')).toBe("'vision'")
+describe('the question behind a coach card', () => {
+  // Its words come from the meeting. Marked as typed, they would go to the tools switched on for typed questions.
+  it.each([
+    ['./App', 'const submitAskPrompt = useCallback(', 'const clearAnswer = useCallback('],
+    ['./features/bar/BarContainer', 'const runDeeperAsk = useCallback(', 'const palette = useCommandPalette(']
+  ])('is marked as captured text, never as typed: %s', (file, from, to) => {
+    const body = sourceSliceBetween(readSrc(file), from, to)
+    expect(body).toContain('redactPrompt: true')
+    expect(body).not.toContain('inputOrigin')
   })
+})
 
+describe('requireProvider(local?) call-site contract (H1)', () => {
   it('answerNow fires suggest.run({ mode: "suggest", ... }) -> requireProvider(\'suggest\')', () => {
     expect(requireProviderArgAfter('const answerNow = useCallback(')).toBe("'suggest'")
   })
@@ -288,7 +296,7 @@ describe('Fact-check leftover-transcript fallthrough (finding 2)', () => {
     // unredacted. One pure builder (lib/fact-check-request.ts, unit-tested for a leftover transcript with
     // listening:false) now owns every text fact-check, so the call must pass the live flag and transcript.
     expect(factCheckBlock).toMatch(
-      /buildFactCheckRequest\(\{ claim, lastThem, transcript, listening: listen\.listening \}\)/
+      /buildFactCheckRequest\(\{\s+claim,[\s\S]*?\stranscript,\s+listening: listen\.listening\s+\}\)/
     )
     expect(factCheckBlock).not.toMatch(/if \(listen\.listening \|\| \(!claim && transcript\.trim\(\)\)\) \{/)
     expect(factCheckBlock).not.toMatch(/buildFactCheckClaimPrompt\(/)

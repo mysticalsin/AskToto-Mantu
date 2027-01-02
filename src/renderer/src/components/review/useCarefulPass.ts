@@ -25,7 +25,7 @@ export function useCarefulPass(
     audio: window.toto?.meetingAudio,
     read: window.toto
   })
-): { note: string | null; lines: TranscriptLine[] } {
+): { note: string | null; lines: TranscriptLine[]; better: TranscriptLine[] | undefined } {
   const [status, setStatus] = useState<MeetingAudioStatus>({ state: 'none' })
   const [improved, setImproved] = useState<{ file: string; lines: TranscriptLine[] } | null>(null)
   const file = savedPath ? (savedPath.split(/[\\/]/).pop() ?? null) : null
@@ -54,7 +54,8 @@ export function useCarefulPass(
           /* keep the live lines */
         }
       }
-      if (next.state === 'queued' || next.state === 'waiting' || next.state === 'running') timer = setTimeout(() => void tick(), POLL_MS)
+      if (next.state === 'queued' || next.state === 'waiting' || next.state === 'running')
+        timer = setTimeout(() => void tick(), POLL_MS)
     }
     void tick()
     return () => {
@@ -63,5 +64,7 @@ export function useCarefulPass(
     }
   }, [file]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { note: carefulPassNote(status), lines: improved && improved.file === file ? improved.lines : liveLines }
+  // `better` is set only once the saved file was improved, so a new summary can be written from it.
+  const better = improved && improved.file === file ? improved.lines : undefined
+  return { note: carefulPassNote(status), lines: better ?? liveLines, better }
 }

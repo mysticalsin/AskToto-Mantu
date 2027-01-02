@@ -1,3 +1,4 @@
+import type { AskMarks } from '@shared/ask-marks'
 import type { AskStart, Settings } from '@shared/ipc'
 import type { CacheBadge, CacheTtl } from '@shared/operator'
 import type { ProviderId } from '@shared/providers'
@@ -49,12 +50,14 @@ export function recordOperatorCacheHitAsk(input: AskCacheHitTelemetryInput): voi
 }
 
 export interface AskDoneTelemetryInput {
-  req: AskStart
+  req: AskStart & AskMarks
   settings: Settings
   provider: ProviderId
   model: string
   tier: string
   viaOperator: boolean
+  /** The cheap model handed this question over. */
+  steppedUp?: boolean
   ttftMs: number | undefined
   startedAt: number
   usage: AskStreamUsage
@@ -79,6 +82,7 @@ export function finalizeSuccessfulAskStream(input: AskDoneTelemetryInput): void 
     model,
     tier,
     viaOperator,
+    steppedUp = false,
     ttftMs,
     startedAt,
     usage,
@@ -97,6 +101,7 @@ export function finalizeSuccessfulAskStream(input: AskDoneTelemetryInput): void 
     model,
     mode: req.mode,
     tier,
+    steppedUp,
     phase: 'done',
     ttftMs,
     totalMs,
@@ -139,8 +144,8 @@ export function finalizeSuccessfulAskStream(input: AskDoneTelemetryInput): void 
     cacheTtl: usage.cacheTtl,
     outcome: 'answered',
     // Do not pass the prompt to telemetry. Empty/background prompts remain honestly 'unknown'.
-    questionType: classifyQuestionType(req.prompt, { vision: req.mode === 'vision' }),
-    vision: req.mode === 'vision',
+    questionType: classifyQuestionType(req.prompt, { vision: req.mode === 'vision' || req.aboutScreen }),
+    vision: req.mode === 'vision' || req.aboutScreen === true,
     pathTag: pathTagForSeatProvider(provider, viaOperator)
   })
 
@@ -149,13 +154,16 @@ export function finalizeSuccessfulAskStream(input: AskDoneTelemetryInput): void 
   if (
     cacheWriteKey &&
     cacheAnswerChars <= GENERAL_CACHE_MAX_ANSWER_CHARS &&
-    !req.brainContext &&
+    // An answer from meetings needs its notes to have gone with the question; a general one must have had none.
+    Boolean(req.brainContext) === Boolean(cacheWriteKey.basis?.meetings) &&
     !req.researchContext &&
     !req.screenContext
   ) {
+    const answeredBy = { provider, model, tier, steppedUp }
     void recordGeneralAnswerToCache(cacheWriteKey, req.prompt, cacheAnswerChunks.join(''), usage, {
       cache: generalAnswerCache,
-      audit: (event, detail) => auditLog(event, detail)
+      audit: (event, detail) => auditLog(event, detail),
+      answeredBy
     })
   }
 

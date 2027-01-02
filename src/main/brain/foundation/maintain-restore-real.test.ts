@@ -21,13 +21,26 @@ async function tempMeetings(): Promise<string> {
   return folder
 }
 
+/** A map that is there and cannot be read: a reorganize ran, and nothing says what it moved. */
+async function damagedMap(folder: string): Promise<void> {
+  await mkdir(join(folder, '.brain', '.metis'), { recursive: true })
+  await writeFile(join(folder, '.brain', '.metis', 'migration-map.json'), '{ not a map')
+}
+
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((folder) => rm(folder, { recursive: true, force: true })))
 })
 
 describe('real restoreBrain outcomes', () => {
-  it('shows an error when there is no migration map', async () => {
+  it('has nothing to restore when nothing was reorganized', async () => {
+    const view = await startRestore({ meetingsFolder: await tempMeetings() })
+    expect(view.ok).toBe(true)
+    expect(view.line).toBe('Organized')
+  })
+
+  it('shows an error when the migration map cannot be read', async () => {
     const folder = await tempMeetings()
+    await damagedMap(folder)
     const view = await startRestore({ meetingsFolder: folder })
     expect(view.ok).toBe(false)
     expect(view.line).toBe('Could not restore the previous layout.')
@@ -58,6 +71,7 @@ describe('real restoreBrain outcomes', () => {
 
   it('returns the settled failure from the settings IPC', async () => {
     const folder = await tempMeetings()
+    await damagedMap(folder)
     const handlers = new Map<string, (event: IpcMainInvokeEvent, raw?: unknown) => Promise<unknown>>()
     registerBrainStructureIpc({
       ipcMain: {

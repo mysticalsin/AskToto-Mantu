@@ -1,9 +1,13 @@
 import type { BrowserWindow } from 'electron'
+import { ORG_ALLOWS_NO_AI_NOTICE } from '@shared/ask-routing'
 import type { Settings } from '@shared/ipc'
 import { PROVIDERS, type ProviderDef, type ProviderId } from '@shared/providers'
 import { refreshActiveMeetingAttendees } from '../features/speaker-attribution/meeting-attendees-context'
 import { parakeetSpeakerEmbeddingDelegate } from '../parakeet'
 import { setLeanSpeakerEmbeddingDelegate } from '../speaker-embedding-client'
+import { voiceNamesAfterStop } from '../speaker-after-stop'
+import { ocrFrames } from '../infra/process/ocr-frame-parent'
+import { whenMeetingOver } from '../infra/scheduler/meeting-quiet'
 import { ensureSpeakerEmbeddingModel } from '../speaker-model-ensure'
 import { stopTeamsObjectionWatch } from '../teams-meeting-notice'
 
@@ -46,17 +50,27 @@ export function createMeetingPhaseLifecycleCallbacks(deps: {
   noteListeningStopped: () => void
 } {
   const { noteMeetingListening, speakerIdProcessingEnabled, getSpeakerId, onTeamsMeetingStop } = deps
+  // At start, not at the first meeting: in the small installer an import needs it too.
+  setLeanSpeakerEmbeddingDelegate(parakeetSpeakerEmbeddingDelegate)
 
   return {
     warmListenPath: () => {
       try {
         noteMeetingListening(true)
+        // Lowest tier: the screen reader's program leaves the memory now. With speech on this PC nothing reads the screen
+        // by itself until Stop; a question about the screen, or a meeting with cloud speech, starts the program again.
+        if (voiceNamesAfterStop()) ocrFrames().rest()
         void refreshActiveMeetingAttendees({ force: true }).catch(() => undefined)
         if (speakerIdProcessingEnabled()) {
-          setLeanSpeakerEmbeddingDelegate(parakeetSpeakerEmbeddingDelegate)
-          void ensureSpeakerEmbeddingModel()
-            .then(() => getSpeakerId().available('live'))
-            .catch(() => undefined)
+          // Lowest tier: nothing is fetched or loaded beside speech; the pass after Stop loads the model.
+          if (voiceNamesAfterStop())
+            void whenMeetingOver()
+              .then(() => ensureSpeakerEmbeddingModel())
+              .catch(() => undefined)
+          else
+            void ensureSpeakerEmbeddingModel()
+              .then(() => getSpeakerId().available('live'))
+              .catch(() => undefined)
         }
       } catch {
         /* Listen stays up when speaker warmup cannot start */
@@ -78,6 +92,7 @@ export function formatApprovedProviderBlockedMessage(input: {
   getApiKey: (provider: ProviderId) => string
 }): string {
   const { provider, def, allowed, cliConnected, getApiKey } = input
+  if (!allowed.length) return ORG_ALLOWS_NO_AI_NOTICE
   const approvedCandidates = allowed
     .filter((p) => p !== provider)
     .map((p) => ({ id: p as ProviderId, def: PROVIDERS[p as ProviderId] as ProviderDef | undefined }))

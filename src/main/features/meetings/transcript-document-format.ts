@@ -1,14 +1,20 @@
 import { randomBytes } from 'node:crypto'
+import { cutText } from './transcript-format'
 
 export const pad = (n: number): string => String(n).padStart(2, '0')
+/** The title part of a meeting's file name: Latin letters without their accents, other scripts as written. */
 export function slug(s: string): string {
-  return (
-    (s || 'meeting')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 60) || 'meeting'
-  )
+  const folded = s
+    .normalize('NFD')
+    .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1')
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+    .replace(/^-+/, '')
+  // A file name holds 255 bytes, and the date and the endings need their share.
+  let name = cutText(folded, 60)
+  while (Buffer.byteLength(name) > 120) name = cutText(name, name.length - 1)
+  return name.replace(/-+$/, '') || 'meeting'
 }
 export function stamp(ms: number): string {
   const d = new Date(ms)
@@ -23,15 +29,19 @@ export function stamp(ms: number): string {
 export function opaqueNamePart(): string {
   return randomBytes(6).toString('hex')
 }
-export const cleanTitle = (s: string): string => {
+export const cleanTitle = (s: string, max = 100): string => {
   // Collapse whitespace, strip control/newline chars, limit length for YAML/frontmatter safety.
-  return (s || '')
-    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ')
+  const oneLine = (s || '')
+    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f\u0085\u2028\u2029]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 100)
+  return cutText(oneLine, max)
 }
-export const yamlSafeTitle = (s: string): string => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
+export const yamlSafeTitle = (s: string): string =>
+  s
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, ' ')
 
 /** Neutralize any line that would be parsed as a markdown heading (e.g. "## Sneaky heading") inside a
  *  user-authored debrief body. Without this, a heading-shaped line in the user's OWN text is

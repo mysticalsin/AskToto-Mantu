@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Tag } from 'lucide-react'
 import { applyNeedsFilter, filesNeedingCallType, needsFilterLabel } from '@shared/call-type-menu'
+import { usePlaceState } from '../../lib/list-place'
 import { refreshCallTypes, useCallTypes } from './call-type-store'
 
 const POLL_MS = 6000
@@ -18,7 +19,7 @@ export interface CallTypeFilter<T> {
  */
 export function useCallTypeFilter<T extends { file: string }>(items: readonly T[]): CallTypeFilter<T> {
   const { map } = useCallTypes()
-  const [wanted, setOnly] = useState(false)
+  const [wanted, setOnly] = usePlaceState('needsCallType', false)
   useEffect(() => {
     void refreshCallTypes()
     const iv = setInterval(() => void refreshCallTypes(), POLL_MS)

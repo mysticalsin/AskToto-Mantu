@@ -1,5 +1,7 @@
 # Program velocity re-forecast (M2-0197)
 
+Historical: `scripts/program/velocity.mjs` and the `Program Velocity` workflow were removed from this repository on 2026-12-16.
+
 `scripts/program/velocity.mjs` reads a program ledger and its evidence records and computes the estimated hours
 closed with evidence per day, the measured velocity, the remaining estimated hours per milestone, a forecast
 completion date, and the D-14 degrade order. The ledger and records are inputs at run time only; nothing private is

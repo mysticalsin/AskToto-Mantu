@@ -1,4 +1,4 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { IpcMain } from 'electron'
 import {
@@ -6,9 +6,11 @@ import {
   createConversationStore,
   createWorkspaceService,
   createWorkspaceStore,
+  withoutConversation,
   type ConversationAuditPhase,
   type WorkspaceAuditPhase
 } from '../features/conversations'
+import { foldedModeId } from '@shared/meeting-mode'
 import type { AssistantService } from '../features/assistants'
 import { atomicSavedWrite } from '../infra/storage/atomic-saved-write'
 import type { SealedScopedIo } from '../infra/storage/sealed-scoped-store'
@@ -32,8 +34,8 @@ export interface ConversationsWiringDeps {
   open(sealed: Buffer): string
   /** The owner's assistants (system assistants included), read only. */
   assistants: Pick<AssistantService, 'list'>
-  /** The saved meetings, read only. */
-  meetings(): Promise<ReadonlyArray<{ file: string }>>
+  /** The saved meetings, read only. Null while their folder does not answer. */
+  meetings(): Promise<ReadonlyArray<{ file: string }> | null>
   /** The remote (Dust) conversation epoch, whether one is held, and its time to live. */
   remote(): { epoch: number; active: boolean; ttlMs: number }
   audit(record: { phase: ConversationAuditPhase; reason?: string; count?: number }): void
@@ -54,6 +56,12 @@ function savedChatsEnabled(): boolean {
 
 const PARTITION = /^(?:legacy|[0-9a-f]{24})$/
 const CONVERSATION = /^c_[0-9a-f]{32}$/
+
+/** By assistant: the last turn of the chat the window opened, so of the turns it may send again. */
+const openedAskAt = new Map<string, number>()
+/** The follow-up clock after a restart or a page crash, per conversation mode. Read without a wait, so a Stop or
+ *  New chat cannot slip in before the question is registered. 0 = none. */
+export const lastSavedAskAt = (mode: string): number => openedAskAt.get(`sys-${foldedModeId(mode)}`) ?? 0
 
 /**
  * Builds the conversation store and service (G49) under `<userData>/conversations/<partition>.bin` (the index: records
@@ -120,17 +128,22 @@ export function bootstrapConversations(deps: ConversationsWiringDeps) {
     if (!listed.ok) throw new Error('assistants unavailable')
     return listed.assistants.map((a) => ({ id: a.assistantId, archived: a.archived, name: a.name }))
   }
+  const turnIo = {
+    ...io,
+    remove: (partitionId: string, name: string) => rm(fileOf(partitionId, name).target, { force: true })
+  }
   const conversationStore = createConversationStore({
     indexIo: io,
-    turnIo: io,
+    turnIo,
     seal: deps.seal,
     open: deps.open,
     scope
   })
-  const meetingFiles = async (): Promise<string[]> => (await deps.meetings()).map((row) => row.file)
+  const meetingFiles = async (): Promise<string[] | null> => (await deps.meetings())?.map((row) => row.file) ?? null
+  const workspaceStore = createWorkspaceStore({ io: workspaceIo, seal: deps.seal, open: deps.open, scope })
   const workspace = createWorkspaceService({
     conversations: conversationStore,
-    workspace: createWorkspaceStore({ io: workspaceIo, seal: deps.seal, open: deps.open, scope }),
+    workspace: workspaceStore,
     scope,
     now: deps.now ?? Date.now,
     assistants: assistantRows,
@@ -152,14 +165,26 @@ export function bootstrapConversations(deps: ConversationsWiringDeps) {
     assistants: assistantRows,
     meetings: meetingFiles,
     remote: deps.remote,
+    forgetRows: (at, id) =>
+      workspaceStore.transact((doc) => ({ commit: true, doc: withoutConversation(doc, at, id), value: null }), at),
     audit: (phase, detail) => deps.audit({ phase, ...detail })
   })
-  installAskHistorySource(asksFromConversationService(service))
+  installAskHistorySource(asksFromConversationService(service), async (id) => (await service.remove(id)).ok)
+  openedAskAt.clear()
+  const open: typeof service.open = async (input) => {
+    const opened = await service.open(input)
+    // A meeting's own thread is not the chat on screen.
+    if (opened.ok && !(input as { meetingFile?: string }).meetingFile) {
+      const { assistantId, turnCount, updatedAt } = opened.conversation
+      openedAskAt.set(assistantId, turnCount > 0 ? updatedAt : 0)
+    }
+    return opened
+  }
   registerConversationsIpc({
     ipcMain: deps.ipcMain,
     authorizeSender: deps.authorizeSender,
     requireAuth: deps.requireAuth,
-    service
+    service: { ...service, open }
   })
   return { service, workspace }
 }

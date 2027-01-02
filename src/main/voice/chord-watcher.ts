@@ -102,8 +102,8 @@ export function createChordWatcher(deps: ChordWatcherDeps): ChordWatcher {
   let stopped = false
   let locked = false
   let suspended = false
-  // Set by a sign-out or session revocation and cleared only by an explicit sign-in: those hooks fire before the
-  // session state is cleared, so `signedIn()` alone would still say yes.
+  // Set by a sign-out or session revocation: those hooks fire before the session state is cleared, so `signedIn()`
+  // alone would still say yes. Cleared by a sign-in, or once the stop is over and `signedIn()` still says yes.
   let signedOutLatch = false
   let gaveUp = false
   let run = 0
@@ -314,6 +314,11 @@ export function createChordWatcher(deps: ChordWatcherDeps): ChordWatcher {
     if (helper === null && restartTimer === null) spawnOnce()
   }
 
+  // Where nobody has to sign in, no sign-in would ever follow a stopped session, so the latch must not wait for one.
+  function onSignOutSettled(): void {
+    if (!stopped && deps.signedIn()) lifecycle('sign-in')
+  }
+
   function lifecycle(event: ChordLifecycleEvent): void {
     switch (event) {
       case 'lock':
@@ -340,6 +345,7 @@ export function createChordWatcher(deps: ChordWatcherDeps): ChordWatcher {
         return
       case 'sign-out':
         signedOutLatch = true
+        deps.timers.set(onSignOutSettled, 0)
         break
       case 'sign-in':
         signedOutLatch = false

@@ -1,3 +1,4 @@
+import { cleanTitle } from './features/meetings/transcript-document-format'
 import { sweepExpired, type SweepDeps } from './meeting-retention'
 import { access } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -10,11 +11,14 @@ import {
   serialize,
   setMeetingField
 } from './features/meetings/meeting-document'
+import { keepingOwnSections, ownSections } from './features/meetings/own-sections'
 import {
   resolveMeetingsFolder,
   decodeSavedMeetingAsync,
   isEncryptedBytes,
-  writeSaved, DEBRIEF_HEADING, frontmatterTopicsFromRecap
+  writeSaved,
+  DEBRIEF_HEADING,
+  frontmatterTopicsFromRecap
 } from './transcripts'
 import {
   decodeStoredMeetingSpeechAsync,
@@ -32,7 +36,8 @@ import {
   nextStepsMarkerValue,
   parseKeyList,
   recapBodyOf,
-  recapEditedAfterWrite
+  recapEditedAfterWrite,
+  onlyTicksDiffer
 } from './features/meetings/meeting-markers'
 import { storageAt } from './infra/storage/meetings-storage'
 import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
@@ -40,9 +45,10 @@ import { writeWithAdmission } from './infra/storage/write-with-admission'
 import type { HydrationProgress, ReadOptions } from './infra/storage/gateway'
 import { UNREADABLE, askRecallRead, isMeetingDocumentType, meetingFiles, readMeetings } from './history-read'
 import { isOwnedMeetingFile } from './meeting-privacy'
-import { editMeetingIndex, removeMeetingFile } from './meeting-files'
+import { editMeetingIndex, removeMeetingFile, removeMeetingIndex } from './meeting-files'
 import { getSettings } from './store'
 import { mainLog } from './logger'
+import { noteFromFiles } from './brain/agenda-memory'
 import { brainDir } from './brain/brain-root'
 import { exciseDeletedMeeting } from './brain/ingest'
 import { publishMeetingCard } from './brain/publish'
@@ -54,15 +60,22 @@ import {
   extractSavedTranscriptClocks,
   formatTranscriptWithClocks,
   participantsFromLines,
-  syncRenamedClustersInRecap,
   transcriptClock
 } from './features/meetings/transcript-format'
+import { recapWithCurrentSpeakers, syncRecapAfterRename } from './features/meetings/recap-speaker-renames'
+import { retitledFromSummary, setPersonTitle } from './features/meetings/recap-title'
+import { ownersAfterNaming, settledSummary, storedSpeechLines } from './features/meetings/recap-task-owners'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
 import { classifyMeetingMode } from '@shared/meeting-mode'
 import { speechRouteField } from '@shared/speech-route'
-import { readRecapStatus, recapStatusValidationError, type RecapStatus } from '@shared/recap-status'
+import {
+  readRecapStatus,
+  RECAP_MAX_CHARS as RECAP_MAX,
+  recapStatusValidationError,
+  type RecapStatus
+} from '@shared/recap-status'
 import {
   PUSH_MARKER_FIELDS,
   type PushMarkerField,
@@ -230,7 +243,7 @@ export async function recallRead(
   if (!decoded.ok) return { ok: false, error: 'Meeting file could not be decrypted on this device.' }
   const completeText = decoded.text
   const askRead = askRecallRead(completeText, safeName.replace(/\.md$/, ''))
-  if (askRead) return { ok: true, lines: [], title: askRead.title, recap: askRead.recap }
+  if (askRead) return { ok: true, lines: [], ...askRead }
   const speech = await decodeStoredMeetingSpeechAsync(completeText)
   if (!speech.ok) return { ok: false, error: 'Meeting text could not be projected safely.' }
   const text = speech.publicMarkdown
@@ -251,12 +264,10 @@ export async function recallRead(
   // Extract the recap section (## Notes & follow-ups … up to its document type's sibling, Full transcript
   // for a transcript or Retention for a managed summary-only meeting). A transcript recap may legitimately
   // contain a user-authored “## Retention” subsection, so that heading is never a generic boundary. The
-  // recap markdown itself starts with its own "## Overview:" heading
-  // (RECAP_PROMPT's format), so stopping at any "## " would match that nested heading immediately and
-  // capture nothing — the end must target the real sibling section specifically. Done as a plain slice +
-  // a second, END-only regex rather than one combined lookahead: with the /m flag (needed for the "^"
-  // start anchors), "$" matches before ANY newline, not just end-of-string, so a "\s*$" fallback inside
-  // the same lookahead stops at the end of the first line too — the exact bug this replaces.
+  // recap markdown itself starts with its own "## Overview:" heading (RECAP_PROMPT's format), so stopping at
+  // any "## " would capture nothing: the end must target the real sibling section specifically. Done as a plain
+  // slice + a second, END-only regex rather than one combined lookahead: with the /m flag (needed for the "^"
+  // start anchors), "$" matches before ANY newline, so a "\s*$" fallback there stops at the first line.
   let recapText = text
   try {
     if (speech.status === 'valid') recapText = meetingSpeechPrefix(completeText) ?? text
@@ -280,6 +291,7 @@ export async function recallRead(
     startedAt,
     durationMs: fm.duration_ms ? measuredDurationMs(Number(fm.duration_ms)) : undefined,
     recap,
+    ownNotes: ownSections(recapText, recap) || undefined,
     recapStatus: readRecapStatus(fm.recap_status),
     lines: fm.type === 'meeting-summary' ? [] : lines,
     speechProvenance: speech.status,
@@ -333,18 +345,13 @@ async function cleanupDeletedMeetingDerivedData(settings: Settings, safeName: st
   })
 }
 
-/**
- * Delete a saved meeting: remove the .md file from disk, strip its row from index.md,
- * retract derived brain/wiki data, and deterministically prune it from the knowledge graph.
- * Constrains `file` to the meetings folder via basename() (mirrors the recallOpen guard — no traversal).
- */
+/** Delete a saved meeting: its file, index.md row, derived brain and wiki data, and knowledge graph nodes.
+ * basename() keeps `file` in the meetings folder, as the recallOpen guard does (no traversal). */
 export async function deleteMeeting(file: string): Promise<{ ok: boolean; error?: string }> {
   const settings = getSettings()
   const folder = resolveMeetingsFolder(settings)
   const safeName = safeMeetingBasename(file)
-  if (!safeName) {
-    return { ok: false, error: 'Invalid meeting file name.' }
-  }
+  if (!safeName) return { ok: false, error: 'Invalid meeting file name.' }
   return deleteMeetingInFolder(folder, safeName, settings)
 }
 
@@ -359,46 +366,36 @@ export async function deleteMeetingAndRetract(file: string): Promise<{ ok: boole
   return result
 }
 
-/** Delete a receipt-verified absolute path in the folder captured when it was saved. */
-export async function deleteMeetingAtPath(settings: Settings, path: string): Promise<{ ok: boolean; error?: string }> {
+/** Delete a receipt-verified path in its saved folder. Answers once the file is gone: `derived` removes the rest. */
+export async function deleteMeetingAtPath(
+  settings: Settings,
+  path: string
+): Promise<{ ok: boolean; error?: string; derived?: () => Promise<void> }> {
   const folder = resolveMeetingsFolder(settings)
   const safeName = safeMeetingBasename(path)
   if (!safeName || resolve(path) !== resolve(join(folder, safeName))) {
     return { ok: false, error: 'Meeting path does not match its saved folder.' }
   }
-  return deleteMeetingInFolder(folder, safeName, settings)
+  let derived: (() => Promise<void>) | undefined
+  return { ...(await deleteMeetingInFolder(folder, safeName, settings, (rest) => void (derived = rest))), derived }
 }
 
 async function deleteMeetingInFolder(
   folder: string,
   safeName: string,
-  settings: Settings
+  settings: Settings,
+  later: (rest: () => Promise<void>) => unknown = (rest) => rest()
 ): Promise<{ ok: boolean; error?: string }> {
+  await noteFromFiles(settings, [safeName], 'before deletion').catch(() => undefined)
   const result = await withMeetingMutation(join(folder, safeName), () =>
     deleteMeetingWithMemoryPropagation(folder, safeName)
   )
-  if (result.ok) {
-    await cleanupDeletedMeetingDerivedData(settings, safeName)
-  }
+  if (result.ok) await later(() => cleanupDeletedMeetingDerivedData(settings, safeName))
   return result
 }
 
-// Sanitize a user-typed title for safe storage in YAML frontmatter and a markdown H1: strip
-// control/newline characters (a raw newline would break out of the frontmatter's single-line `title:`
-// value, or fork the H1 across lines), collapse whitespace, and cap length so an unbounded paste can't
-// bloat the file. Duplicated from transcripts.ts's own cleanTitle/yamlSafeTitle (not exported there,
-// and transcripts.ts is outside this feature's owned files) rather than imported.
+/** A user-typed title is stored as one bounded line, like the titles the app writes itself. */
 const RENAME_TITLE_MAX = 120
-function sanitizeRenameTitle(s: string): string {
-  return (s || '')
-    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, RENAME_TITLE_MAX)
-}
-function yamlSafeRenameTitle(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
-}
 
 /**
  * Rename a saved meeting after the fact (the recap-generated title can be wrong or too terse). Updates
@@ -420,7 +417,7 @@ async function renameMeetingUnlocked(
   if (!safeName) {
     return { ok: false, error: 'Invalid meeting file name.' }
   }
-  const title = sanitizeRenameTitle(newTitle)
+  const title = cleanTitle(newTitle, RENAME_TITLE_MAX)
   if (!title) return { ok: false, error: 'Enter a title.' }
   try {
     refuseReservedSpeechProse(title)
@@ -441,9 +438,7 @@ async function renameMeetingUnlocked(
   if (!doc.lines.some((line) => /^title:\s*"(?:[^"\\]|\\.)*"\s*$/.test(line))) {
     return { ok: false, error: 'Could not find a title to rename in this file.' }
   }
-  // The codec writes the value verbatim: a title containing `$&`-style sequences (e.g. "Deal $&Co") is
-  // never interpreted as a String.replace pattern.
-  let updated = serialize(setMeetingField(doc, 'title', `"${yamlSafeRenameTitle(title)}"`))
+  let updated = serialize(setPersonTitle(doc, title))
 
   // Replace the body's first H1 heading (the only "# " line — recap sections use "## "). Best-effort:
   // an old/malformed file missing it still gets the frontmatter update above.
@@ -482,13 +477,9 @@ async function renameMeetingUnlocked(
   return { ok: true }
 }
 
-// Sane cap on an edited recap so a runaway paste can't bloat the saved file. Kept in lockstep with the
-// UpdateRecapPayloadSchema max in shared/ipc.ts (defense-in-depth: the renderer's textarea already caps too).
-const RECAP_MAX = 20000
-// Normalize an edited recap for storage: CRLF→LF (a textarea on Windows yields \r\n, which would drift the
-// markdown vs. the always-\n files saveMeeting writes), strip a leading BOM, and cap length. Deliberately
-// does NOT collapse newlines or strip headings — unlike a title, the recap IS multi-line markdown with its
-// own "## " sub-headings (Overview / Decisions / Action items …), so that structure must survive editing.
+// The cap stops a runaway paste; the schema in shared/ipc.ts uses the same one. Normalize an edited recap: CRLF to LF
+// (a Windows textarea yields \r\n), strip a leading BOM, cap length. Newlines and "## " sub-headings stay: unlike a
+// title, the recap is multi-line markdown.
 function sanitizeRecap(s: string): string {
   return (s || '')
     .replace(/\r\n/g, '\n')
@@ -509,10 +500,8 @@ function sanitizeRecap(s: string): string {
  * identically to a normally-saved recap. Same basename guard as renameMeeting/deleteMeeting (no traversal,
  * no index/README).
  *
- * Encryption is preserved exactly as found: isEncryptedFile (not the live `encryptTranscripts` toggle, which
- * may differ from when this file was saved) decides decrypt-edit-re-encrypt vs. edit-plaintext-in-place, so
- * an edited encrypted meeting stays encrypted and still opens. index.md is not touched: it carries only
- * title/date/duration/link, none of which the recap changes.
+ * Encryption stays as found (not the live `encryptTranscripts` toggle, which may differ from when this file was
+ * saved), so an edited meeting still opens. index.md is not touched: the recap changes nothing it carries.
  */
 async function updateMeetingRecapUnlocked(
   settings: Settings,
@@ -520,7 +509,7 @@ async function updateMeetingRecapUnlocked(
   newRecap: string,
   recapStatus?: RecapStatus,
   beforeReplace?: () => void
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; ticksOnly?: boolean }> {
   const statusError = recapStatusValidationError(newRecap, recapStatus)
   if (statusError) return { ok: false, error: statusError }
   if (recapStatus !== undefined && newRecap.length > RECAP_MAX) {
@@ -533,7 +522,7 @@ async function updateMeetingRecapUnlocked(
   }
 
   const recap = sanitizeRecap(newRecap)
-  const body = recap.trim()
+  const body = (recapStatus ? recapWithCurrentSpeakers(safeName, recap) : recap).trim() // a person's edit stays
   const fullPath = join(folder, safeName)
   const read = await readMeetingText(folder, safeName)
   if (!read.ok) return read
@@ -558,10 +547,8 @@ async function updateMeetingRecapUnlocked(
   else {
     const startMatch = text.match(/^## Notes & follow-ups[\r\n]+/m)
     if (startMatch) {
-      // Existing section: replace its body only. `head` runs up to and including the heading + the newlines
-      // saveMeeting wrote after it; `tail` is the untouched transcript/retention sibling remainder (or
-      // '' when, defensively, no such section exists). The rebuilt "\n\n" restores the single blank line
-      // before the next section so the markdown — and recallRead's slice — stay well-formed.
+      // Existing section: replace its body only. `tail` is the untouched sibling remainder (or empty); the rebuilt
+      // "\n\n" restores the single blank line before it, so the markdown and recallRead's slice stay well-formed.
       const bodyStart = startMatch.index! + startMatch[0].length
       const afterStart = text.slice(bodyStart)
       const endIdx = recapSectionEndIndex(afterStart, type)
@@ -583,7 +570,10 @@ async function updateMeetingRecapUnlocked(
     }
   }
 
-  const doc = parse(updated)
+  // Generated text holds none of the person's own sections, and may predate the names. Stored owners stay.
+  updated = keepingOwnSections(text, updated, Boolean(recapStatus), type)
+  if (recapStatus && recapBodyOf(text, type) !== body) updated = await settledSummary(updated, settings.profile?.name)
+  const doc = retitledFromSummary(parse(updated), recapStatus ? body : '')
   if (recapStatus !== undefined && !doc) {
     return { ok: false, error: 'Could not save the summary status: missing meeting frontmatter.' }
   }
@@ -598,7 +588,7 @@ async function updateMeetingRecapUnlocked(
   const write = await writeWithAdmission(beforeReplace, (guard) => writeSaved(fullPath, updated, wasEncrypted, guard))
   if (write.kind === 'admission-refused') throw write.error
   if (write.kind === 'write-failed') return { ok: false, error: 'Could not save your changes.' }
-  return { ok: true }
+  return !recapStatus && onlyTicksDiffer(text, updated, type) ? { ok: true, ticksOnly: true } : { ok: true }
 }
 
 /**
@@ -627,11 +617,14 @@ async function updateMeetingTranscriptUnlocked(
   const { text, encrypted: wasEncrypted } = read
 
   const syncParticipantsAndRecap = (docText: string, renames: ReadonlyMap<string, string>): string => {
-    let next = syncRenamedClustersInRecap(docText, renames)
+    let next = ownersAfterNaming(docText, lines, priorLines, (d) => syncRecapAfterRename(safeName, d, renames, lines))
     const parsed = parse(next)
     if (parsed) {
       const safeParticipants = participantsFromLines(lines).map((p) =>
-        p.replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+        p
+          .replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, ' ')
+          .replace(/\\/g, '\\\\')
+          .replace(/"/g, '\\"')
       )
       next = serialize(setMeetingField(parsed, 'participants', `[${safeParticipants.join(', ')}]`))
     }
@@ -640,18 +633,7 @@ async function updateMeetingTranscriptUnlocked(
 
   // Derive unambiguous Speaker N -> Real Name renames from the prior transcript so the saved summary
   // (`## Notes & follow-ups`) never stays stuck on "Speaker 1" after post-stop diarization/backfill.
-  let priorLines: TranscriptLine[] = []
-  try {
-    const priorSpeech = await decodeStoredMeetingSpeechAsync(text)
-    if (priorSpeech.ok) {
-      priorLines =
-        priorSpeech.status === 'valid'
-          ? priorSpeech.lines
-          : readLegacyTranscript(priorSpeech.publicMarkdown)
-    }
-  } catch {
-    priorLines = []
-  }
+  const priorLines = await storedSpeechLines(text)
   const clusterRenames = deriveClusterRenames(priorLines, lines)
 
   try {
@@ -685,8 +667,9 @@ async function updateMeetingTranscriptUnlocked(
       ? lines.map((line, i) => (priorLines[i]?.t === line.t ? savedClocks[i] : transcriptClock(line.t)))
       : undefined
   const rendered =
-    (preservedClocks ? formatTranscriptWithClocks(lines, preservedClocks) : await renderMeetingTranscriptAsync(lines)) ||
-    '_No speech captured._'
+    (preservedClocks
+      ? formatTranscriptWithClocks(lines, preservedClocks)
+      : await renderMeetingTranscriptAsync(lines)) || '_No speech captured._'
   const merged = tail ? `${head}${rendered}\n\n${tail}` : `${head}${rendered}\n`
   const updated = syncParticipantsAndRecap(merged, clusterRenames)
 
@@ -875,7 +858,7 @@ export async function deleteAllMeetings(ownerCurrent: () => boolean = () => true
   }
   // The index (header-only, recreated on the next save) goes with the files; a sweep the owner left keeps it for them.
   // Best-effort: a missing or unwritable index does not fail the wipe.
-  if (ownerCurrent()) await removeMeetingFile(folder, 'index.md').catch(() => undefined)
+  if (ownerCurrent()) await removeMeetingIndex(folder).catch(() => undefined)
   return { ok: failed.length === 0, deleted, failed, skipped }
 }
 export { countExpiredMeetings } from './meeting-retention'

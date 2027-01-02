@@ -297,7 +297,7 @@ describe('CRM copy uses the connector label', () => {
     expect(disconnected).not.toContain('Push to CRM')
     expect(disconnected).not.toContain('Connect Harbor Desk in Settings')
     expect(disconnected).not.toContain('Polo Pre-Sales')
-    markCrmPushed({ title: meta.title, date: meta.date, summary: SUMMARY })
+    markCrmPushed({ summary: SUMMARY, startedAt: 1_700_000_000_000 })
     const pushed = renderReview({
       lines: [SPEECH],
       recap: { id: 'recap', prompt: '', text: SUMMARY, streaming: false, error: null },

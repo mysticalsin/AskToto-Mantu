@@ -1,5 +1,6 @@
 import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
 import { useRightsStart } from './lib/use-rights-start'
+import { useOpenSourceRequests } from './lib/source-passage'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deriveIslandAnswer, useAnswerContainer } from './features/answer/AnswerContainer'
 import { useAskController } from './features/answer/useAskController'
@@ -13,7 +14,7 @@ import {
   rightEdgeReaderTone
 } from './components/right-edge/RightEdgeReader'
 import { startDraftAutosave } from './lib/draft-autosave'
-import { storedMeetingDurationMs } from '@shared/meeting-length'
+import { meetingNotes } from './lib/meeting-notes-live'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
 // through LazyPanel (ui/PanelLoading.tsx); a close plays its exit first (lib/surface-exit.ts).
@@ -27,9 +28,9 @@ import { useSurfaceExitView } from './lib/surface-exit'
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { isExternalPreBriefOverlayHidden } from './components/ExternalPreBriefPopup'
 import { MeetingOverlayPrompts } from './components/MeetingOverlayPrompts'
-import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
+import { UNKNOWN_COMPANY, type ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
-import { detectConsentObjection } from '@shared/recording-consent-notice'
+import { useConsentObjection } from './lib/use-consent-objection'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
 import { useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
 import { useLimitRecheckOnFocus } from './lib/limit-recheck'
@@ -38,15 +39,16 @@ import { useWindowDrag } from './lib/window-drag'
 import { noteCrashContext } from './lib/crash-context'
 import { useTransitionView } from './lib/history-transition'
 import { subscribeCoachPartition } from './lib/coach-partition'
-import { NavigationGuardService, askReviewGuard, type NavigationGuardRequest } from './lib/navigation-guard'
+import { NavigationGuardService, askReviewExit, type NavigationGuardRequest } from './lib/navigation-guard'
+import { saveFailureReason } from './lib/save-failure'
 import { createLatestGate } from './lib/latest-request'
 import { useBrainEntityNames } from './lib/entity-names'
 import { overlayShowsSettingsSheet } from '@shared/overlay-chrome'
 import type { RendererView } from '@shared/renderer-view'
 import { useListen, playListenChime } from './lib/listen'
-import type { CloudSpeechConsentAcknowledgement } from './lib/cloud-speech-listen'
+import type { CloudSpeechConsentAcknowledgement, StartMeeting } from './lib/cloud-speech-listen'
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
-import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
+import { freshMeetingPauseClock, savedLengthMs, setMeetingPaused, stoppedLengthMs } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
 import { runListenToggle, useStartWatchdog } from './lib/listen-toggle'
 import { listenGate, noticeIfBlocked } from './lib/action-outcome'
@@ -64,12 +66,13 @@ import {
 } from './lib/recap-write-coordinator'
 import { type RetiringMeeting, retiringMeeting } from './lib/retiring-meeting'
 import { IDLE_SESSION, advanceMeetingSession, canStop, drainAction, stopInProgress } from './lib/meeting-session'
-import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
-import { fetchSpotlightWinsFrom } from './lib/spotlight-wins'
+import { QUIT_DRAIN_CAP_MS, askBeforeDroppingSpeech, drainWithCap, okToLeave } from './lib/quit-flush'
+import { useSpotlightWins } from './lib/useSpotlightWins'
 import { classifiedLiveMode, savedRecapMode, useModesUsed } from './lib/modes-used'
 import { useAppSoundCues } from './lib/app-sound-cues'
 import { useAddKeyNudgeExpired } from './lib/add-key-nudge'
 import { resolveReviewRecap } from './lib/review-recap'
+import { useLastQuestion } from './lib/useLastQuestion'
 import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-notes'
 import { type UpdateReadyState } from './lib/update-ready'
 import { DEFAULT_SHORTCUTS } from '@shared/ipc'
@@ -79,12 +82,12 @@ import {
   pastMeetingMarkers,
   reviewMarkerProps,
   withEditedRecap,
-  withGeneratedRecap,
+  withWrittenRecap,
   type PastMeeting
 } from './lib/past-meeting'
 import type { TranscriptLine, ConversationMode, MetisCommandState } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
-import { isDustReady, isSpotlightRefReady } from '@shared/providers'
+import { isDustReady } from '@shared/providers'
 import { useInterventionGate } from './lib/use-intervention-wiring'
 import { micSpeakerLabel } from '@shared/speaker-names'
 import { useRevokedMeetingSave } from './lib/revoked-meeting-save'
@@ -98,6 +101,7 @@ import { useOverlayChrome } from './features/bar/useOverlayChrome'
 import { useGlobalHotkeys } from './features/bar/useGlobalHotkeys'
 import { renderAppGate, useAppBootGates } from './features/bar/AppGates'
 import { BarContainer } from './features/bar/BarContainer'
+import { withCoachOn } from './lib/live-coach/turn-coach-on'
 
 function recapWriteKey(ownerId: string, runId: string): string {
   return `${ownerId}\u0000${runId}`
@@ -109,7 +113,13 @@ const TITLE_BUDGET = 50
 // Default meeting title: first substantive quote (skipping 1-char ASR glitches like "W"), trimmed to a whole word.
 const defaultMeetingTitle = (lines: TranscriptLine[], mode: ConversationMode): string => {
   const fallback = `${mode} meeting`
-  const pick = (pred: (l: TranscriptLine) => boolean): string | undefined => lines.find((l) => { const t = l.text?.trim() ?? ''; return pred(l) && (t.match(/\p{L}/gu) ?? []).length >= 4 && t.split(/\s+/).filter(Boolean).length >= 2 })?.text?.trim()
+  const pick = (pred: (l: TranscriptLine) => boolean): string | undefined =>
+    lines
+      .find((l) => {
+        const t = l.text?.trim() ?? ''
+        return pred(l) && (t.match(/\p{L}/gu) ?? []).length >= 4 && t.split(/\s+/).filter(Boolean).length >= 2
+      })
+      ?.text?.trim()
   const quote = pick((l) => l.speaker === 'them') ?? pick(() => true)
   if (!quote) return fallback
   if (quote.length <= TITLE_BUDGET) return quote
@@ -119,40 +129,18 @@ const defaultMeetingTitle = (lines: TranscriptLine[], mode: ConversationMode): s
   return `${cut.slice(0, lastSpace).trimEnd()}…`
 }
 
-// Would this saveMeetingNow call re-write a meeting some other save already owns? `savedId` is the live
-// session's pinned meeting (savedRef, written only AFTER a save's IPC round trip resolves), `claimed` the
-// ids a save has already taken synchronously. Without the second check the rescue paths — leaving Review
-// with Escape, then starting the next session — all read savedRef as still-empty inside that window and
-// each persist the same transcript again: duplicate .md, duplicate index row, duplicate brain ingest.
+// Would saveMeetingNow write an empty meeting (no line, no note) or one another save owns? `savedId` is set only after a
+// save's IPC resolves; `claimed` is taken synchronously, so a rescue path cannot persist the same transcript twice.
 export function meetingSaveIsRedundant(
   lineCount: number,
   id: string,
   savedId: string,
   claimed: ReadonlySet<string>
 ): boolean {
-  return lineCount === 0 || savedId === id || claimed.has(id)
+  return (!lineCount && !meetingNotes.hasOwnWords(Number(id))) || savedId === id || claimed.has(id)
 }
 
-// Errors cross the IPC boundary wrapped as "Error invoking remote method '<channel>': ..." — plumbing the
-// user must never be shown. Shared by the save path below. Screen capture uses the same wrapper.
-const IPC_INVOKE_WRAPPER = /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/
-
-// A failed transcript save used to show the raw rejection: the channel name, then an fs errno, then the
-// .tmp path of the atomic write. Nothing in that names a cause the user can clear, and main's 'Not signed
-// in.' throw arrived wearing the identical wrapper, so a dropped session and a locked file read the same.
-// Translate the causes we can actually diagnose into the one action that fixes each; keep the OS's own
-// words (minus the plumbing) for everything else, because a vaguer line would be less true, not kinder.
-// Every branch ends at the Save chip, which is genuinely armed in this state (Review.tsx's disabled rule).
-export function saveFailureReason(err: unknown): string {
-  const raw = (err instanceof Error ? err.message : String(err)).replace(IPC_INVOKE_WRAPPER, '')
-  if (/not signed in/i.test(raw)) return "you're signed out. Sign in, then press Save."
-  if (/\bENOSPC\b/.test(raw)) return 'the disk is full. Free up some space, then press Save.'
-  if (/\bEPERM\b|\bEACCES\b/.test(raw))
-    return "Métis isn't allowed to write to your meetings folder. Fix its permissions or pick another folder in Settings, then press Save."
-  if (/\bEBUSY\b/.test(raw)) return 'another program is holding the file open. Close it, then press Save.'
-  if (/\bENOENT\b/.test(raw)) return 'your meetings folder is missing. Pick a folder in Settings, then press Save.'
-  return raw
-}
+export { saveFailureReason }
 
 export function App(): JSX.Element {
   const autoResizeRoot = useAutoResize() // callback ref — tracks the live root across view switches
@@ -217,14 +205,16 @@ export function App(): JSX.Element {
     refresh
   })
 
-  const ask = useAsk() // answer view + recap
+  const ask = useAsk() // answer view
+  const recap = useAsk() // this meeting's summary: its own slot, so a question or a view switch never cuts it
   const suggest = useAsk() // live copilot card
+  // An exit of a meeting stops the question; the summary's snapshot is what it saves ('keep' lets it run on).
+  const cancelForExit = useCallback((by?: 'keep') => (ask.cancel(), recap.cancel(by)), [ask.cancel, recap.cancel])
   // MQA-269 (retires the MQA-053/MQA-059 force-refetch that lived here): provider health no longer re-fetches
   // the instant a visible ask stops streaming (that turned a standing state into an event: a banner announcing a
   // silent failover). The snapshot refreshes on the next window focus; `Answered by X` keeps the record.
-  const followup = useAsk() // Review screen's follow-up draft — must NOT reuse `ask`, which already holds the recap there
-  // After-meeting coach (see maybeFireRecap): on when a cloud coach is configured, plus the manual
-  // "Book meetings" draft built from its notes. Separate instances so neither clobbers the recap.
+  const followup = useAsk() // Review screen's follow-up draft — its own slot, apart from the summary and the questions
+  // After-meeting coach (see maybeFireRecap), on when a cloud coach is configured, and the "Book meetings" draft of it.
   const coaching = useAsk()
   const booking = useAsk()
   // Generates a recap for a SAVED meeting (an import just finished, or the retroactive "Generate recap"
@@ -301,8 +291,7 @@ export function App(): JSX.Element {
   const [minimized, setMinimized] = useState(false) // collapsed to the floating control mini-pill
   // Widen the minimized pill's window ONLY while the consent banner is actually on-screen (it auto-dismisses
   // after a few seconds, or stays for the whole session in require-indicator mode). Driven by the reminder's
-  // own open state via onOpenChange, not by the raw `listening` flag — otherwise the pill stayed 500px wide
-  // for the entire meeting.
+  // own open state via onOpenChange, not by the raw `listening` flag (that kept the pill 500px wide all meeting).
   const [consentReminderOpen, setConsentReminderOpen] = useState(false)
   const [consentObjectionStopped, setConsentObjectionStopped] = useState(false)
   const objectionStopFiredRef = useRef(false)
@@ -332,8 +321,8 @@ export function App(): JSX.Element {
   // PLAN.md P2.2b #2: set when startListen refused because this seat's Operator entitlements don't
   // include Listen (or Operator hasn't confirmed the seat yet, or the grace window lapsed).
   const [operatorGateNotice, setOperatorGateNotice] = useState<string | null>(null)
-  const cloudConsentFlow = useCloudSpeechConsent(latestSettingsRef, setOperatorGateNotice)
-  const rightsStart = useRightsStart(operatorGateNotice, setOperatorGateNotice)
+  const cloudConsentFlow = useCloudSpeechConsent(latestSettingsRef, setOperatorGateNotice, () => rightsStart.disarm())
+  const rightsStart = useRightsStart(operatorGateNotice, setOperatorGateNotice, settings)
   // The saved-meeting file an in-flight recapGen run will persist its result to — set by
   // generateSavedRecap, cleared once the persist-on-settle effect below has written (or given up on) it.
   const [recapGenTarget, setRecapGenTarget] = useState<RecapPersistTarget | null>(null)
@@ -377,13 +366,12 @@ export function App(): JSX.Element {
   // One renderer-session coordinator for live retries and saved-meeting generations. It serializes only
   // writes to the SAME meeting file, allowing unrelated files to remain independent.
   const recapWriteCoordinatorRef = useRef(new RecapWriteCoordinator())
-  // Completed/in-flight live run keys prevent duplicate exit/effect writes. Each owner is retired only
-  // after its final rescue settles, so the set is bounded by the current meeting plus in-flight exits.
+  // Live run keys stop duplicate exit/effect writes; an owner's keys are retired once its final rescue settles.
   const liveRecapWritesRef = useRef<Set<string>>(new Set())
   const persistLiveMeetingOnExitRef = useRef<
     ((snapshot: AnswerState | null, maxAttempts?: number, retiring?: RetiringMeeting) => Promise<void>) | null
   >(null)
-  const newMeetingWaitRef = useRef(false)
+  const newMeetingWaitRef = useRef<boolean | (() => void)>(false)
   const savedRef = useRef('')
   // Explicit Disregard owns this meeting until reset completes; exit effects must not recreate its save.
   const discardedMeetingRef = useRef<string | null>(null)
@@ -440,14 +428,15 @@ export function App(): JSX.Element {
     [navigationGuard]
   )
 
+  const unsavedRef = useRef(false) // the meeting on Review is in no file: its save failed
   // Shared guard for every view-switch path that could silently discard an unsaved recap edit on Review
   // (see reviewDirtyRef). Only asks when Review is open AND dirty.
   // `startsMeeting`: the choice leads straight into a new meeting, so the sheet's Save and Discard buttons
   // mint the meeting-start activation (the click on the Bar's record button may be older than its 5 s grant).
   const confirmReviewNavigation = useCallback(
     async (startsMeeting = false): Promise<boolean> => {
-      if (viewRef.current !== 'review' || !reviewDirtyRef.current.dirty) return true
-      const outcome = await askReviewGuard(navigationGuard, startsMeeting, () => reviewDirtyRef.current.save)
+      if (viewRef.current !== 'review') return true
+      const outcome = await askReviewExit(navigationGuard, startsMeeting, reviewDirtyRef.current, unsavedRef.current)
       if (outcome.notice) setOperatorGateNotice(outcome.notice) // the Save outlived the start grant
       return outcome.proceed
     },
@@ -544,9 +533,8 @@ export function App(): JSX.Element {
   // default): seeded from it at each meeting start (see startListen) and never written back to disk.
   const [transcriptShown, setTranscriptShown] = useState(false)
 
-  // Drives the overlay's glass-background alpha (Settings → Personalize → Appearance). A single CSS
-  // variable multiplies every --glass-* alpha channel (see styles.css) — default 1 reproduces today's
-  // exact look untouched.
+  // Drives the overlay's glass-background alpha (Settings → Personalize → Appearance): one CSS variable multiplies every
+  // --glass-* alpha channel (see styles.css). Default 1 is the untouched look.
   useEffect(() => {
     document.documentElement.style.setProperty('--overlay-opacity-scale', String(settings?.overlayOpacity ?? 1))
   }, [settings?.overlayOpacity])
@@ -574,15 +562,18 @@ export function App(): JSX.Element {
   const showingScreenChip = view === 'copilot' ? !!suggest.answer?.usedScreen : !!ask.answer?.usedScreen
 
   const manualSave = useCallback(async (): Promise<void> => {
-    const a = ask.answer
+    const a = recap.answer
     if (a?.streaming || !listen.lines.length) return
     const startedAt = meetingStartRef.current
     const id = String(startedAt)
     if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return
     const lines = [...listen.getLines()]
     const action = recapPersistAction(a, liveRecapTargetRef.current, id)
-    // Same redundancy + in-flight guards as the auto-save effect — without them a double-click (or a
-    // Save tapped while autosave is mid-IPC) writes the meeting twice under two paths.
+    // The auto-save's guards: without them a double-click, or Save during an autosave, writes the meeting twice.
+    if (saveError && savedRef.current !== id && claimedSavesRef.current.has(id)) {
+      meetingSaveRetry.leaveMeeting() // Save means now: drop the backoff that holds the claim
+      if (await savingPromiseRef.current) return
+    }
     if (meetingSaveIsRedundant(listen.lines.length, id, savedRef.current, claimedSavesRef.current)) return
     if (meetingSaveGateRef.current.isActive(id)) return
     const title = defaultMeetingTitle(lines, meetingRunMode())
@@ -596,7 +587,7 @@ export function App(): JSX.Element {
           mode: meetingRunMode(),
           modesUsed: modesUsedFor(startedAt),
           startedAt,
-          durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
+          durationMs: savedLengthMs(meetingPauseRef.current, startedAt, lines, Date.now()),
           lines,
           recap: action?.text ?? '',
           ...(action ? { recapStatus: action.recapStatus } : {})
@@ -631,18 +622,17 @@ export function App(): JSX.Element {
     setSaveError(null)
     setSaveAttempts(0)
     setSaveGaveUp(false)
-  }, [ask.answer, listen.lines, listen.getLines, meetingRunMode])
+  }, [recap.answer, listen.lines, listen.getLines, meetingRunMode, saveError, meetingSaveRetry])
 
-  // auto-save the meeting to the OneDrive folder once the review notes finish.
+  // auto-save the meeting to the OneDrive folder once the review notes finish, whatever view is open by then.
   // Depend on primitives, not the answer object, so stream deltas don't re-trigger the effect.
-  const answerStreaming = ask.answer?.streaming ?? false
-  const answerText = ask.answer?.text ?? ''
-  const answerError = ask.answer?.error ?? null
-  const answerId = ask.answer?.id ?? ''
-  const answerCompletion = ask.answer?.completion
+  const answerStreaming = recap.answer?.streaming ?? false
+  const answerText = recap.answer?.text ?? ''
+  const answerError = recap.answer?.error ?? null
+  const answerId = recap.answer?.id ?? ''
+  const answerCompletion = recap.answer?.completion
   // savingPromiseRef lets discardMeeting await the in-flight autosave; startListen clears it per meeting.
   useEffect(() => {
-    if (view !== 'review') return
     if (!listen.lines.length) return
     const id = String(meetingStartRef.current)
     if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return
@@ -684,6 +674,7 @@ export function App(): JSX.Element {
             setRecapSaveError(outcome.value.error || 'Could not save the generated summary.')
           } else {
             setRecapSaveError(null)
+            setPastMeeting((prev) => withWrittenRecap(prev, action.file!, action)) // opened from History meanwhile
           }
         })
       return
@@ -700,7 +691,7 @@ export function App(): JSX.Element {
     const doSave = async (): Promise<string | null> => {
       // Acquire the in-flight lock only when the save actually starts — never at effect time. On the
       // retry branch the real save is deferred behind a backoff timer; if that timer is cancelled
-      // (view change / reset) before it fires, a lock taken early would never release and would wedge
+      // (dependency change / reset) before it fires, a lock taken early would never release and would wedge
       // auto-save dead for the rest of the session.
       if (
         String(meetingStartRef.current) !== id ||
@@ -718,7 +709,7 @@ export function App(): JSX.Element {
             mode: meetingRunMode(),
             modesUsed: modesUsedFor(startedAt),
             startedAt,
-            durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
+            durationMs: savedLengthMs(meetingPauseRef.current, startedAt, lines, Date.now()),
             lines,
             recap: action.text,
             recapStatus: action.recapStatus
@@ -770,7 +761,6 @@ export function App(): JSX.Element {
       return () => detach?.()
     }
   }, [
-    view,
     answerId,
     answerStreaming,
     answerText,
@@ -799,7 +789,7 @@ export function App(): JSX.Element {
     }
   }, [answerId, answerText, answerStreaming, answerCompletion])
 
-  useAppSoundCues(ask.answer, settings?.soundCues, settings?.uiSounds)
+  useAppSoundCues(ask.answer, settings?.soundCues, settings?.uiSounds, recap.answer)
   useQuietRelease(listen.listening, settings, suggest)
 
   const openSettings = useCallback((tab?: OpenTab, notice?: string): void => {
@@ -831,9 +821,11 @@ export function App(): JSX.Element {
     onStop,
     retryAnswer,
     goDeeper,
-    clearAnswer: clearLiveAnswer
+    clearAnswer: clearLiveAnswer,
+    typedSuggestion
   } = useAskController({
     ask,
+    recap,
     suggest,
     speculative,
     listen,
@@ -863,16 +855,15 @@ export function App(): JSX.Element {
     setOperatorGateNotice,
     ownerKey
   })
+  const lastQuestion = useLastQuestion(ask.answer, suggest, typedSuggestion, view === 'review' && !pastMeeting)
   const openCoachEdgeTool = useCallback(
-    (tool: 'prep' | 'demo', company?: string): void => {
-      if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
-        openSettings('modes', 'Live Coach is managed off by your organization.')
-        return
-      }
-      if (!settings?.liveCoach) void patch({ liveCoach: true })
-      setCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++coachToolSeqRef.current })
+    (tool: 'prep' | 'demo', company?: string, opened?: () => void): void => {
+      withCoachOn(settings, patch, openSettings, () => {
+        opened?.()
+        setCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++coachToolSeqRef.current })
+      })
     },
-    [openSettings, patch, settings?.liveCoach, settings?.managedKeys]
+    [openSettings, patch, settings]
   )
   const submitAskPrompt = useCallback(
     (prompt: string): void => {
@@ -881,7 +872,7 @@ export function App(): JSX.Element {
       if (minimized) unminimize()
       setView('answer')
       setCollapsed(false)
-      const id = ask.run({ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef.current })
+      const id = ask.run({ mode: 'answer', prompt: q, redactPrompt: true, history: historyRef.current }) // meeting text
       pendingUserRef.current = { id, q }
     },
     [ask.run, historyRef, minimized, pendingUserRef, requireProvider, setCollapsed, setView, unminimize]
@@ -912,33 +903,10 @@ export function App(): JSX.Element {
   // agent (default, see DUST_BASE_AGENT_ID) drafts follow-ups too. Renders inline on Review (no view
   // change, unlike spotlightRef/whatNext). Cascades into Dust whenever Dust is configured, regardless of
   // which provider is active for everyday Q&A (e.g. Kimi) — see isDustReady.
-  //
   // Deliberately NO agentOverride: a follow-up is generic email drafting that the speed pin already routes to the
   // base Dust agent (index.ts's "provider === 'dust' && !req.agentOverride" gate). Without the pin the designed
   // Dust-down failover (allowCrossProviderFailover) still lets a cloud provider draft the email.
-  // Whether to weave our wins / case studies (held by the Spotlight Ref agent) into a grounded summary.
-  // On by default when Spotlight Ref is reachable — the user asked for wins surfaced by default while
-  // still being able to turn them off. Ignored when Spotlight Ref is not connected (nothing to ground).
-  const [includeWins, setIncludeWins] = useState(true)
-  const spotlightRefReady = isSpotlightRefReady(
-    settings?.hasKeys ?? {},
-    settings?.dustWorkspaceId ?? '',
-    settings?.providerModelsSpotlightRef ?? {},
-    null
-  )
-
-  // Best-effort one-shot lookup of relevant customer wins from the Spotlight Ref agent — the ONLY agent
-  // that holds our success stories. Runs a self-contained ask on a unique id and collects its text; it
-  // does not go through any useAsk hook, and every stream handler filters by that id, so it can never
-  // pollute the live answer/suggest/follow-up streams. Never rejects: a Dust hiccup just yields '' and the
-  // email is drafted without wins. Returns '' when nothing relevant is on file.
-  const fetchSpotlightWins = useCallback(
-    async (topic: string): Promise<string> => {
-      const refAgent = settings?.providerModelsSpotlightRef?.['dust'] ?? ''
-      return spotlightRefReady && refAgent ? fetchSpotlightWinsFrom(refAgent, topic) : ''
-    },
-    [spotlightRefReady, settings?.providerModelsSpotlightRef]
-  )
+  const { includeWins, setIncludeWins, spotlightRefReady, fetchSpotlightWins } = useSpotlightWins(settings)
 
   // "Email recap": a paste-ready follow-up email built from the meeting. Drafted by the BASE Métis agent
   // in Dust (the default agent, the same one the Dust CLI uses) — providerOverride 'dust' with NO
@@ -947,7 +915,7 @@ export function App(): JSX.Element {
   // all → the active provider drafts it; the email no longer HARD-requires Dust. Spotlight Ref is used
   // ONLY as the source of the success stories, fetched separately and woven in when the wins toggle is on.
   const generateFollowup = useCallback(async () => {
-    const recapText = (pastMeeting ? pastMeeting.recap : ask.answer?.text) ?? ''
+    const recapText = (pastMeeting ? pastMeeting.recap : recap.answer?.text) ?? ''
     if (!recapText.trim()) return
     const title = pastMeeting?.title
     let winsBlock = ''
@@ -966,7 +934,7 @@ export function App(): JSX.Element {
     })
   }, [
     pastMeeting,
-    ask.answer,
+    recap.answer,
     followup.run,
     includeWins,
     spotlightRefReady,
@@ -995,6 +963,7 @@ export function App(): JSX.Element {
     void listen.setLanguage(settings?.asrLanguage ?? 'auto')
   }, [listen.listening, listen.setLanguage, settings?.asrLanguage])
 
+  const startListenRef = useRef<StartMeeting>(() => undefined)
   const startListen = useCallback(
     (rescueExisting = true, acceptedCloudConsent?: CloudSpeechConsentAcknowledgement, afterStart?: () => void) => {
       // PLAN.md P2.2b #2: Listen is Operator-gated, checked synchronously against the synced `settings` (no IPC
@@ -1005,24 +974,28 @@ export function App(): JSX.Element {
         setOperatorGateNotice(refusal)
         return
       }
-      const source = settings?.audioSource ?? 'both'
-      if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
+      const meeting = rightsStart.forMeeting(settings)
+      if (!cloudConsentFlow.authorizeSettingsStart(meeting, rescueExisting, acceptedCloudConsent, afterStart)) return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
-        // Starting now would abort the drain and drop its tail. One rule for every caller: join the drain, save the
-        // meeting being left with its drained lines (unless a reset or quit hand-off already saves it), start once.
+        // Never abort the drain. One rule for every caller: wait for it, then start once.
+        const again = (): void => startListenRef.current(true, acceptedCloudConsent, afterStart)
         if (newMeetingWaitRef.current) return
-        newMeetingWaitRef.current = true
-        const saves = drainAction(meetingSessionRef.current) !== 'none' // a reset or quit hand-off saves from its own callback
-        advanceMeetingSession(meetingSessionRef, 'hand-off')
+        if (askBeforeDroppingSpeech(navigationGuard, listen.stopWaiting(), meetingStartRef, again)) return
         const owner = meetingStartRef.current
-        const retiring = retiringMeeting(owner, liveRecapTargetRef.current, listen.lines, listen.getLines)
-        const snapshot = ask.cancel()
-        listen.stop(() => {
+        const next = (start: () => void) => (): void => {
+          if (!newMeetingWaitRef.current) return // a Quit or a Log out ended the wait
           newMeetingWaitRef.current = false
           advanceMeetingSession(meetingSessionRef, 'drained') // settled: the start below must not wait again
-          if (saves) void persistLiveMeetingOnExitRef.current?.(snapshot, undefined, retiring)
-          if (owner === meetingStartRef.current) startListen(false, acceptedCloudConsent, afterStart)
-        })
+          if (owner === meetingStartRef.current) start()
+        }
+        // While the page owns the drain, maybeFireRecap saves that meeting and asks for its summary, then runs this.
+        if (drainAction(meetingSessionRef.current) !== 'none') newMeetingWaitRef.current = next(again)
+        else {
+          newMeetingWaitRef.current = true
+          cancelForExit()
+          listen.stop(next(() => startListen(false, acceptedCloudConsent, afterStart)))
+        }
+        listen.endStopWait() // a model that has not loaded is not waited for once a new meeting is asked for
         return
       }
       advanceMeetingSession(meetingSessionRef, 'start')
@@ -1033,7 +1006,7 @@ export function App(): JSX.Element {
       if (typeof meetingSaveRetry !== 'undefined') meetingSaveRetry?.leaveMeeting()
       // Rescue a previous session's unsaved transcript before listen.clear() wipes it (idempotent via savedRef).
       if (rescueExisting && !listen.listening && listen.lines.length) {
-        beginOwnedMeetingExit(ask.cancel, (snapshot) => {
+        beginOwnedMeetingExit(cancelForExit, (snapshot) => {
           void persistLiveMeetingOnExitRef.current?.(snapshot)
         })
       }
@@ -1047,22 +1020,18 @@ export function App(): JSX.Element {
       meetingPauseRef.current = freshMeetingPauseClock()
       savedRef.current = ''
       setSavedPath(null)
-      savingPromiseRef.current = null // this meeting hasn't autosaved yet — don't let a PRIOR meeting's
-      // already-settled save promise be read as if it belonged to this one (see its own declaration comment).
+      savingPromiseRef.current = null // a PRIOR meeting's settled save is never read as this one's
       setSaveError(null)
       setSaveAttempts(0)
       setSaveGaveUp(false)
       listen.clear()
       refreshEntityNames() // names renamed in the brain since the last save reach this session's ASR casing
       suggest.clear()
-      followup.clear() // a new meeting is about to be viewed — a stale draft from whatever was reviewed
-      // before must never carry over and render/send as this meeting's follow-up (see followup's own
-      // declaration comment above).
+      recap.clear()
+      followup.clear() // a draft for the meeting reviewed before must never be shown or sent as this one's
       coaching.clear() // same reasoning — a prior cold call's coaching notes must never bleed into this one
       booking.clear()
-      // A new meeting is the natural conversation boundary (main resets the Dust conversation on
-      // listening:on for the same reason) — ad-hoc Q&A from before the meeting must not ride into
-      // mid-meeting asks/fact-checks via these refs.
+      // A new meeting is a new conversation (main resets Dust's too): earlier questions must not ride into it.
       memory.newThread()
       copilotHistoryRef.current = []
       pendingUserRef.current = null
@@ -1072,7 +1041,7 @@ export function App(): JSX.Element {
       {
         const engine = resolveListenEngine(settings)
         void listen.start(
-          source,
+          rightsStart.spend(meeting?.audioSource ?? 'both'),
           settings?.asrQuality ?? 'best',
           engine,
           settings?.asrLanguage ?? 'auto',
@@ -1089,7 +1058,8 @@ export function App(): JSX.Element {
       listen.start,
       listen.getLines,
       listen.stop,
-      ask.cancel,
+      cancelForExit,
+      recap.clear,
       refreshEntityNames,
       suggest.clear,
       retireSpeculativeMeeting,
@@ -1115,51 +1085,41 @@ export function App(): JSX.Element {
       settings?.operatorEntitlementsAt
     ]
   )
+  startListenRef.current = startListen
 
   // Recap fires after the drain. A worker crash is that Stop. Coaching is a second ask.
-  const liveTitle = (): string => defaultMeetingTitle(listen.lines, meetingRunMode())
+  // A quoted first line is a display excerpt, never a calendar subject: it must not choose the mode.
+  const liveTitle = (): string => ''
   const cloudCoachOn = afterMeetingCoachEnabled(settings)
   const generateColdCallCoaching = useCallback(() => {
     if (!coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle()))) return undefined
     const tx = listen.text()
     if (!tx.trim()) return undefined
-    const dustReady = isDustReady(
-      settings?.hasKeys ?? {},
-      settings?.dustWorkspaceId ?? '',
-      settings?.providerModels ?? {}
-    )
-    coaching.run({ ...coldCallCoachingAsk(tx), ...(dustReady ? { providerOverride: 'dust' as const } : {}) })
-  }, [
-    listen.lines,
-    listen.text,
-    coaching.run,
-    meetingRunMode,
-    settings?.hasKeys,
-    settings?.dustWorkspaceId,
-    settings?.providerModels
-  ])
+    // No provider override: routing picks the cheapest model that is ready.
+    coaching.run(coldCallCoachingAsk(tx))
+  }, [listen.lines, listen.text, coaching.run, meetingRunMode])
 
   const maybeFireRecap = useCallback(() => {
     if (listen.listening) return
     if (listen.crashed && meetingSessionRef.current.phase === 'live') {
       advanceMeetingSession(meetingSessionRef, 'stop')
+      lastQuestion.pin()
       setView('review')
       setCollapsed(false)
     }
-    const action = drainAction(meetingSessionRef.current) // 'save': Review was left mid-drain, no recap
+    const action = drainAction(meetingSessionRef.current) // Review left mid-drain still gets its summary
     advanceMeetingSession(meetingSessionRef, 'drained')
+    // A New meeting or Resume that waited for this drain starts after what follows.
+    if (typeof newMeetingWaitRef.current === 'function') void Promise.resolve().then(newMeetingWaitRef.current)
     if (action === 'none') return
     const tx = listen.text()
-    if (action === 'save') {
-      if (tx.trim()) void saveLiveMeetingNowRef.current?.(listen.getLines(), meetingStartRef.current, '')
-      return
-    }
     if (!tx.trim()) {
       setRecapSkipped(false)
+      if (meetingNotes.hasOwnWords(meetingStartRef.current))
+        void saveLiveMeetingNowRef.current?.([], meetingStartRef.current, '')
       return
     }
-    // Transcription needs no AI provider but the recap does: with none, skip it and let Review show a neutral
-    // "connect a provider" affordance (recapUnavailable). Local-summary readiness and the safety net count too.
+    // With no AI provider (on-device summary and safety net count) Review says to connect one (recapUnavailable).
     const canSummarize = !!settings?.providerReady || !!settings?.localSummaryReady || !!settings?.localFallbackReady
     const spans = writeupSpansRef.current
     const markSaved = (path: string | null): void => {
@@ -1167,7 +1127,7 @@ export function App(): JSX.Element {
     }
     if (!canSummarize) {
       setRecapSkipped(true)
-      ask.clear()
+      recap.clear()
       // No recap: save now through the live saver so a keyless Done keeps the meeting. Idempotent via
       // savedRef; the leave-path saver cannot delete what Disregard throws away.
       void saveLiveMeetingNowRef.current?.(listen.getLines(), meetingStartRef.current, '')?.then(markSaved)
@@ -1177,24 +1137,22 @@ export function App(): JSX.Element {
     // The same live saver pins savedPath; the later recap write updates that file.
     void saveLiveMeetingNowRef.current?.(listen.getLines(), meetingStartRef.current, '')?.then(markSaved)
     setRecapSkipped(false)
-    // Prefer mode:'summary' (base tier, local-eligible) when Métis Local should win; 'recap' is think tier, out of
-    // local scope. Import already picks summary when local.
+    // Prefer mode:'summary' (local-eligible) when Métis Local should win; 'recap' is think tier. Import does the same.
     const preferLocalSummary =
       !!settings?.localSummaryReady || (!settings?.providerReady && !!settings?.localFallbackReady)
-    // Cascade into Dust whenever it's configured — UNLESS local summary is the intended path
-    // (mirrors Summarize quick action). Dust override used to silently beat Local on every stop.
+    // Cascade into Dust whenever it's configured, unless local summary is the intended path (as Summarize does).
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',
       settings?.providerModels ?? {}
     )
     setRecapSaveError(null)
-    const runId = ask.run({
+    const runId = recap.run({
       mode: preferLocalSummary ? 'summary' : 'recap',
       transcript: tx,
-      recapMode: savedRecapMode(meetingRunMode(), defaultMeetingTitle(listen.lines, meetingRunMode())),
+      recapMode: savedRecapMode(meetingRunMode()),
       // Inert server-side for mode:'recap'/'summary' (the transcript alone builds the request) — but keeps
-      // retryAnswer's replay-gate (ask.answer?.prompt) truthy so "Retry summary" works after a failure,
+      // retryLiveRecap's replay-gate (recap.answer?.prompt) truthy so "Retry summary" works after a failure,
       // same reasoning as the Summarize quick action above.
       prompt: 'Summarize this meeting.',
       ...(dustReady && !preferLocalSummary ? { providerOverride: 'dust' as const } : {})
@@ -1203,19 +1161,19 @@ export function App(): JSX.Element {
       ownerId: String(meetingStartRef.current),
       runId,
       file: null,
-      // A fresh meeting never inherits whatever ordinary answer happened to be visible before Stop.
+      // A fresh meeting never inherits an earlier summary.
       priorText: ''
     }
-    if (cloudCoachOn && coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle())))
-      generateColdCallCoaching()
+    const coldCall = coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle()))
+    if (action === 'recap' && cloudCoachOn && coldCall) generateColdCallCoaching() // only that page shows it
   }, [
     listen.listening,
     listen.crashed,
     listen.text,
     listen.lines,
     listen.getLines,
-    ask.run,
-    ask.clear,
+    recap.run,
+    recap.clear,
     settings?.providerReady,
     settings?.localSummaryReady,
     settings?.localFallbackReady,
@@ -1227,70 +1185,66 @@ export function App(): JSX.Element {
     meetingRunMode
   ])
 
-  // listen.listening flips true -> false exactly once (the moment the post-stop drain settles), so this
-  // effect is what actually fires a recap armed by endReview below.
+  // listen.listening turns false once, when the drain settles: this effect fires the recap endReview armed.
   useEffect(() => {
     maybeFireRecap()
   }, [maybeFireRecap])
 
+  const startWatchdog = useStartWatchdog(
+    listen,
+    !!(operatorGateNotice || listen.error || cloudConsentFlow.request || navigationGuardRequest),
+    setOperatorGateNotice
+  )
   const endReview = useCallback(() => {
     if (!canStop(meetingSessionRef.current)) return
+    startWatchdog.disarm() // on every Stop: there is no Start left to report on
     advanceMeetingSession(meetingSessionRef, 'stop')
-    // MQA-285: recap/write must not block the Stop click. Warm the on-device sidecar in the background
-    // with the transcript we have now so drain + recap do not pay a cold model load. listen.stop() is
-    // itself a sync kickoff (drain is async); never await it here.
-    // M2-0430: warm the SUMMARY slot with the recap's own prefix (the meeting from its start), so the
-    // recap after the drain reuses it; 80,000 chars is the local summary transcript cap.
+    // MQA-285: nothing here blocks the Stop click; listen.stop() only starts the drain. M2-0430: the on-device
+    // SUMMARY slot is warmed with the recap's own prefix (80,000 chars is its transcript cap).
+    lastQuestion.pin() // a question still being answered follows the person to the review page
     writeupSpansRef.current.stop()
+    meetingPauseRef.current = { ...meetingPauseRef.current, endedAt: Date.now() }
     void window.toto.localPrewarm(listen.text().trim().slice(0, 80_000) || 'warm', 'summary')
     listen.stop()
     setView('review')
     setCollapsed(false)
     maybeFireRecap() // covers the rare case where listen.listening is already false (no drain pending)
-  }, [listen.stop, listen.text, maybeFireRecap])
+  }, [listen.stop, listen.text, maybeFireRecap, lastQuestion.pin, startWatchdog])
 
-  const handleConsentObjection = useCallback(() => {
-    if (!listen.listening || objectionStopFiredRef.current) return
-    objectionStopFiredRef.current = true
+  const stoppingForObjection = useCallback(() => {
     ask.cancel()
     suggest.clear()
     advanceMeetingSession(meetingSessionRef, 'hand-off')
+    meetingPauseRef.current = { ...meetingPauseRef.current, endedAt: Date.now() } // "Keep" saves this length
     // Require a fresh consent process before any future recording session may start.
     const managedConsent = latestSettingsRef.current?.managedKeys?.includes('recordingConsent')
     void patch({
       lastConsentReminderAt: 0,
       ...(managedConsent ? {} : { recordingConsent: false })
     })
-    const finalizeStopped = (): void => {
+  }, [ask.cancel, suggest.clear, patch])
+  const { stopForObjection, objectionChoice } = useConsentObjection({
+    listening: listen.listening,
+    lines: listen.lines,
+    stopListening: listen.stop,
+    meetingStartRef,
+    discardedRef: discardedMeetingRef,
+    firedRef: objectionStopFiredRef,
+    stopped: consentObjectionStopped,
+    setStopped: setConsentObjectionStopped,
+    onStopping: () => (startWatchdog.disarm(), setCollapsed(false), stoppingForObjection()),
+    onStopped: useCallback(() => {
       advanceMeetingSession(meetingSessionRef, 'drained')
-      if (meetingStartRef.current > 0) void window.toto.discardDraftTranscript?.(meetingStartRef.current).catch(() => undefined)
-      setView('answer'); setCollapsed(false); setConsentObjectionStopped(true)
-      void window.toto.notifyConsentRecordingStopped?.()
+      setView('answer')
+      setCollapsed(false)
+    }, [setView]),
+    onKeep: () => {
+      lastQuestion.pin() // nothing runs here: this drops the question of an earlier Stop
+      setView('review')
+      advanceMeetingSession(meetingSessionRef, 'keep') // from here on an ordinary stopped meeting
+      maybeFireRecap() // saved and summarised the way Stop does it
     }
-    listen.stop(finalizeStopped)
-  }, [listen.listening, listen.stop, ask.cancel, suggest.clear, patch, setView])
-
-  useEffect(() => {
-    return window.toto.onConsentObjection?.(() => {
-      handleConsentObjection()
-    })
-  }, [handleConsentObjection])
-
-  useEffect(() => {
-    if (!listen.listening || objectionStopFiredRef.current || listen.lines.length === 0) return
-    const tail = listen.lines.slice(-4)
-    for (const line of tail) {
-      if (detectConsentObjection(line.text).objected) {
-        handleConsentObjection()
-        return
-      }
-    }
-  }, [listen.listening, listen.lines, handleConsentObjection])
-  const startWatchdog = useStartWatchdog(
-    listen.listening,
-    !!(operatorGateNotice || listen.error || cloudConsentFlow.request || navigationGuardRequest),
-    setOperatorGateNotice
-  )
+  })
   // A start that began elsewhere clears the stale rights notice.
   useEffect(() => {
     if (listen.listening) setOperatorGateNotice((n) => (isListenRightsNotice(n) ? null : n))
@@ -1298,7 +1252,10 @@ export function App(): JSX.Element {
   const toggleListen = useCallback(
     () =>
       runListenToggle(
-        { listening: listen.listening, stopInProgress: stopInProgress(meetingSessionRef.current) },
+        {
+          listening: listen.listening && !listen.stopWaiting(),
+          stopInProgress: stopInProgress(meetingSessionRef.current)
+        },
         {
           startListen: (onStarted) =>
             guardReviewNav(() => {
@@ -1308,7 +1265,7 @@ export function App(): JSX.Element {
           endReview,
           notify: rightsStart.refuseTo('listen'),
           watchdog: startWatchdog,
-          preflight: () => defaultListenPreflight(settings?.audioSource)
+          preflight: () => defaultListenPreflight(rightsStart.sourceFor(settings?.audioSource))
         }
       ),
     [listen.listening, endReview, startListen, guardReviewNav, startWatchdog, settings?.audioSource]
@@ -1321,7 +1278,8 @@ export function App(): JSX.Element {
       started: number,
       recapText: string,
       maxAttempts = MAX_SAVE_RETRIES,
-      recapStatus?: RecapStatus
+      recapStatus?: RecapStatus,
+      clock = meetingStartRef.current === started ? meetingPauseRef.current : null
     ): Promise<string | null> => {
       const id = String(started)
       if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return null
@@ -1333,7 +1291,7 @@ export function App(): JSX.Element {
         mode: meetingRunMode(),
         modesUsed: modesUsedFor(started),
         startedAt: started,
-        durationMs: storedMeetingDurationMs(started, lines, Date.now()),
+        durationMs: savedLengthMs(clock, started, lines, Date.now()),
         lines,
         recap: recapText,
         ...(recapStatus ? { recapStatus } : {})
@@ -1344,11 +1302,10 @@ export function App(): JSX.Element {
         const r = await window.toto.saveTranscript(payload)
         return r.path
       } catch (e) {
+        // Said at once, not after the last retry: the backoff takes half a minute and the person can leave.
+        if (meetingStartRef.current === started) setSaveError(saveFailureReason(e))
         if (attempt >= maxAttempts) {
           claimedSavesRef.current.delete(id)
-          if (meetingStartRef.current === started) {
-            setSaveError(saveFailureReason(e)) // same banner as the auto-save ladder — same plain words
-          }
           return null
         }
         const outcome = await retrySave(payload, {
@@ -1371,12 +1328,9 @@ export function App(): JSX.Element {
     [meetingRunMode, modesUsedFor, meetingSaveRetry]
   )
 
-  // Same durable save, but for a meeting that is still ON SCREEN in Review rather than being left behind,
-  // so it publishes the outcome through the two handles discardMeeting reads (savingPromiseRef, then
-  // savedPath/savedRef). Fire-and-forgetting a live save through saveMeetingNow leaves both null, and
-  // "Disregard" then finds no path, skips main's confirm and its delete entirely, and silently KEEPS the
-  // meeting — which is already queued for brain ingest (and wiki publishing) by the save that just landed.
-  // saveMeetingNow itself must stay silent for the exit paths it also serves, hence a variant here.
+  // Same durable save, but for a meeting still on screen in Review: it publishes the outcome through what
+  // discardMeeting reads (savingPromiseRef, then savedPath/savedRef). Without them "Disregard" finds no path,
+  // skips main's confirm and delete, and silently keeps a meeting already queued for brain ingest.
   const saveLiveMeetingNow = useCallback(
     (lines: TranscriptLine[], started: number, recapText: string): Promise<string | null> => {
       const p = saveMeetingNow(lines, started, recapText).then((path) => {
@@ -1406,12 +1360,14 @@ export function App(): JSX.Element {
       const started = retiring?.started ?? meetingStartRef.current
       const ownerId = String(started)
       if (discardPendingOwnerRef.current === ownerId) return
+      // Read now: a start queued behind the same drain replaces the clock before the save is built.
+      const clock = meetingStartRef.current === started ? meetingPauseRef.current : null
       const preserveDraft = async (): Promise<void> => {
         if (started > 0) await window.toto.preserveDraftTranscript(started).catch(() => ({ ok: false }))
       }
       if (discardedMeetingRef.current === ownerId) return
       const lines = retiring ? retiring.readLines() : [...listen.getLines()]
-      if (!lines.length) {
+      if (!lines.length && !meetingNotes.hasOwnWords(started)) {
         const pendingPath = savingPromiseRef.current ? await savingPromiseRef.current : null
         if (!pendingPath) await preserveDraft()
         return
@@ -1430,7 +1386,7 @@ export function App(): JSX.Element {
           markPersisted: () => {
             if (actionKey) liveRecapWritesRef.current.add(actionKey)
           },
-          create: (text, recapStatus) => saveMeetingNow(lines, started, text, maxAttempts, recapStatus),
+          create: (text, recapStatus) => saveMeetingNow(lines, started, text, maxAttempts, recapStatus, clock),
           update: (path, text, recapStatus) => window.toto.recallUpdateRecap(path, text, recapStatus),
           coordinator: recapWriteCoordinatorRef.current
         })
@@ -1478,9 +1434,9 @@ export function App(): JSX.Element {
   )
   persistLiveMeetingOnExitRef.current = persistAndRetireLiveMeeting
   const liveError = useRevokedMeetingSave(
-    listen,
+    { ...listen, auth: auth.status },
     { meetingStartRef, discardedMeetingRef, discardPendingOwnerRef, claimedSavesRef, savedRef },
-    () => persistAndRetireLiveMeeting(ask.cancel(), 0)
+    { persist: () => persistAndRetireLiveMeeting(cancelForExit(), 0), retire: () => reset(), save: saveMeetingNow }
   )
 
   // "New meeting" from the bar: preflight the rights, save the meeting being left, start fresh, toast to confirm.
@@ -1488,64 +1444,82 @@ export function App(): JSX.Element {
     () =>
       rightsStart.start('new-meeting', settings?.audioSource, () => {
         if (!(listen.listening && stopInProgress(meetingSessionRef.current))) {
-          beginOwnedMeetingExit(ask.cancel, (snapshot) => {
+          beginOwnedMeetingExit(cancelForExit, (snapshot) => {
             void persistAndRetireLiveMeeting(snapshot)
           })
         }
-        startListen(false)
-        setNewMeetingToast(true)
+        startListen(false, undefined, () => setNewMeetingToast(true)) // the toast waits for the real start
       }),
-    [ask.cancel, persistAndRetireLiveMeeting, startListen, listen.listening, settings?.audioSource]
+    [cancelForExit, persistAndRetireLiveMeeting, startListen, listen.listening, settings?.audioSource]
   )
 
   // Quit / Log out / quit-flush: stop a running capture, wait for its drain (capped), then one best-effort save.
   const flushLiveMeeting = useCallback(async (): Promise<void> => {
+    newMeetingWaitRef.current = false // a meeting asked for during a drain must not start now
     if (meetingStartRef.current <= 0) return
     const retiring = retiringMeeting(meetingStartRef.current, liveRecapTargetRef.current, listen.lines, listen.getLines)
     if (listen.listening) {
       advanceMeetingSession(meetingSessionRef, 'hand-off')
       await drainWithCap(listen.stop, QUIT_DRAIN_CAP_MS)
     }
-    await persistAndRetireLiveMeeting(ask.cancel(), 0, retiring)
-  }, [ask.cancel, persistAndRetireLiveMeeting, listen.listening, listen.lines, listen.getLines, listen.stop])
+    await persistAndRetireLiveMeeting(cancelForExit(), 0, retiring)
+  }, [cancelForExit, persistAndRetireLiveMeeting, listen.listening, listen.lines, listen.getLines, listen.stop])
 
   const quitApp = useCallback(async (): Promise<void> => {
+    if (!(await okToLeave(navigationGuard))) return
     await flushLiveMeeting()
     await window.toto.quit()
   }, [flushLiveMeeting])
 
   const logOut = useCallback(async (): Promise<void> => {
+    if (!(await okToLeave(navigationGuard))) return
     await flushLiveMeeting()
-    // auth.signOut() — not window.toto.signOut() directly — is the only sign-out path that also
-    // refresh()es auth.status afterward, so the SignInWall gate flips the instant this resolves instead of
-    // leaving the renderer stale-signed-in until the next 5-minute poll or a window focus/blur (see
-    // useAuth's own signOut for why; calling the bare IPC method here bypassed that refresh entirely).
+    // auth.signOut(), not window.toto.signOut(): only it refreshes auth.status, which flips the SignInWall gate.
     await auth.signOut()
   }, [flushLiveMeeting, auth.signOut])
 
-  const retryLiveRecap = useCallback(() => {
-    const p = ask.answer?.prompt
-    if (!p) return
-    const priorText = ask.answer?.text ?? ''
-    const runId = ask.retry()
-    if (!runId) return
-    liveRecapTargetRef.current = {
-      ownerId: String(meetingStartRef.current),
-      runId,
-      file: savedPath,
-      priorText
-    }
-    setRecapSaveError(null)
-  }, [ask.answer, ask.retry, savedPath])
+  const retryLiveRecap = useCallback(
+    (better?: TranscriptLine[]) => {
+      const p = recap.answer?.prompt
+      if (!p) return
+      const priorText = recap.answer?.text ?? ''
+      const runId = recap.retry(better && transcriptToText(better))
+      if (!runId) return
+      liveRecapTargetRef.current = {
+        ownerId: String(meetingStartRef.current),
+        runId,
+        file: savedPath,
+        priorText
+      }
+      setRecapSaveError(null)
+    },
+    [recap.answer, recap.retry, savedPath]
+  )
 
   const reset = useCallback(() => {
     setDemoDismissed(true)
     if (typeof meetingSaveRetry !== 'undefined') meetingSaveRetry?.leaveMeeting()
     const wasListening = listen.listening
-    const recapSnapshot = ask.cancel()
+    startWatchdog.disarm() // a new chat during a Start leaves nothing to report either
     suggest.cancel()
     const owner = meetingStartRef.current
     const ownerKey = String(owner)
+    const clearPage = (): void => {
+      ask.clear()
+      suggest.clear()
+      memory.newThread()
+      copilotHistoryRef.current = []
+      pendingUserRef.current = null
+      void window.toto.resetAskContext().catch(() => {})
+      setInput('')
+      setCaptureError(null)
+      setPastMeeting(null) // a hotkey reset from a past-meeting Review must not poison the next live recap
+      setView('answer')
+      setCollapsed(false)
+    }
+    // Stop is still draining: only leave, as Escape does. Whoever owns the drain saves the meeting.
+    if (wasListening && stopInProgress(meetingSessionRef.current) && discardedMeetingRef.current !== ownerKey)
+      return ask.cancel(), clearPage()
     const unsavedOutsideReview =
       !wasListening &&
       view !== 'review' &&
@@ -1554,42 +1528,42 @@ export function App(): JSX.Element {
       discardedMeetingRef.current !== ownerKey
     const persistsOnExit =
       discardedMeetingRef.current !== ownerKey &&
-      (wasListening || (view === 'review' && listen.lines.length > 0) || unsavedOutsideReview)
+      (wasListening ||
+        (view === 'review' && listen.lines.length > 0) ||
+        unsavedOutsideReview ||
+        !!recap.answer?.streaming)
+    const recapSnapshot = cancelForExit(persistsOnExit ? 'keep' : undefined) // nothing else would write or stop it
     const retiring = retiringMeeting(owner, liveRecapTargetRef.current, listen.lines, listen.getLines)
     if (persistsOnExit && !wasListening) void persistAndRetireLiveMeeting(recapSnapshot)
     liveRecapTargetRef.current = null
-    // Held unsaved lines keep this id so quit and the next Listen claim one save. Every other
-    // reset invalidates the meeting so a late save cannot publish onto the next lock.
-    if (!unsavedOutsideReview) meetingStartRef.current = nextMeetingStart(meetingStartRef.current)
+    // Held unsaved lines keep this id so quit and the next Listen claim one save, and a running meeting keeps it so
+    // its drafts and its save stay its own. Every other reset invalidates the meeting against late saves.
+    if (!unsavedOutsideReview && !wasListening) meetingStartRef.current = nextMeetingStart(meetingStartRef.current)
     const resetOwner = meetingStartRef.current
     if (wasListening) {
+      const drop = discardedMeetingRef.current === ownerKey && 'discard' // thrown away: nobody waits for its words
       listen.stop(() => {
         if (persistsOnExit) void persistLiveMeetingOnExitRef.current?.(recapSnapshot, undefined, retiring)
         // Clear only the transcript this reset retired, never a meeting that began while it drained.
         if (meetingStartRef.current === resetOwner) listen.clear()
-      })
+      }, drop)
     }
     retireSpeculativeMeeting()
-    meetingPauseRef.current = freshMeetingPauseClock()
+    meetingPauseRef.current = wasListening
+      ? { ...meetingPauseRef.current, endedAt: Date.now() }
+      : freshMeetingPauseClock()
     advanceMeetingSession(meetingSessionRef, 'hand-off') // abandons a recap armed on the drain, masks the drain
     setRecapSkipped(false)
-    ask.clear()
-    suggest.clear()
+    recap.clear()
     followup.clear()
     if (!wasListening && !unsavedOutsideReview) listen.clear()
-    memory.newThread()
-    copilotHistoryRef.current = []
-    pendingUserRef.current = null
-    void window.toto.resetAskContext().catch(() => {})
-    setInput('')
-    setCaptureError(null)
-    setPastMeeting(null) // a hotkey reset from a past-meeting Review must not poison the next live recap
-    setView('answer')
-    setCollapsed(false)
+    clearPage()
   }, [
     listen.listening,
-    ask.cancel,
+    cancelForExit,
     ask.clear,
+    recap.answer?.streaming,
+    recap.clear,
     suggest.cancel,
     suggest.clear,
     retireSpeculativeMeeting,
@@ -1603,10 +1577,8 @@ export function App(): JSX.Element {
     meetingSaveRetry
   ])
 
-  // Summary "Disregard": throw this meeting away instead of keeping it. By the time the post-meeting
-  // Review shows, the transcript has usually auto-saved to the meetings folder, so discard = delete that
-  // file (main pops its own native confirm) then leave. A session that never saved (no savedPath) has
-  // nothing on disk — just leave. Either way, mark this meeting handled so no exit-path re-persists it.
+  // Summary "Disregard": the transcript has usually auto-saved by now, so discard deletes that file (main asks first)
+  // and leaves; a never-saved session just leaves. Marked handled, so no exit path saves it again.
   const discardMeeting = useCallback(async (): Promise<void> => {
     const started = meetingStartRef.current
     const ownerId = String(started)
@@ -1628,9 +1600,8 @@ export function App(): JSX.Element {
     const setDiscardError = (message: string | null): void => {
       if (String(meetingStartRef.current) === ownerId) setSaveError(message)
     }
-    // An autosave triggered by the recap settling (the effect above) can still be in flight here — there's
-    // no "saving" indicator on screen, so a click landing in that window used to read savedPath as still
-    // null, skip the delete branch entirely, and let the save land moments later anyway. Await it so the
+    // An autosave triggered by the recap settling (the effect above) can still be in flight here, with nothing on
+    // screen to say so: reading savedPath now would skip the delete and let that save land anyway. Await it, so the
     // decision below always reads the FINAL outcome instead of a stale null.
     try {
       const inFlightPath = savingPromiseRef.current ? await savingPromiseRef.current : null
@@ -1674,9 +1645,8 @@ export function App(): JSX.Element {
     }
   }, [savedPath, listen.lines, mode, reset, meetingSaveRetry])
 
-  // The live transcript lives in Copilot. A screen answer can replace that view during a meeting, so
-  // the first Transcript click must return to Copilot and show it; a pressed-looking button with an
-  // invisible transcript would be a no-op. Subsequent clicks in Copilot toggle the session-only view.
+  // The live transcript lives in Copilot, and a screen answer can replace that view: the first Transcript click
+  // returns there and shows it. Later clicks in Copilot toggle the session-only view.
   const toggleTranscript = useCallback(() => {
     if (view !== 'copilot' || collapsed) {
       setTranscriptShown(true)
@@ -1701,13 +1671,9 @@ export function App(): JSX.Element {
     void patch({ thinkingMode: settings?.thinkingMode === 'always' ? 'auto' : 'always' })
   }, [patch, settings?.thinkingMode])
 
-  // recapGen.run()'s own state update lands via React's startTransition (state.ts run()), so for one
-  // render it's possible for recapGenTarget to already point at a NEW file while recapGen.answer still
-  // holds a PREVIOUS, already-settled result (e.g. the last retroactive generation). This ref is the
-  // generation TOKEN: set synchronously (no transition) the instant a new run starts, so anything that
-  // needs to know "does this belong to the CURRENT generation, or a stale/superseded one" — the
-  // persist-on-settle effect, reviewBody's render — can compare against it instead of trusting whatever
-  // recapGen.answer happens to hold on a given render.
+  // recapGen.run() updates state in a transition (state.ts), so for one render recapGenTarget can name a new file while
+  // recapGen.answer still holds a settled earlier result. This ref is the generation token, set at once when a run
+  // starts: the persist-on-settle effect and reviewBody compare against it instead of trusting recapGen.answer.
   const recapGenRunIdRef = useRef('')
   // Latest-ref mirror of recapGen.answer (updated every render, like autosaveLinesRef above) — lets
   // generateSavedRecap read the CURRENT text synchronously without needing recapGen.answer in its own
@@ -1819,7 +1785,7 @@ export function App(): JSX.Element {
           // Functional update: read whichever past meeting is open NOW, not whatever was captured when
           // this effect started — the user may have opened a DIFFERENT one while the write was in flight,
           // and a stale closure here would paint THIS text onto THAT meeting instead.
-          setPastMeeting((prev) => (prev && prev.file === action.file ? withGeneratedRecap(prev, action) : prev))
+          setPastMeeting((prev) => withWrittenRecap(prev, action.file!, action))
           // Only release the target if a NEWER generation hasn't already taken it over — that one owns it
           // now and must not have it wiped out from under it by this older run settling late.
           if (recapGenRunIdRef.current === owningId) setRecapGenTarget(null)
@@ -1908,13 +1874,14 @@ export function App(): JSX.Element {
     [followup.clear, pastOpenGate]
   )
 
+  useOpenSourceRequests(guardReviewNav, openPastMeeting, minimized ? unminimize : undefined) // from Intelligence
   // Resume session: re-enter the meeting live; the prior recap seeds the copilot memory once the start lands, also after a drain.
   const resumePastMeeting = useCallback(() => {
-    if (newMeetingWaitRef.current) return // a start already waits for this drain and wins; the Review stays until it lands
+    if (newMeetingWaitRef.current || pastMeeting?.chat) return // a saved chat never records; a waiting start wins
     const pm = pastMeeting
     rightsStart.start('resume', settings?.audioSource, () => {
-      setPastMeeting(null) // only once the start is allowed: a refused start leaves the Review on screen
       startListen(true, undefined, () => {
+        setPastMeeting(null) // only once a meeting starts: a refused or cancelled start leaves the Review on screen
         copilotHistoryRef.current = [] // drop the prior session's memory before (maybe) seeding the recap
         if (pm?.recap?.trim()) {
           copilotHistoryRef.current = [
@@ -1951,6 +1918,7 @@ export function App(): JSX.Element {
     spotlightRef,
     openSettingsDefault,
     ask,
+    recap,
     suggest,
     onStop,
     rightEdgeReaderShown,
@@ -2115,7 +2083,7 @@ export function App(): JSX.Element {
       <BrainView
         onBack={() => setView(brainReturnViewRef.current)}
         onOpenMeeting={openPastMeeting}
-        onOpenSettings={() => openSettings('ai')}
+        onOpenSettings={(tab) => openSettings(tab ?? 'ai')}
         onDashboardOpen={minimizeForIntelligence}
       />
     ),
@@ -2142,18 +2110,21 @@ export function App(): JSX.Element {
     retryAnswer,
     goDeeper,
     captureAccel,
-    rightEdgePresentation, openSettings, liveRecapRunId: liveRecapTargetRef.current?.runId
+    rightEdgePresentation,
+    openSettings
   })
   const reviewBody = useMemo(() => {
-    // Live summary is this meeting's recap run; History shows the saved past-meeting recap.
+    // Live summary is this meeting's recap run; History shows a saved one, except while this meeting's is written.
     const pm = pastMeeting
-    const { generatingThisPm, recapGenDisplay, displayedRecapStatus, liveRecap } = resolveReviewRecap({
+    unsavedRef.current = !pm && !!saveError && !savedPath
+    const { generatingThisPm, recapGenDisplay, displayedRecapStatus, liveRecap, ownRecap } = resolveReviewRecap({
       pastMeeting: pm,
       recapGenTargetFile: recapGenTarget?.file,
       recapGenAnswer: recapGen.answer,
       recapGenRunId: recapGenRunIdRef.current,
       recapGenPrevText: recapGenPrevTextRef.current,
-      liveAnswer: ask.answer,
+      liveAnswer: recap.answer,
+      savedPath,
       liveRecapRunId: liveRecapTargetRef.current?.runId ?? '',
       transcriptEmpty: !listen.text().trim()
     })
@@ -2163,11 +2134,12 @@ export function App(): JSX.Element {
         recap={
           generatingThisPm
             ? recapGenDisplay
-            : pm
+            : pm && !ownRecap
               ? { id: 'past', text: pm.recap, streaming: false, error: null, prompt: '' }
               : liveRecap
         }
         recapStatus={displayedRecapStatus}
+        lastQuestion={pm ? null : lastQuestion.shown}
         lines={pm ? pm.lines : listen.lines}
         savedPath={pm ? pm.file : savedPath}
         saveError={pm ? null : saveError}
@@ -2175,7 +2147,7 @@ export function App(): JSX.Element {
         maxSaveAttempts={MAX_SAVE_RETRIES}
         saveGaveUp={pm ? false : saveGaveUp}
         startedAt={pm ? pm.startedAt : meetingStartRef.current}
-        durationMs={pm?.durationMs}
+        durationMs={pm ? pm.durationMs : stoppedLengthMs(meetingPauseRef.current, meetingStartRef.current)}
         showTranscript={settings?.showFullTranscriptInReview ?? false}
         meetingMeta={pm ? { title: pm.title, date: pm.date } : undefined}
         recovered={pm?.recovered === true}
@@ -2187,15 +2159,15 @@ export function App(): JSX.Element {
         onGenerateFollowup={generateFollowup}
         onGenerateRecap={
           pm && pm.lines.length > 0 // nothing to summarize without transcript lines: no button, not a silent no-op
-            ? () => {
-                if (requireProvider('summary')) generateSavedRecap(pm.file, pm.lines, pm.recap, pm.mode)
+            ? (better) => {
+                if (requireProvider('summary')) generateSavedRecap(pm.file, better ?? pm.lines, pm.recap, pm.mode)
               }
             : undefined
         }
         onRetryRecap={
           pm
-            ? () => {
-                if (requireProvider('summary')) generateSavedRecap(pm.file, pm.lines, pm.recap, pm.mode)
+            ? (better) => {
+                if (requireProvider('summary')) generateSavedRecap(pm.file, better ?? pm.lines, pm.recap, pm.mode)
               }
             : retryLiveRecap
         }
@@ -2211,7 +2183,7 @@ export function App(): JSX.Element {
         }}
         onSave={pm ? undefined : manualSave}
         onDiscard={pm ? undefined : discardMeeting}
-        onResume={pm ? resumePastMeeting : undefined}
+        onResume={pm && !pm.chat ? resumePastMeeting : undefined}
         onOpenPastMeeting={openPastMeeting}
         isPastMeeting={!!pm}
         navigationGuard={navigationGuard}
@@ -2228,7 +2200,7 @@ export function App(): JSX.Element {
             : undefined
         }
         onRecapSaved={
-          pm ? (recap) => setPastMeeting((prev) => (prev ? withEditedRecap(prev, recap) : prev)) : undefined
+          pm ? (recap, edited) => setPastMeeting((held) => held && withEditedRecap(held, recap, edited)) : undefined
         }
         onUpdateRecap={updateRecapManually}
         onDone={
@@ -2237,7 +2209,7 @@ export function App(): JSX.Element {
                 setPastMeeting(null)
                 setView('history')
               }
-            : reset
+            : () => guardReviewNav(reset)
         }
         coldCall={
           !pm && cloudCoachOn && coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle()))
@@ -2257,7 +2229,8 @@ export function App(): JSX.Element {
     pastMeeting,
     recapGenTarget,
     recapGen.answer,
-    ask.answer,
+    recap.answer,
+    lastQuestion.shown,
     listen.lines,
     savedPath,
     saveError,
@@ -2312,13 +2285,13 @@ export function App(): JSX.Element {
     if (!listen.listening) toggleListen()
   }, [dismissExternalPreBrief, listen.listening, toggleListen])
   const openExternalPreBriefCoach = useCallback(() => {
-    const company = externalPreBrief?.company?.trim() || ''
-    setExternalPreBrief(null)
+    const company = externalPreBrief?.company === UNKNOWN_COMPANY ? '' : externalPreBrief?.company?.trim() || ''
     if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
+      setExternalPreBrief(null)
       setView('brain')
       return
     }
-    openCoachEdgeTool('prep', company || undefined)
+    openCoachEdgeTool('prep', company || undefined, () => setExternalPreBrief(null))
   }, [externalPreBrief?.company, openCoachEdgeTool, setView, settings?.liveCoach, settings?.managedKeys])
 
   const gateView = renderAppGate({
@@ -2357,7 +2330,7 @@ export function App(): JSX.Element {
     view,
     suggestAnswer: suggest.answer,
     capturing,
-    askAnswer: ask.answer?.id && ask.answer.id === liveRecapTargetRef.current?.runId ? null : ask.answer,
+    askAnswer: ask.answer,
     captureError
   })
   const barBody =
@@ -2392,10 +2365,15 @@ export function App(): JSX.Element {
   // across the user's desktop. The dock receives its live notice through its own bounded, scrollable body.
   const showWideMeetingChrome = showListeningChrome && !rightEdgeDockVisible
   // The Reader's approval and error Details, and its header status (the attention tone while an action waits).
-  const readerDetailErrors = rightEdgeDetailErrors(ask.answer?.error, captureError, liveError, openMeetingError)
+  const readerDetailErrors = rightEdgeDetailErrors(
+    ask.answer?.error ?? (view === 'review' ? recap.answer?.error : undefined),
+    captureError,
+    liveError,
+    openMeetingError
+  )
   const readerTone = rightEdgeReaderTone({
     attention: !!commandState.proposalId,
-    thinking: !!(capturing || ask.answer?.streaming || suggest.answer?.streaming),
+    thinking: !!(capturing || ask.answer?.streaming || recap.answer?.streaming || suggest.answer?.streaming),
     listening: showListeningChrome,
     paused: listen.paused
   })
@@ -2435,7 +2413,12 @@ export function App(): JSX.Element {
           onOpenCoach={openExternalPreBriefCoach}
           onStartListen={startExternalPreBriefListen}
           stealth={hiddenFromScreenShare(settings?.contentProtection)}
-          overlayHidden={isExternalPreBriefOverlayHidden({ overlayPeeked: Boolean(overlayPeeked), overlayLayout, overlaySurfaceRevealed: Boolean(overlaySurfaceRevealed), overlaySpring })}
+          overlayHidden={isExternalPreBriefOverlayHidden({
+            overlayPeeked: Boolean(overlayPeeked),
+            overlayLayout,
+            overlaySurfaceRevealed: Boolean(overlaySurfaceRevealed),
+            overlaySpring
+          })}
         />
       }
       setRoot={setRoot}
@@ -2473,9 +2456,9 @@ export function App(): JSX.Element {
       listen={listen}
       consentReminderOpen={consentReminderOpen}
       setConsentReminderOpen={setConsentReminderOpen}
-      consentObjectionStopped={consentObjectionStopped}
+      consentObjectionStopped={objectionChoice ?? consentObjectionStopped}
       onDismissConsentObjectionStopped={() => setConsentObjectionStopped(false)}
-      onConsentObjectionStop={handleConsentObjection}
+      onConsentObjectionStop={stopForObjection}
       patch={patch}
       openSettings={openSettings}
       coach={coach}
@@ -2483,6 +2466,8 @@ export function App(): JSX.Element {
       showBarOrb={showBarOrb}
       ask={ask}
       suggest={suggest}
+      summaryWriting={!!recap.answer?.streaming}
+      summaryStoppable={view === 'review' && !pastMeeting && !!recap.answer?.streaming}
       unminimize={unminimize}
       overlayOrbStyle={overlayOrbStyle}
       overlayLayout={overlayLayout}

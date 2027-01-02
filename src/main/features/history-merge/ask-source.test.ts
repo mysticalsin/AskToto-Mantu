@@ -95,8 +95,8 @@ describe('asks from the conversation service', () => {
     const service: AskHistoryReader = {
       list: async () =>
         listed([
-          { id: older, updatedAt: 1, turnCount: 0 },
-          { id, updatedAt: 5, turnCount: 0 }
+          { id: older, updatedAt: 1, turnCount: 1 },
+          { id, updatedAt: 5, turnCount: 1 }
         ]),
       history: async () => page([], null)
     }
@@ -112,8 +112,8 @@ describe('asks from the conversation service', () => {
     const service: AskHistoryReader = {
       list: async () =>
         listed([
-          { id, updatedAt: 5, turnCount: 0 },
-          { id: older, updatedAt: 5, turnCount: 0 }
+          { id, updatedAt: 5, turnCount: 1 },
+          { id: older, updatedAt: 5, turnCount: 1 }
         ]),
       history: async () => page([], null)
     }
@@ -121,12 +121,17 @@ describe('asks from the conversation service', () => {
     expect(loaded?.asks.every((item) => item.attachments.length === 0)).toBe(true)
   })
 
-  it('keeps an empty conversation so it is not dropped', async () => {
+  it('does not copy a conversation without a turn, and gives it no waiting name', async () => {
+    noteAskAttachments('dock', [{ name: 'a.txt', bytes: 1 }])
     const service: AskHistoryReader = {
-      list: async () => listed([{ id, updatedAt: 1, turnCount: 0 }]),
-      history: async () => page([], null)
+      list: async () =>
+        listed([
+          { id: older, updatedAt: 1, turnCount: 1 },
+          { id, updatedAt: 5, turnCount: 0 }
+        ]),
+      history: async () => page([{ seq: 1, text: 'asked' }], null)
     }
-    const loaded = await asksFromConversationService(service)({ fingerprint: '', pending: false })
-    expect(loaded?.asks).toEqual([{ id, updatedAt: 1, turns: [], attachments: [] }])
+    const loaded = await asksFromConversationService(service)({ fingerprint: '', pending: true })
+    expect(loaded?.asks.map((ask) => [ask.id, ask.attachments.length])).toEqual([[older, 1]])
   })
 })

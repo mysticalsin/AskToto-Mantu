@@ -4,6 +4,7 @@ import type { RecallStatus } from './contracts/memory-partition'
 import { CallTypeSchema, RetentionSkipReasonSchema } from './call-type'
 import { lenientRecruiting } from './brain-recruiting'
 import { CallMetricsSchema, OpportunityBlockSchema } from './brain-opportunity'
+import { stanceTrailSchema } from './brain-stance'
 import type { DealDecision } from './brain-decision'
 
 export { BRAIN_EXTRACTION_PROMPT } from './brain-extraction-prompt'
@@ -454,7 +455,7 @@ export const CorrectionEntrySchema = z.discriminatedUnion('kind', [
     payload: CorrectionMergePayloadSchema,
     // Full pre-merge PersonEntity/AccountEntity/DealEntity for BOTH sides — validated against the
     // matching schema (by payload.kind) at unmerge time, never trusted blind from disk.
-    snapshot: z.object({ fromEntity: z.unknown(), intoEntity: z.unknown() }).optional()
+    snapshot: z.object({ fromEntity: z.unknown(), intoEntity: z.unknown(), undo: z.unknown().optional() }).optional()
   }),
   z.object({
     seq: z.number().int().nonnegative(),
@@ -500,12 +501,11 @@ export const PersonEntitySchema = z.object({
   role: z.string().nullable().default(null),
   account: z.string().nullable().default(null),
   role_provenance: provenantFieldSchema(z.string()).optional(),
-  // Provenance for `account` above — named "org" in the MI-1 plan (the person's organizational
-  // affiliation), kept as `org_provenance` so its meaning is clear without renaming the plain field.
   org_provenance: provenantFieldSchema(z.string()).optional(),
   meetings: z.array(MeetingRefSchema).default([]),
   quotes: z.array(z.object({ quote: z.string(), meeting: z.string() })).default([]),
-  stance_trail: z.array(z.object({ meeting: z.string(), kind: z.string(), statement: z.string() })).default([]),
+  stance_trail: stanceTrailSchema,
+  namesake: z.boolean().optional(), // shares the user's name, but spoke on the other side of a call
   commitments: z.array(LedgerCommitmentSchema).default([])
 })
 export type PersonEntity = z.infer<typeof PersonEntitySchema>
@@ -658,11 +658,9 @@ export const BrainIndexSchema = z.object({
   revision: z.number().int().nonnegative().default(0),
   /** A source edit/delete requires a clean derived-brain rebuild, not an incremental merge. */
   sourceRefreshRequested: z.boolean().default(false),
-  // Daily cap on BULK background rescans (Mantu Intelligence dashboard open + the periodic OneDrive
-  // reconciliation tick) — see ingest.ts's requestBackfill(). Deliberately does NOT gate a live meeting's
-  // own save-time enqueueIngest(): that is the user's own new meeting and must always index immediately;
-  // this only bounds how often the app goes looking for OLD/drifted work on its own. `dailyRunDate` is a
-  // plain 'YYYY-MM-DD' (local calendar day); a mismatch against today resets `dailyRunCount` to 0.
+  // Daily cap on BULK background rescans (dashboard open, periodic OneDrive tick): see ingest.ts's requestBackfill().
+  // It never gates a live meeting's own save-time enqueueIngest(). `dailyRunDate` is a plain local 'YYYY-MM-DD'; any
+  // other day than today resets `dailyRunCount` to 0.
   dailyRunDate: z.string().default(''),
   dailyRunCount: z.number().int().nonnegative().default(0)
 })
@@ -680,7 +678,7 @@ export interface AgendaMemoryAttendee {
 export interface AgendaMemoryRecord {
   id: string
   subject: string
-  /** UTC calendar date (YYYY-MM-DD). */
+  /** The day as the person's calendar shows it (YYYY-MM-DD). */
   date: string
   startIso: string
   endIso: string
@@ -696,6 +694,8 @@ export interface AgendaMemoryRecord {
   linkedMeetingFile?: string
   coveredTopics?: string[]
   coveredSummary?: string
+  /** Marks (hashes, no file names) of the recordings made during this event, removed ones too: agenda-covered.ts. */
+  recordings?: string[]
 }
 
 /** Per-person agenda summary (emails, last met date/title, total meeting count). */
@@ -763,10 +763,10 @@ export interface BrainStatus {
   /** Count of sources that hit MAX_INGEST_ATTEMPTS and stopped being retried automatically — a manual
    *  retry (Retry index) is required to clear it. Disjoint from `failed` above. */
   exhausted?: number
-  /** The most common error string among current failures, only when at least 3 failing sources share it
-   *  — lets the dashboard name the actual blocker ("Your AI provider is failing: <topError>") instead of
-   *  a generic "some meetings failed" once a pattern (not a one-off) is evident. */
+  /** The most common error among current failures, once at least 3 share it: the page names it instead of a generic
+   *  "some meetings failed". `topErrorUnread`: those files cannot be read here, so it was not the AI that failed. */
   topError?: string
+  topErrorUnread?: boolean
   /** Failing (ok:false) source filenames — the failed-side counterpart to `ingestedFiles`, so a per-
    *  meeting indicator (indexed/pending/failed) can be derived without a second, heavier IPC round trip. */
   failedFiles?: string[]

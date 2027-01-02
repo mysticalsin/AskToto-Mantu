@@ -483,6 +483,21 @@ describe('careful pass service', () => {
     expect(JSON.stringify(events)).not.toContain('improved')
   })
 
+  it('keeps an edit that reached the meeting while the merge was running', async () => {
+    const h = harness()
+    let reads = 0
+    let current: TranscriptLine[] = [{ speaker: 'them', text: 'live one', t: START + 3_200 }]
+    h.deps.readMeeting = async () => {
+      const lines = current.map((line) => ({ ...line }))
+      if (++reads === 1) current = current.map((line) => ({ ...line, name: 'Ada Quill' }))
+      return { ok: true, lines }
+    }
+    const service = createCarefulPassService(h.deps)
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(h.written.at(-1)?.find((line) => line.speaker === 'them')?.name).toBe('Ada Quill')
+  })
+
   it('merges a retry onto the lines the partial pass already wrote', async () => {
     const h = harness()
     themOnly(h)

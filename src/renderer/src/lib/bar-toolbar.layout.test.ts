@@ -180,6 +180,13 @@ describe('Bar toolbar reserved boxes (production overlay width)', () => {
   })
 })
 
+describe('Bar toolbar in a narrow window', () => {
+  it('wraps the right controls onto a second row instead of painting them over the icons', () => {
+    expect(css).toMatch(/\.aw-toolbar \{[^}]*flex-wrap:\s*wrap/)
+    expect(css).toMatch(/\.aw-toolbar__actions \{[^}]*margin-left:\s*auto/)
+  })
+})
+
 describe('listening toolbar fixture at production overlay width', () => {
   let browser: import('playwright').Browser | null = null
 

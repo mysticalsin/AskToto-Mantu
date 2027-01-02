@@ -68,6 +68,8 @@ export function displayedPackState(componentState: PackState, readiness: Readine
   if (!readiness) return 'Engine status unavailable'
   if (TRANSFER.has(componentState)) return packStateLabel(componentState)
   if (readiness !== 'ready') return readinessLabel(readiness)
+  // The engine has its model from somewhere else (it came with the install), so nothing is missing.
+  if (componentState === 'not-installed') return 'Ready'
   return packStateLabel(componentState)
 }
 
@@ -90,7 +92,12 @@ export function packDiskLine(
   return `${need} ${gib(row.freeBytes)} is free.`
 }
 
-export function downloadsTurnedOffNote(featureEnabled: boolean, canReview: boolean, active: boolean): string | null {
-  if (featureEnabled || !canReview || active) return null
+export function downloadsTurnedOffNote(
+  featureEnabled: boolean,
+  canReview: boolean,
+  active: boolean,
+  engineReady = false
+): string | null {
+  if (featureEnabled || !canReview || active || engineReady) return null
   return 'Downloads are turned off.'
 }

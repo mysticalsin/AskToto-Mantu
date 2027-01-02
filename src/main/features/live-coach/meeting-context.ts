@@ -1,3 +1,5 @@
+import { isInternalMantuDomain } from '@shared/mantu-domains'
+import { isConsumerMailDomain } from '@shared/consumer-mail'
 import {
   COACH_CONTEXT_BUDGET_MS,
   COACH_CONTEXT_CACHE_MS,
@@ -6,6 +8,7 @@ import {
   noHistoryLine,
   type CoachMeetingContext
 } from '@shared/live-coach/meeting-context'
+import { coachDay } from '@shared/live-coach/coach-day'
 
 const PUBLIC_MAIL = new Set([
   'gmail',
@@ -127,7 +130,7 @@ export function outsideDomains(query: CoachContextQuery): string[] {
     if (!host) continue
     const domain = registrable(host)
     const label = domain.split('.')[0] ?? ''
-    if (own.has(domain) || PUBLIC_MAIL.has(label)) continue
+    if (own.has(domain) || isInternalMantuDomain(host) || isConsumerMailDomain(host) || PUBLIC_MAIL.has(label)) continue
     if (!out.includes(domain)) out.push(domain)
   }
   return out
@@ -288,7 +291,11 @@ export function assembleCoachContext(
         seen.add(key)
         return [text]
       })
-      return { date: clip(meeting.date || 'undated', 40), recap: clip(meeting.title, 140), followUps: open.slice(0, 3) }
+      return {
+        date: clip(coachDay(meeting.date) || 'undated', 40),
+        recap: clip(meeting.title, 140),
+        followUps: open.slice(0, 3)
+      }
     })
     const ownWins = library.wins.filter((win) => win.accountId === account.id && win.text.trim())
     const peer =

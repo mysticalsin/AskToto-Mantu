@@ -332,7 +332,7 @@ export function OnboardingDemoScene({
           error={null}
           label={DEMO_FACTCHECK_LABEL}
           kind="factcheck"
-          provider="cloudflare"
+          provider="anthropic"
         />
       </Suspense>
     ) : (
@@ -444,7 +444,7 @@ export function OnboardingDemoScene({
         </div>
       </div>
 
-      <div className="flex w-full shrink-0 flex-col items-center gap-3">
+      <div className="flex w-full shrink-0 flex-col items-center gap-3 pb-6">
         {/* OB-FOOT shared by all four parts */}
         <OnboardingDemoFooter
           part={beat}

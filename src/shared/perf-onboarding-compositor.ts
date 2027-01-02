@@ -43,10 +43,21 @@ export function isLowDeviceTier(tier: DeviceTier | undefined): boolean {
   return tier === 'low-end' || tier === 'ultra-low-end'
 }
 
-/** The tier the preload bridged to this page (`window.metisPerf.deviceTier`), or undefined in other windows and tests. */
+let softwareRendering = false
+
+/** The page found that it draws without a graphics card. Cores and memory cannot show that. */
+export function noteSoftwareRendering(on: boolean): void {
+  softwareRendering = on
+}
+
+/**
+ * The tier the preload bridged to this page (`window.metisPerf.deviceTier`), or undefined in other windows and tests.
+ * A page that draws in software is at most low-end.
+ */
 export function readBridgedDeviceTier(host: object = globalThis): DeviceTier | undefined {
   const raw = (host as { metisPerf?: { deviceTier?: unknown } }).metisPerf?.deviceTier
-  return DEVICE_TIERS.find((t) => t === raw)
+  const tier = DEVICE_TIERS.find((t) => t === raw)
+  return softwareRendering && tier !== 'ultra-low-end' ? 'low-end' : tier
 }
 
 /**

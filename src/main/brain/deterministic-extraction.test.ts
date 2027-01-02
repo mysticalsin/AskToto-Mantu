@@ -14,7 +14,7 @@ import {
   extractMeetingDeterministically,
   syncDeterministicMeetingsIfNoProvider
 } from './deterministic-extraction'
-import { pickProviderCandidates } from './ingest'
+import { ingestExtraction, pickProviderCandidates } from './ingest'
 import { pickIntelligencePassCandidates } from './intelligence-pass-route'
 import { listEntities, readAccount, readDeal, readGraph, readIndex, readPerson } from './store'
 import { relatedNotes, syncGraphFromBrain } from '../graphify'
@@ -253,9 +253,15 @@ describe('end-to-end deterministic intelligence build, incremental improvement, 
     // Meeting 1 builds Mantu Intelligence + .brain/graph.json + userData/graph/graph.json + graph.html
     const r1 = await ensureDeterministicMeetingGraph(s, file1, { ownDomains: ['mantu.com'] })
     expect(r1).toEqual({ ok: true, applied: true })
+    // With no model the meeting is only waiting: nothing about it is stored as a fact.
+    expect(listEntities(s, 'person')).toEqual([])
+    expect(readIndex(s).ingested[file1Name]?.ok).toBe(false)
+    // Stands in for the model's read, which is what may fill the entities and the graph.
+    const read = (file: string, md: string) =>
+      ingestExtraction(s, extractMeetingDeterministically(md, file, { ownDomains: ['mantu.com'] }), md, file)
+    await read(file1, SALES_MEETING_MD)
     expect(await syncGraphFromBrain(s)).toBe(true)
 
-    expect(readIndex(s).ingested[file1Name]?.ok).toBe(true)
     expect(listEntities(s, 'person')).toEqual(expect.arrayContaining(['claire-dupont', 'marc-leroy']))
     expect(readAccount(s, 'acmecorp')?.meetings.map((m) => m.file)).toEqual([file1Name])
     expect(listEntities(s, 'deal').length).toBe(1)
@@ -273,6 +279,7 @@ describe('end-to-end deterministic intelligence build, incremental improvement, 
     writeFileSync(file2, FOLLOWUP_MEETING_MD, 'utf8')
     const syncRes = await syncDeterministicMeetingsIfNoProvider(s, { ownDomains: ['mantu.com'] })
     expect(syncRes.indexed).toBe(1)
+    await read(file2, FOLLOWUP_MEETING_MD)
     expect(await syncGraphFromBrain(s)).toBe(true)
 
     expect(readPerson(s, 'claire-dupont')?.meetings.map((m) => m.file)).toEqual(
@@ -322,5 +329,39 @@ describe('end-to-end deterministic intelligence build, incremental improvement, 
     expect(res).toEqual({ ok: false, applied: false, reason: 'retention-skipped' })
     expect(readGraph(s).nodes).toEqual([])
     expect(readDeal(s, 'acme-corp-q4-renewal-rfp-review')).toBeNull()
+  })
+})
+
+describe('extractMeetingDeterministically gives nobody a task that is not theirs', () => {
+  const owners = (rows: string[], attendees: string[] = []): string[] => {
+    const md = [
+      '---',
+      `attendees: [${attendees.join(', ')}]`,
+      '---',
+      '',
+      '## Action items',
+      ...rows.map((row) => `- ${row}`),
+      ''
+    ].join('\n')
+    return extractMeetingDeterministically(md, 'owners.md').commitments.map((c) => `${c.by}: ${c.text}`)
+  }
+
+  it('lists a task once, under the owner its row names', () => {
+    expect(owners(['Send the offer | Owner: Sam Reed', 'Book the room (Alex)'])).toEqual([
+      'Sam Reed: Send the offer',
+      'Alex: Book the room'
+    ])
+    expect(owners(['None'])).toEqual([])
+  })
+
+  it('reads a first name in front of a task only when one person there has it', () => {
+    expect(owners(['alex to send the offer'], ['Alex Martin', 'Sam Reed'])).toEqual([
+      'Alex Martin: alex to send the offer'
+    ])
+    expect(owners(['alex to send the offer'], ['Alex Martin', 'Alex Chen'])).toEqual(['you: alex to send the offer'])
+  })
+
+  it('gives a task that opens with a team to the team', () => {
+    expect(owners(['Sales team: send the offer'])).toEqual(['Sales team: Sales team: send the offer'])
   })
 })

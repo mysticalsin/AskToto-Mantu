@@ -173,7 +173,7 @@ describe('detectAndFetchModels', () => {
     })
   })
 
-  it('probes bare sk- candidates in parallel, picks the first match, aborts remaining probes, and never probes custom/cloudflare/disallowed', async () => {
+  it('probes bare sk- candidates in parallel, picks the first match, aborts remaining probes, and never probes custom/disallowed', async () => {
     const probed: string[] = []
     let openaiAborted = false
     const fetchImpl: typeof fetch = async (input, init) => {
@@ -198,7 +198,7 @@ describe('detectAndFetchModels', () => {
     }
 
     const res = await detectAndFetchModels(bareSk, {
-      allowedProviders: ['openai', 'deepseek', 'custom', 'cloudflare'],
+      allowedProviders: ['openai', 'deepseek', 'custom'],
       fetchImpl
     })
 
@@ -208,7 +208,7 @@ describe('detectAndFetchModels', () => {
     expect(res.models).toContain('deepseek-v4-live')
     expect(res.defaultModel).toBe(PROVIDERS.deepseek.defaultModel)
     expect(openaiAborted).toBe(true)
-    // Never probed qwen or mistral (excluded by allowlist), nor custom/cloudflare
+    // Never probed qwen or mistral (excluded by allowlist), nor custom
     expect(probed.every((p) => p === 'openai' || p === 'deepseek')).toBe(true)
   })
 
@@ -223,7 +223,7 @@ describe('detectAndFetchModels', () => {
     expect(res.ok).toBe(false)
     expect(res.error).toBe('Could not verify this key automatically. Pick a provider below.')
     expect(res.error).not.toContain(bareSk)
-    expect(res.candidates).toEqual(['openai', 'deepseek', 'mistral', 'dust', 'cloudflare', 'custom'])
+    expect(res.candidates).toEqual(['openai', 'deepseek', 'mistral', 'dust', 'custom'])
   })
 
   it('normalizes quoted, Bearer-prefixed, and newline-padded DeepSeek keys during auto-detection', async () => {

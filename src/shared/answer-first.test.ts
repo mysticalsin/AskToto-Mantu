@@ -19,7 +19,7 @@ describe('ANSWER_FIRST_RAIL', () => {
 })
 
 describe('stripLeadingFiller', () => {
-  it('drops Sure / Of course / Let me / Let\'s openers', () => {
+  it("drops Sure / Of course / Let me / Let's openers", () => {
     expect(stripLeadingFiller('Sure, 68')).toBe('68')
     expect(stripLeadingFiller('Sure. 68')).toBe('68')
     expect(stripLeadingFiller('Of course, use the 4B.')).toBe('use the 4B.')
@@ -120,5 +120,44 @@ describe('F10: a code fence is never "the question restated"', () => {
   })
   it('still drops a genuine echo of the whole question', () => {
     expect(stripRestatedQuestion('Show a Python function that reverses a string. Use s[::-1].', q)).toBe('Use s[::-1].')
+  })
+})
+
+describe('an answer never loses words to the echo and filler filter', () => {
+  const stream = (q: string, deltas: string[]): string => {
+    const f = new AnswerFirstFilter(q)
+    return deltas.map((d) => f.push(d)).join('') + f.flush()
+  }
+  const everyCut = (q: string, answer: string, want = answer): void => {
+    for (let cut = 0; cut <= answer.length; cut++) {
+      expect(stream(q, [answer.slice(0, cut), answer.slice(cut)])).toBe(want)
+    }
+    expect(stream(q, [...answer])).toBe(want)
+  }
+
+  it('keeps an opening that repeats the words of the question', () => {
+    everyCut(
+      'What is a data processing agreement?',
+      'A data processing agreement (DPA) is a contract between a controller and a processor.'
+    )
+  })
+
+  it('keeps a full first sentence that contains or is contained in the question', () => {
+    everyCut('Le contrat est signé ?', 'Oui, le contrat est signé. Depuis lundi.')
+    everyCut('Fix this: can you send the report today', 'Can you send the report today? Thanks.')
+  })
+
+  it('keeps an answer that only starts like a politeness', () => {
+    everyCut('Can we ship on Friday?', 'Absolutely not before the audit.')
+    everyCut('Can we ship on Friday?', 'Of course not.')
+    everyCut('Can you take it?', 'Sure.')
+    everyCut('What do I say?', 'Let me check with the team. I will come back Monday.')
+    everyCut('Why does it fail?', "Here's why it fails: the key expired.")
+  })
+
+  it('still drops a real echo, at every cut', () => {
+    everyCut('What is the capital of France?', 'What is the capital of France? Paris.', 'Paris.')
+    everyCut('Quelle est la date limite ?', 'Quelle est la date limite ?\nLe 3 mai.', 'Le 3 mai.')
+    everyCut('Can we ship on Friday?', 'Sure. Yes, on Friday.', 'Yes, on Friday.')
   })
 })

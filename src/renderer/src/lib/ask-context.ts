@@ -5,6 +5,7 @@ import {
   EMAIL_RECAP_PROMPT,
   buildNoDecisionPrompt
 } from '@shared/prompts'
+import { stripCitations } from '@shared/recap-owner-evidence'
 import { buildExplainPrompt } from '@shared/quick-actions'
 import { askContext, TRANSCRIPT_SLOT, type AskContextRequest } from '@shared/session-context-request'
 import type { AskRequest } from './ask-types'
@@ -71,6 +72,13 @@ export const assistAsk = (): Pick<AskRequest, 'prompt' | 'redactPrompt' | 'route
   routeOn: ''
 })
 
+/** What follow-up memory holds for an ask: the person's words, never the instruction and slot built around them. */
+export const heldQuestion = (prompt: string): string => {
+  if (!prompt.includes(TRANSCRIPT_SLOT)) return prompt
+  if (prompt.startsWith(ASSIST_PROMPT)) return 'Assist me on the conversation.'
+  return prompt.split('\n\nUse this live conversation transcript')[0]!.split(TRANSCRIPT_SLOT).join('').trim()
+}
+
 /** A typed copilot question over the live transcript: routed on the typed words, not on the wrapper around them. */
 export const typedCallAsk = (q: string): Pick<AskRequest, 'prompt' | 'context' | 'routeOn'> => ({
   prompt: withContext(q),
@@ -109,7 +117,7 @@ export const emailRecapAsk = (title: string | undefined, recapText: string, wins
       EMAIL_RECAP_PROMPT +
       '\n\nWrite the email in the SAME LANGUAGE as the summary below; do not translate it.' +
       (title ? `\n\nMeeting title: ${title}` : '') +
-      `\n\nMeeting summary:\n${recapText}` +
+      `\n\nMeeting summary:\n${stripCitations(recapText)}` +
       winsBlock
   })
 
@@ -125,7 +133,13 @@ export const CAPTURE_DISPLAY_MISMATCH_NOTICE =
 // re-sends that flag long after the description expired, so the answer is text-only. Same voice as the
 // capture-failure copy above — the degrade is announced, never silent.
 export const SCREEN_CONTEXT_LOST_NOTICE =
-  'Métis couldn’t see your screen for this answer. Answering from context only. Ask again to re-capture.'
+  'Métis couldn’t see your screen for this answer. Answering from context only. Use Capture screen to include it.'
+// Neither a typed question nor a replay captures, so the sentence names the button that does.
+/** Capturing cannot help while the permission is off; this wording brings up the settings button. */
+export const screenMissedNotice = (screenRecording: string): string =>
+  screenRecording === 'granted'
+    ? SCREEN_CONTEXT_LOST_NOTICE
+    : 'Screen Recording permission is off for Métis, so this answer did not use your screen.'
 // Defensive read of an optional main-process signal: `displayMismatch` isn't declared on CaptureResult yet
 // (shared/ipc.ts), so this is typed as an optional field on a minimal shape rather than asserted directly —
 // reads as `undefined`/falsy with zero changes needed here once main starts sending it.

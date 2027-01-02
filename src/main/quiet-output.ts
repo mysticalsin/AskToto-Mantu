@@ -50,6 +50,9 @@ interface HeldNotice {
   /** macOS notification buttons. Omitted on other platforms and when the caller passed none. */
   actions?: { text: string }[]
   onAction?: (index: number) => void
+  /** Dropped instead of released once held this long: a "starting now" for a finished meeting is wrong. */
+  heldForMs?: number
+  expiresAtMs?: number
   /** Failed show() attempts. A second failure drops the notice so the quiet monitor cannot spin. */
   attempts?: number
 }
@@ -73,7 +76,9 @@ function presentQuietNotice(notice: HeldNotice): void {
 
 function rememberHeld(notice: HeldNotice, attempts: number): void {
   if (attempts >= HELD_RELEASE_ATTEMPTS) return
+  const expiresAtMs = notice.expiresAtMs ?? (notice.heldForMs ? Date.now() + notice.heldForMs : undefined)
   heldNotices.push({
+    ...(expiresAtMs ? { expiresAtMs } : {}),
     title: notice.title,
     body: notice.body,
     ...(attempts > 0 ? { attempts } : {}),
@@ -89,6 +94,7 @@ function flushHeldNotices(input: QuietPolicyInput): void {
   const batch = heldNotices
   heldNotices = []
   for (const notice of batch) {
+    if (notice.expiresAtMs !== undefined && Date.now() > notice.expiresAtMs) continue
     try {
       presentQuietNotice(notice)
     } catch {
@@ -264,6 +270,8 @@ export function showQuietNotification(options: {
   systemNotice?: boolean
   /** Import completion sets this. A click target selects the same rule when the flag is omitted. */
   ownerNotice?: boolean
+  /** A time-bound notice: if quiet mode holds it longer than this, it is dropped. */
+  heldForMs?: number
   onClick?: () => void
   /** Buttons on the notification (macOS only); `onAction` receives the index of the one pressed. */
   actions?: { text: string }[]

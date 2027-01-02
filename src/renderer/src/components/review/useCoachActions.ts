@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { OutlookDraftLifecycle, outlookDraftIntent } from '../outlook-draft-lifecycle'
+import { savedLinesChanged } from './useReviewLines'
 
 export interface CoachActions {
   canDraftEmail: boolean
@@ -50,6 +51,7 @@ export function useCoachActions(i: { savedPath: string | null; startedAt: number
       const file = i.savedPath.split(/[\\/]/).pop() ?? i.savedPath
       try {
         const ack = await window.toto.meetingRecord.edit({ file, op: 'add', kind: 'action', ...item })
+        if (ack.ok) savedLinesChanged.notify() // an open record panel reads the action it just got
         return ack.ok
       } catch {
         return false

@@ -385,3 +385,10 @@ describe('release.yml independent platform publication lanes (M2-0053)', () => {
     expect(workflowConcurrencyGroup).toBe('metis-release-${{ github.ref }}')
   })
 })
+
+describe('dependency install', () => {
+  it.each(['build.yml', 'release.yml'])('%s never downloads the unused NVIDIA libraries at npm ci', (name) => {
+    const workflow = readFileSync(join(root, '.github', 'workflows', name), 'utf8').replace(/\r\n/g, '\n')
+    expect(workflow).toMatch(/^env:\n {2}ONNXRUNTIME_NODE_INSTALL: skip$/m)
+  })
+})

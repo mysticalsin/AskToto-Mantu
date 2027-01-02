@@ -45,8 +45,9 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
 // Cloud-metadata endpoints (AWS/GCP/Azure IMDS) must never be reachable through this client — a
 // tampered or mistyped Settings value pointed here, combined with the stored bearer token, would let
 // "push" act as an SSRF primitive against the host's own cloud credentials. Localhost/private-LAN
-// addresses are deliberately still allowed: that's a real deployment model for these connections today
-// (e.g. BidStack's own Settings page defaults to http://localhost:4001).
+// addresses are deliberately still allowed by this client: that's a real deployment model for these connections
+// (e.g. BidStack's own Settings page defaults to http://localhost:4001). Which saved connection may use plain http
+// is the narrower rule of mcpEndpointError (@shared/brain-connectors).
 //
 // Three layers close this off, none of them alone: validateEndpointUrl (scheme, and the literal
 // configured host, before any network call); sessionLookup (every address the session dials, or asks a
@@ -467,6 +468,8 @@ export interface McpPushResult {
   ok: boolean
   error?: string
   result?: unknown
+  /** The tool answered and said no. Any other failure may still have reached it. */
+  toolRefused?: true
 }
 
 /**
@@ -502,7 +505,8 @@ export async function pushToMcp(
       const text = content?.find((c) => c.type === 'text')?.text
       // The tool's own error text comes from the external MCP server — untrusted content, so it's
       // capped before ever reaching the renderer, matching this module's short-actionable-message policy.
-      return { ok: false, error: (text || `${label} reported an error running the tool.`).slice(0, 500) }
+      const error = (text || `${label} reported an error running the tool.`).slice(0, 500)
+      return { ok: false, error, toolRefused: true }
     }
     return { ok: true, result }
   } catch (e) {

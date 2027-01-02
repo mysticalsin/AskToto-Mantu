@@ -205,29 +205,35 @@ describe('universal 72-language speaker attribution & real-name fusion', () => {
     }
   ]
 
-  it.each(languageScenarios)(
-    'resolves all 3 speakers (self-intro + handoff + N-1 elimination) in $lang both offline and live',
-    ({ attendees, introTurn, handoffTurn, replyTurn, thirdTurn }) => {
-      const turns = [
-        { speaker: 'them' as const, name: 'Speaker 1', text: introTurn, t: T0 },
-        { speaker: 'them' as const, name: 'Speaker 1', text: handoffTurn, t: T0 + 4_000 },
-        { speaker: 'them' as const, name: 'Speaker 2', text: replyTurn, t: T0 + 8_000 },
-        { speaker: 'them' as const, name: 'Speaker 3', text: thirdTurn, t: T0 + 13_000 }
-      ]
+  it.each(
+    languageScenarios
+  )('resolves all 3 speakers (self-intro + handoff + N-1 elimination) in $lang both offline and live', ({
+    attendees,
+    introTurn,
+    handoffTurn,
+    replyTurn,
+    thirdTurn
+  }) => {
+    const turns = [
+      { speaker: 'them' as const, name: 'Speaker 1', text: introTurn, t: T0 },
+      { speaker: 'them' as const, name: 'Speaker 1', text: handoffTurn, t: T0 + 4_000 },
+      { speaker: 'them' as const, name: 'Speaker 2', text: replyTurn, t: T0 + 8_000 },
+      { speaker: 'them' as const, name: 'Speaker 3', text: thirdTurn, t: T0 + 13_000 }
+    ]
 
-      // 1. Offline / post-save 6-signal resolver
-      const offline = resolveClusterDisplayNames({ turns, attendees })
-      expect(offline.mapping.get('Speaker 1')).toBe(attendees[0])
-      expect(offline.mapping.get('Speaker 2')).toBe(attendees[1])
-      expect(offline.mapping.get('Speaker 3')).toBe(attendees[2])
+    // 1. Offline / post-save 6-signal resolver
+    const offline = resolveClusterDisplayNames({ turns, attendees, callMatched: true })
+    expect(offline.mapping.get('Speaker 1')).toBe(attendees[0])
+    expect(offline.mapping.get('Speaker 2')).toBe(attendees[1])
+    expect(offline.mapping.get('Speaker 3')).toBe(attendees[2])
 
-      // 2. Real-time live clue resolver
-      const live = resolveLiveSpokenAttendeeBindings(turns, attendees)
-      expect(live.get('Speaker 1')).toBe(attendees[0])
-      expect(live.get('Speaker 2')).toBe(attendees[1])
-      expect(live.get('Speaker 3')).toBe(attendees[2])
-    }
-  )
+    // 2. Real-time live clue resolver
+    const live = resolveLiveSpokenAttendeeBindings(turns, attendees)
+    expect(live.get('Speaker 1')).toBe(attendees[0])
+    expect(live.get('Speaker 2')).toBe(attendees[1])
+    // The third person is never named aloud, so the invite alone does not name them live.
+    expect(live.get('Speaker 3')).toBeUndefined()
+  })
 
   it('resolves any of the 72 languages (Thai, Swahili, Catalan, Tagalog) via universal roster vocatives', () => {
     // Thai (no spaces, non-Latin script)
@@ -237,7 +243,7 @@ describe('universal 72-language speaker attribution & real-name fusion', () => {
       { speaker: 'them' as const, name: 'Speaker 1', text: 'ได้เลยครับทุกอย่างพร้อมแล้ว', t: T0 + 3_000 },
       { speaker: 'them' as const, name: 'Speaker 2', text: 'ส่วนของฉันก็เรียบร้อยค่ะ', t: T0 + 7_000 }
     ]
-    const thaiRes = resolveClusterDisplayNames({ turns: thaiTurns, attendees: thaiAttendees })
+    const thaiRes = resolveClusterDisplayNames({ turns: thaiTurns, attendees: thaiAttendees, callMatched: true })
     expect(thaiRes.mapping.get('Speaker 1')).toBe('สมชาย ใจดี')
     expect(thaiRes.mapping.get('Speaker 2')).toBe('สุนิสา รักไทย')
 
@@ -250,7 +256,35 @@ describe('universal 72-language speaker attribution & real-name fusion', () => {
     ]
     const swLive = resolveLiveSpokenAttendeeBindings(swTurns, swAttendees)
     expect(swLive.get('Speaker 1')).toBe('Amina Hassan')
-    expect(swLive.get('Speaker 2')).toBe('Juma Bakari')
+    expect(swLive.get('Speaker 2')).toBeUndefined()
+  })
+
+  it('takes no ordinary word after a greeting or an introduction for a name', () => {
+    for (const text of [
+      'Hola, soy nuevo en el equipo.',
+      "Bonjour, je suis d'accord.",
+      'Hola, soy responsable de ventas.',
+      'Hallo, ich bin gleich fertig.',
+      'Hallo zusammen, ich bin Entwickler bei uns.',
+      'Vielen Dank, Kollegen.',
+      "Bonjour, je suis d'Angers.",
+      'Hi, this is important.',
+      'Bonjour, demain nous signons.',
+      'Hello, marketing is late again.'
+    ]) {
+      expect(extractMultilingualSelfIntro(text), text).toBeNull()
+      expect(extractMultilingualAddressHandoffs(text), text).toEqual([])
+    }
+    // A name keeps its capital, and a text without any capital still names people.
+    expect(extractMultilingualSelfIntro('Bonjour, je suis Élodie Martin.')).toBe('Élodie Martin')
+    expect(extractMultilingualAddressHandoffs('Gracias Sofía, te paso la palabra sobre los datos.')).toEqual(['Sofía'])
+    expect(extractMultilingualSelfIntro("hi i'm sarah")).toBe('Sarah')
+    expect(extractMultilingualAddressHandoffs('hey sarah what do you think')).toEqual(['Sarah'])
+    // Speech engines leave the capitals out of single sentences: each sentence is judged by itself.
+    expect(extractMultilingualSelfIntro("hi everyone i'm sarah chen, let's start. Thanks David, over to you.")).toBe(
+      'Sarah Chen'
+    )
+    expect(extractMultilingualSelfIntro('Gracias, David. Hola, soy nuevo en el equipo.')).toBeNull()
   })
 
   it('never hallucinates false names from multilingual stopwords and handles Unicode CJK/Arabic/Hindi sentence splitting', () => {

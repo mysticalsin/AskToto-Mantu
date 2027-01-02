@@ -1,8 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { PaceNotice } from './PaceNotice'
 import { OtherModeNote } from './OtherModeNote'
 import { Eye, EyeOff, AudioLines, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
-import { transcriptDisplayName } from '@shared/speaker-names'
+import { canNameLiveVoice, transcriptDisplayName } from '@shared/speaker-names'
+import { VoiceNamesLaterLine } from './VoiceNamesLaterLine'
 import { SpeakerNameChoices, useStableSpeakerChoices } from './SpeakerNameChoices'
 import { useMeetingAttendeeNames } from '../lib/use-meeting-attendees'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
@@ -62,7 +64,7 @@ const TranscriptParagraphRow = memo(
         >
           <span className="mr-1.5 text-[11px] font-semibold uppercase text-[color:var(--color-ink-3)]">
             {label}
-            <SpeakerNameChoices labels={choiceLabels ?? []} current={label} />
+            {first && canNameLiveVoice(first) && <SpeakerNameChoices labels={choiceLabels ?? []} current={label} />}
           </span>
           {/* One span per committed line, like the Reader. No live region wraps this list, so the dimmed partial
               stays readable to assistive tech; the Reader, which is a live region, hides its partial instead. */}
@@ -289,7 +291,9 @@ export const Copilot = memo(function Copilot({
               </div>
             )}
             <div className="flex items-center gap-1.5">
-              {suggestion?.text && suggestion?.streaming && <AgentStatus kind="working" size="inline" caption />}
+              {suggestion?.text && suggestion?.streaming && (
+                <AgentStatus kind="working" size="inline" caption="Answering" />
+              )}
               {suggestion?.text && <CopilotCopyControl feedback={copyFeedback} onClick={copySuggestion} />}
             </div>
           </div>
@@ -297,7 +301,7 @@ export const Copilot = memo(function Copilot({
         {suggestion?.error ? (
           <div className="text-[13px] text-[var(--color-danger)] break-words">{suggestion.error}</div>
         ) : suggestion?.text ? (
-          <Markdown>{suggestion.text}</Markdown>
+          <Markdown streaming={suggestion.streaming}>{suggestion.text}</Markdown>
         ) : suggestion?.streaming ? (
           <AgentStatus kind="thinking" size="hero" />
         ) : (
@@ -306,8 +310,8 @@ export const Copilot = memo(function Copilot({
               'Pick an action below, or type a question.'
             ) : (
               <>
-                Press the <AudioLines size={12} className="inline-block align-middle" /> in the toolbar to start
-                listening to your call.
+                Press the <AudioLines size={12} aria-hidden="true" className="inline-block align-middle" />
+                <span className="sr-only">Start listening button</span> in the toolbar to start listening to your call.
               </>
             )}
           </div>
@@ -334,7 +338,15 @@ export const Copilot = memo(function Copilot({
           )}
         </div>
       )}
-      {loading && <AgentStatus kind="loading-model" size="inline" caption percent={loadingPct} />}
+      {listening && <PaceNotice />}
+      {loading && (
+        <AgentStatus
+          kind="loading-model"
+          size="inline"
+          caption="Getting speech ready, your words are kept"
+          percent={loadingPct}
+        />
+      )}
       {/* Transcript — hidden during the call; shown only when the user opens it (bar → Transcript). */}
       {showTx && (
         <section>
@@ -350,6 +362,7 @@ export const Copilot = memo(function Copilot({
               </span>
             )}
           </div>
+          <VoiceNamesLaterLine />
           {truncated && (
             <div className="mb-1.5 text-[11px] text-[color:var(--color-ink-3)]">
               Earlier lines are in the Review transcript

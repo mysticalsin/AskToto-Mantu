@@ -3,10 +3,11 @@ import { join } from 'node:path'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
+import { createMicOnlyOnce } from './lib/listen-preflight'
 import { nextMeetingStart } from './lib/recap-write-coordinator'
 import { resolveListenEngine } from './lib/listen-startup-policy'
 
-/** Extract the source, meeting start, engine, and listen.start boundaries from App.tsx. */
+/** Extract the settings this meeting starts with, meeting start, engine, and listen.start boundaries from App.tsx. */
 function extractStartListenBoundaries(): { source: ts.SourceFile; boundaries: ts.Node[] } {
   const source = ts.createSourceFile(
     'App.tsx',
@@ -19,7 +20,7 @@ function extractStartListenBoundaries(): { source: ts.SourceFile; boundaries: ts
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === 'startListen' && node.initializer) {
       const inspect = (child: ts.Node): void => {
-        if (ts.isVariableDeclaration(child) && ['source', 'engine'].includes(child.name.getText(source)))
+        if (ts.isVariableDeclaration(child) && ['meeting', 'engine'].includes(child.name.getText(source)))
           boundaries.push(child)
         if (ts.isBinaryExpression(child) && child.left.getText(source) === 'meetingStartRef.current')
           boundaries.push(child)
@@ -57,6 +58,7 @@ function runStartListenSnippet(
         : {})
     },
     resolveListenEngine,
+    rightsStart: createMicOnlyOnce(), // App's source choice; not armed, so the saved one is used
     acceptedCloudConsent: undefined,
     listen: { start },
     Date: { now: () => 42 }

@@ -19,7 +19,10 @@ const mocks = vi.hoisted(() => ({
   confidential: vi.fn(),
   loadPerson: vi.fn(),
   loadDeal: vi.fn(),
-  portSpy: vi.fn()
+  aliasMap: vi.fn(() => new Map<string, { kind: string; id: string; displayName: string }>()),
+  portSpy: vi.fn(),
+  entitySlugs: vi.fn(),
+  peopleBatch: vi.fn()
 }))
 
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [{ webContents: { send: mocks.send } }] } }))
@@ -28,10 +31,16 @@ vi.mock('../secrets', () => ({ encryptSecret: (plain: string) => Buffer.from(pla
 vi.mock('../auth', () => ({ authStatus: () => ({ signedIn: true, email: mocks.email() }) }))
 vi.mock('../brain/recall-status', () => ({ brainRecallStatus: mocks.recallStatus }))
 vi.mock('../brain/confidential-memo', () => ({ readConfidentialMeetingsMemo: mocks.confidential }))
+vi.mock('../brain/corrections', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../brain/corrections')>()),
+  readAliasMap: mocks.aliasMap
+}))
+vi.mock('../brain/alias-map-load', () => ({ loadAliasMap: async () => mocks.aliasMap() }))
+vi.mock('../brain/people-batch', () => ({ loadPeopleBatch: mocks.peopleBatch }))
 vi.mock('../brain/store', () => ({
   loadAccount: vi.fn(),
   loadDeal: mocks.loadDeal,
-  loadEntitySlugs: vi.fn(),
+  loadEntitySlugs: mocks.entitySlugs,
   loadPerson: mocks.loadPerson,
   readIndexAsync: vi.fn(),
   writeAccount: vi.fn(),
@@ -188,12 +197,39 @@ describe('the production brief', () => {
       'ownOrg',
       'person',
       'recallStatus',
-      'settings'
+      'self',
+      'settings',
+      'unplaced'
     ])
     expect(io.recallStatus).toBe(mocks.recallStatus)
     expect(io.confidential).toBe(mocks.confidential)
-    expect(io.person).toBe(mocks.loadPerson)
-    expect(io.deal).toBe(mocks.loadDeal)
+  })
+
+  it('loads a person or a deal through the brain store, by the file a stored name points at', async () => {
+    mocks.aliasMap.mockReturnValueOnce(
+      new Map([['jane-roe', { kind: 'person', id: 'jane-doe', displayName: 'Jane Roe' }]])
+    )
+    createProductionBrief(host())
+    const io = mocks.portSpy.mock.lastCall![0] as Record<
+      'person' | 'deal',
+      (s: unknown, name: string) => Promise<unknown>
+    >
+    const settings = { encryptTranscripts: false }
+    await io.person(settings, 'Jane Roe')
+    await io.deal(settings, 'Acme Renewal')
+    expect(mocks.loadPerson).toHaveBeenLastCalledWith(settings, 'jane-doe')
+    expect(mocks.loadDeal).toHaveBeenLastCalledWith(settings, 'acme-renewal')
+  })
+
+  it('finds people with no company through the brain store, and keeps only those', async () => {
+    mocks.entitySlugs.mockResolvedValue(['sam', 'kim'])
+    mocks.peopleBatch.mockResolvedValue([{ name: 'Sam' }, { name: 'Kim', account: 'acme' }])
+    createProductionBrief(host())
+    const io = mocks.portSpy.mock.calls[0]![0] as { unplaced(settings: unknown): Promise<unknown[]> }
+    const settings = { encryptTranscripts: false }
+    await expect(io.unplaced(settings)).resolves.toEqual([{ name: 'Sam' }])
+    expect(mocks.entitySlugs).toHaveBeenCalledWith(settings, 'person')
+    expect(mocks.peopleBatch).toHaveBeenCalledWith(settings, ['sam', 'kim'])
   })
 
   it("names the signed-in user's own organisation, and none for a public mail address or when signed out", () => {

@@ -99,6 +99,8 @@ export interface OcrFrameParent {
   engineReport(): { active: 'rust' | 'system' | 'unset'; reason: string | null }
   /** False once the utility child reports it lacks Electron `nativeImage` so main skips wasted bitmap IPC. */
   canEncode?(): boolean
+  /** Releases the helper: now, or right after the read that is running. The next read starts a fresh one. */
+  rest(): void
   stop(): void
 }
 
@@ -107,8 +109,7 @@ export interface OcrFrameParentOptions {
   /** How long one read may sit before the helper is treated as hung. */
   hangMs?: number
   /**
-   * With no request for this long the helper process is released. Background reads come at least every 8 s, so it
-   * stays warm while screen context runs; locked, asleep, paused or off, it goes away and the next read starts one.
+   * With no request for this long the helper process is released. It stays warm while the screen changes; locked, asleep, paused or off, it goes away and the next read starts one.
    */
   idleMs?: number
   now?: () => number
@@ -117,8 +118,10 @@ export interface OcrFrameParentOptions {
 const RESTART_BASE_MS = 250
 const RESTART_MAX_MS = 8_000
 export const OCR_FRAME_IDLE_MS = 120_000
+/** `rest()` met a running read: long enough for the second pass of that read, then the helper goes. */
+const REST_AFTER_READ_MS = 1_000
 
-/** Idle release from this machine's profile: 20 s on low-end Windows and ultra-low-end, 120 s otherwise. */
+/** Idle release from this machine's profile. It outlasts the slowest read pace, so a read does not restart it. */
 function tierIdleMs(): number {
   try {
     return computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform).ocrHelperIdleMs
@@ -190,6 +193,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
   const now = options.now ?? (() => Date.now())
   let child: FrameChild | null = null
   let childAccurateWarm = false
+  let restAsked = false
   let nextId = 1
   let engine: 'rust' | 'system' | 'unset' = 'unset'
   let reason: string | null = null
@@ -234,6 +238,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     try {
       child = fork()
       childAccurateWarm = false
+      restAsked = false
     } catch {
       return null
     }
@@ -270,22 +275,29 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     idleTimer = null
   }
 
-  /** Release an idle helper. Not a crash: no backoff, and the next read forks a fresh one at once. */
+  /** Release the helper. Not a crash: no backoff, and the next read forks a fresh one at once. */
+  const rest = (): void => {
+    const idle = child
+    if (!idle) return
+    if (pending.size > 0) {
+      restAsked = true
+      return
+    }
+    clearIdle()
+    stopping = true
+    child = null
+    try {
+      idle.kill()
+    } catch {
+      // Already gone.
+    }
+  }
+
   const armIdle = (): void => {
     clearIdle()
-    if (!child || pending.size > 0 || !(idleMs > 0)) return
-    idleTimer = setTimeout(() => {
-      idleTimer = null
-      const idle = child
-      if (!idle || pending.size > 0) return
-      stopping = true
-      child = null
-      try {
-        idle.kill()
-      } catch {
-        // Already gone.
-      }
-    }, idleMs)
+    const waitMs = restAsked ? REST_AFTER_READ_MS : idleMs
+    if (!child || pending.size > 0 || !(waitMs > 0)) return
+    idleTimer = setTimeout(rest, waitMs)
     idleTimer.unref?.()
   }
 
@@ -375,6 +387,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     canEncode() {
       return childCanEncode
     },
+    rest,
     stop() {
       clearIdle()
       stopping = true

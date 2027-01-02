@@ -52,8 +52,10 @@ vi.mock('undici', () => ({
 }))
 
 const installTrust = vi.hoisted(() => vi.fn(() => ({ status: 'installed' })))
+const installTrustOffThread = vi.hoisted(() => vi.fn(async () => ({ status: 'installed' })))
 vi.mock('./system-ca', () => ({
   installSystemCaTrust: installTrust,
+  installSystemCaTrustOffThread: installTrustOffThread,
   isSystemCaTrustSettled: () => false,
   systemCaTrustGeneration: () => 0
 }))
@@ -312,19 +314,22 @@ describe('CA-DEFER — the OS trust is off the boot path', () => {
   beforeEach(() => {
     resolveProxy.mockResolvedValue('DIRECT')
     installTrust.mockClear()
+    installTrustOffThread.mockClear()
   })
 
   it('installProxyAwareFetch does no system-CA work itself', async () => {
     await installProxyAwareFetch()
     expect(installTrust).not.toHaveBeenCalled()
+    expect(installTrustOffThread).not.toHaveBeenCalled()
   })
 
-  it('queues the install on the deferred boot work instead of running it, and the job installs it', async () => {
+  it('queues the install on the deferred boot work, and the job reads the store in the second thread', async () => {
     const jobs: Array<{ name: string; job: () => unknown }> = []
     await installProxyAwareFetch({ run: (name, job) => jobs.push({ name, job }) })
-    expect(installTrust).not.toHaveBeenCalled()
+    expect(installTrustOffThread).not.toHaveBeenCalled()
     expect(jobs.map((j) => j.name)).toEqual(['installSystemCaTrust'])
-    jobs[0].job()
-    expect(installTrust).toHaveBeenCalledTimes(1)
+    await jobs[0].job()
+    expect(installTrustOffThread).toHaveBeenCalledTimes(1)
+    expect(installTrust).not.toHaveBeenCalled()
   })
 })

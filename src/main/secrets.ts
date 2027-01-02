@@ -36,7 +36,8 @@
  */
 
 import { app, safeStorage } from 'electron'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { renameWhenFreeSync } from './infra/storage/durable-write'
 import { dirname, join } from 'node:path'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { isEncryptedProfileFileName } from './profile-recovery-files'
@@ -52,7 +53,7 @@ import { QA_IDENTITY_BUILD } from './qa-identity'
 import { isPackagedBuild } from './dev-env'
 import { mainLog } from './logger'
 import { ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX } from '@shared/encrypted-profile-recovery'
-import type { ProviderId } from '@shared/providers'
+import type { KeyId } from '@shared/providers'
 
 const KEY_FILE = 'secret-key.bin'
 const ALG = 'aes-256-gcm' as const
@@ -61,7 +62,7 @@ const ALG = 'aes-256-gcm' as const
 const IV_LEN = 12
 const TAG_LEN = 16
 
-const PROVIDER_ENV_VARIABLE: Record<ProviderId, string> = {
+const PROVIDER_ENV_VARIABLE: Record<KeyId, string> = {
   anthropic: 'ANTHROPIC_API_KEY',
   openai: 'OPENAI_API_KEY',
   nvidia: 'NVIDIA_API_KEY',
@@ -77,14 +78,14 @@ const PROVIDER_ENV_VARIABLE: Record<ProviderId, string> = {
   'codex-cli': '',
   'gemini-cli': '',
   gemini: 'GEMINI_API_KEY',
-  // The Worker secret is not a Cloudflare account token; that credential never leaves operator infrastructure.
+  // The cloud speech token (SPEECH_TOKEN_ID), under the variable older builds read.
   cloudflare: 'METIS_PROXY_KEY',
   local: '',
   custom: 'ASKTOTO_CUSTOM_API_KEY'
 }
 
 /** Environment-backed provider credentials are part of the secret source, not settings persistence. */
-export function providerEnvironmentVariable(provider: ProviderId): string {
+export function providerEnvironmentVariable(provider: KeyId): string {
   return PROVIDER_ENV_VARIABLE[provider]
 }
 
@@ -267,7 +268,7 @@ function persistKeyFileAtomically(p: string, key: Buffer): void {
   const tmp = `${p}.migrate.tmp`
   try {
     writeFileSync(tmp, key, { mode: 0o600 })
-    renameSync(tmp, p)
+    renameWhenFreeSync(tmp, p)
   } finally {
     try {
       rmSync(tmp, { force: true })
@@ -360,6 +361,21 @@ export function masterKeyLocation(): 'keychain' | 'file' {
     }
   }
   return _probedInKeychain ? 'keychain' : 'file'
+}
+
+/**
+ * Before a recovery puts the profile away: may its key still be in the Keychain? One that was silent when the app first
+ * asked is not asked again in this run, so until the next start a good key looks lost. `null`: the key is really gone.
+ */
+export function masterKeyOutOfReach(): 'silent' | 'back' | null {
+  if (!macKeychainKeyMode() || !_keychainDown) return null
+  try {
+    if (readMasterKey(keychainItem())) return 'back'
+    _keychainDown = false // it answers and holds no key of this profile: the next one can be stored there
+    return null
+  } catch {
+    return 'silent' // also an item that is no key: nothing could be stored in its place either
+  }
 }
 
 /** Encryption facts for the settings view (hasEncryption mirrors store.encryptionAvailable: always true). */
@@ -506,12 +522,7 @@ function loadKey({
       if (buf.length === 32) {
         if (!isProductionKeystoreBuild()) warnKeystoreOnce('dev-qa-active')
         _key = buf
-      } else if (
-        !isProductionKeystoreBuild() &&
-        allowKeychainMigration &&
-        !localKeystoreForced &&
-        buf.length > 0
-      ) {
+      } else if (!isProductionKeystoreBuild() && allowKeychainMigration && !localKeystoreForced && buf.length > 0) {
         // An old signed build may have Keychain-wrapped the same file key. Try the original
         // safeStorage decrypt during an explicit user write even when availability is reporting false:
         // macOS can briefly report stale availability while the Keychain is still able to answer, and

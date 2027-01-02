@@ -15,6 +15,7 @@ import {
   type OptionalRuntimeHostFacts,
   type OptionalRuntimeReadiness
 } from './runtime-components'
+import { WHISPER_DEVICE_TIERS } from '../../../../shared/whisper-device-tier'
 
 export type { OptionalComponentId, OptionalComponentStatus }
 
@@ -41,6 +42,8 @@ export interface OptionalComponentFacts {
   host?: OptionalRuntimeHostFacts
   /** Components whose verified weights are already on disk (for example a ready speech-pack row). */
   installed: ReadonlySet<OptionalComponentId>
+  /** Models found on disk outside the speech packs (the same checks that decode with them). */
+  onDisk?: ReadonlySet<OptionalComponentId>
   /** Speech-pack rows, for the distinct failure of a speech component (G87). */
   speechRows?: readonly SpeechRowFacts[]
   /** Local LLM registry and runtime facts; without them the local LLM is judged by `installed` alone. */
@@ -91,7 +94,10 @@ function failureFor(
   if (blocked) return BLOCKED_BY_FAILURE_MODE[blocked]
   // A bundled component has no download or repair path of its own; its package status is the only signal.
   if (presence === 'bundled') return null
-  const row = facts.speechRows?.find((item) => item.componentId === descriptor.modelComponentId)
+  // A model that is already on disk has nothing left to download or repair in its pack row.
+  const row = facts.onDisk?.has(descriptor.id)
+    ? undefined
+    : facts.speechRows?.find((item) => item.componentId === descriptor.modelComponentId)
   if (row) {
     if (
       row.state === 'error' &&
@@ -123,11 +129,20 @@ function statusFor(descriptor: OptionalComponentDescriptor, facts: OptionalCompo
   const blocked = blockedBy(facts.contract, readiness)
   const localModel = descriptor.localModelId !== null ? facts.localModel : undefined
   // local-llm has no speech-pack row; its weights are present when the registry says both files are.
-  const weightsInstalled = facts.installed.has(descriptor.id) || localModel?.downloaded === true
+  const ownedHere = facts.installed.has(descriptor.id) || localModel?.downloaded === true
+  const weightsInstalled = ownedHere || facts.onDisk?.has(descriptor.id) === true
   const presence = presenceFor(facts.contract, weightsInstalled, readiness === 'ready')
   const removable =
     (presence === 'installed' || presence === 'model-only') &&
+    ownedHere &&
     (localModel === undefined || localModel.source === 'download')
+  // Whisper Base exists as two sets of files: the pack's own, carried by a full app or freed by Remove here, and the
+  // one the model cards download. Outside the pack, the card names the size the model cards name, in a lean package
+  // too: it offers no pack download, so the model card's files are the ones a person can fetch.
+  const cardsBytes =
+    descriptor.id === 'whisper' && presence !== 'bundled' && !ownedHere
+      ? WHISPER_DEVICE_TIERS['whisper-base'].totalBytes
+      : null
   return {
     id: descriptor.id,
     label: descriptor.label,
@@ -135,8 +150,8 @@ function statusFor(descriptor: OptionalComponentDescriptor, facts: OptionalCompo
     sourceHost: descriptor.sourceHost,
     privacy: descriptor.privacy,
     privacyNote: descriptor.privacyNote,
-    downloadBytes: descriptor.downloadBytes,
-    installedBytes: descriptor.installedBytes,
+    downloadBytes: cardsBytes ?? descriptor.downloadBytes,
+    installedBytes: cardsBytes ?? descriptor.installedBytes,
     presence,
     blockedBy: blocked,
     failure: failureFor(descriptor, facts, blocked, presence),

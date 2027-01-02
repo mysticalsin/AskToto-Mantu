@@ -29,7 +29,9 @@ describe('conversation service with the save setting off (the default)', () => {
     expect(await service.open({ assistantId: 'sys-general', fresh: true })).toEqual(refused)
     const id = `c_${'a'.repeat(32)}`
     const turns = [turn('user', 'private')]
-    expect(await service.append({ conversationId: id, assistantId: 'sys-general', runId: 'r1', turns })).toEqual(refused)
+    expect(await service.append({ conversationId: id, assistantId: 'sys-general', runId: 'r1', turns })).toEqual(
+      refused
+    )
     expect(await service.draftSet({ conversationId: id, text: 'private draft' })).toEqual(refused)
     expect(ok(await service.list()).conversations).toEqual([])
     expect(h.indexIo.writes).toBe(0)
@@ -187,6 +189,28 @@ describe('conversation service (G49)', () => {
     expect(page).toMatchObject({ status: 'dead', deadReason: reason })
     expect(page.turns.map((t) => t.text)).toEqual(['kept'])
     expect(ok(await service.list()).conversations).toHaveLength(1)
+  })
+
+  it('keeps a chat with its meeting while the meetings folder does not answer', async () => {
+    const h = harness()
+    const service = h.newService()
+    const id = ok(await service.open({ assistantId: 'sys-general', meetingFile: 'm1.md' })).conversation.id
+    const said = (assistantId: string, runId: string) =>
+      service.append({ conversationId: id, assistantId, runId, turns: [turn('user', 'said meanwhile')] })
+    h.meetingsFolder.answers = false
+    expect(ok(await said('sys-general', 'r1')).conversationId).toBe(id)
+    // Whether that meeting exists cannot be told, so no new chat is tied to it.
+    expect(await service.open({ assistantId: 'sys-general', meetingFile: 'm2.md' })).toEqual({
+      ok: false,
+      reason: 'unavailable'
+    })
+    // A chat that goes on under another assistant stays with the meeting too.
+    h.assistants[0]!.archived = true
+    h.assistants.push({ id: 'sys-other', archived: false })
+    const next = ok(await said('sys-other', 'r2')).conversationId
+    expect(next).not.toBe(id)
+    h.meetingsFolder.answers = true
+    expect(ok(await service.open({ assistantId: 'sys-other', meetingFile: 'm1.md' })).conversation.id).toBe(next)
   })
 
   it('replays a duplicate runId without writing', async () => {
@@ -356,5 +380,51 @@ describe('conversation service (G49)', () => {
     for (const forbidden of ['private', id, 'sys-general', 'm1.md', 'r-secret', 'words'])
       expect(blob).not.toContain(forbidden)
     expect(h.audits.length).toBeGreaterThan(3)
+  })
+})
+
+describe('removing one saved chat', () => {
+  const chat = async (h: ReturnType<typeof harness>, text: string) => {
+    const service = h.newService()
+    const { id } = ok(await service.open({ assistantId: 'sys-general', fresh: true })).conversation
+    ok(await service.append({ conversationId: id, assistantId: 'sys-general', runId: id, turns: [turn('user', text)] }))
+    ok(await service.draftSet({ conversationId: id, text: `${text} draft` }))
+    return { service, id }
+  }
+  const turnFiles = (h: ReturnType<typeof harness>) => [...h.turnIo.files.keys()].map((key) => key.split('/')[1])
+
+  it('erases its record, turn file and draft, and keeps the others', async () => {
+    const h = harness()
+    const kept = await chat(h, 'keep')
+    h.clock.now += 1
+    const gone = await chat(h, 'gone')
+    expect(await gone.service.remove(gone.id)).toEqual({ ok: true })
+    const restarted = h.newService()
+    expect(ok(await restarted.list()).conversations.map((c) => c.id)).toEqual([kept.id])
+    expect(turnFiles(h)).toEqual([kept.id])
+    expect(await restarted.draftGet({ conversationId: gone.id })).toEqual({ ok: false, reason: 'not-found' })
+    expect(await restarted.remove(gone.id)).toEqual({ ok: true })
+  })
+
+  it('stays gone when the turn file could not be unlinked, and a second delete unlinks it', async () => {
+    const h = harness()
+    const { service, id } = await chat(h, 'gone')
+    const remove = h.turnIo.remove
+    h.turnIo.remove = async () => {
+      throw new Error('busy')
+    }
+    expect(await service.remove(id)).toEqual({ ok: false, reason: 'unavailable' })
+    expect(ok(await service.list()).conversations).toEqual([])
+    h.turnIo.remove = remove
+    expect(await service.remove(id)).toEqual({ ok: true })
+    expect(turnFiles(h)).toEqual([])
+  })
+
+  it('leaves a chat of another account alone', async () => {
+    const h = harness()
+    const { service, id } = await chat(h, 'theirs')
+    h.current.scope = { ...h.current.scope!, ownerKey: 'b'.repeat(64) }
+    expect((await service.remove(id)).ok).toBe(false)
+    expect(turnFiles(h)).toEqual([id])
   })
 })

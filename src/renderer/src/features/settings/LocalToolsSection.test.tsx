@@ -4,7 +4,6 @@ import { mountComponent, textOf, type El, type Mounted } from '../../test-helper
 import { Section } from '../../ui/Section'
 import { Toggle } from '../../ui/Toggle'
 import { LocalToolsSection } from './LocalToolsSection'
-import { LocalToolsWebhooksCard } from './LocalToolsWebhooksCard'
 
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -127,12 +126,13 @@ function buttonByText(card: Mounted<{ api?: LocalToolsApi }>, label: string): El
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   for (const item of mounted) item.unmount()
   mounted.length = 0
 })
 
 describe('LocalToolsSection', () => {
-  it('renders all 3 cards and installs an MCP client with 1 click', async () => {
+  it('renders both cards and installs an MCP client with 1 click', async () => {
     const api = createApi()
     const card = track(mountComponent(LocalToolsSection, { api }))
     await card.settle()
@@ -142,8 +142,6 @@ describe('LocalToolsSection', () => {
       'mcp card'
     )
     expect(mcpSection.props.chip).toBe('127.0.0.1:19224')
-    const webhooksCard = card.one((e) => e.type === LocalToolsWebhooksCard, 'webhooks card')
-    expect((webhooksCard.props.webhooks as MeetingWebhookConfig[])[0].name).toBe('CRM Sync')
     const phoneSection = card.one(
       (e) => e.type === Section && e.props.title === 'Phone Companion (Wi-Fi QR)',
       'phone card'
@@ -156,17 +154,41 @@ describe('LocalToolsSection', () => {
     expect(card.text()).toContain('Installed')
   })
 
-  it('tests a webhook and toggles Phone Companion to reveal QR SVG and 6-digit PIN', async () => {
+  it('names the file and the reason when a program cannot be set up', async () => {
     const api = createApi()
+    const status = makeMcpStatus(true, false)
+    status.clients[0] = { ...status.clients[0]!, detail: 'Métis cannot read it as JSON, so it was left as it is.' }
+    api.mcpStatus = vi.fn(async () => ({ ok: true as const, status }))
+    api.mcpInstallClient = vi.fn(async () => ({ ok: false as const, error: 'call_failed' as const }))
     const card = track(mountComponent(LocalToolsSection, { api }))
     await card.settle()
 
-    const webhooksCard = card.one((e) => e.type === LocalToolsWebhooksCard, 'webhooks card')
-    ;(webhooksCard.props.onTestWebhook as (id: string) => void)('wh_1')
+    buttonByText(card, 'Claude Code').props.onClick()
     await card.settle()
-    expect(api.webhooksTest).toHaveBeenCalledWith('wh_1')
-    const updatedWebhooksCard = card.one((e) => e.type === LocalToolsWebhooksCard, 'webhooks card after test')
-    expect((updatedWebhooksCard.props.testNote as Record<string, string>).wh_1).toBe('OK (200, 35ms)')
+    expect(card.text()).toContain(
+      'Could not change /Users/test/.claude.json. Métis cannot read it as JSON, so it was left as it is.'
+    )
+  })
+
+  it('says a program with an old key must be installed again, and a press installs it', async () => {
+    const api = createApi()
+    const status = makeMcpStatus(true, true)
+    status.clients[0] = { ...status.clients[0]!, outdated: true }
+    api.mcpStatus = vi.fn(async () => ({ ok: true as const, status }))
+    const card = track(mountComponent(LocalToolsSection, { api }))
+    await card.settle()
+
+    expect(textOf(buttonByText(card, 'Claude Code'))).toContain('Install again')
+    buttonByText(card, 'Claude Code').props.onClick()
+    await card.settle()
+    expect(api.mcpInstallClient).toHaveBeenCalledWith('claude-code')
+    expect(api.mcpUninstallClient).not.toHaveBeenCalled()
+  })
+
+  it('toggles Phone Companion to reveal QR SVG and 6-digit PIN', async () => {
+    const api = createApi()
+    const card = track(mountComponent(LocalToolsSection, { api }))
+    await card.settle()
 
     const phoneToggle = card.one((e) => e.type === Toggle && e.props.label === 'Enable Phone Companion', 'phone toggle')
     ;(phoneToggle.props.onChange as (v: boolean) => void)(true)
@@ -181,5 +203,29 @@ describe('LocalToolsSection', () => {
     buttonByText(card, 'Rotate PIN').props.onClick()
     await card.settle()
     expect(card.text()).toContain('991122')
+  })
+
+  it('offers no webhook or voice route: nothing in the app ever fires one', async () => {
+    const card = track(mountComponent(LocalToolsSection, { api: createApi() }))
+    await card.settle()
+    expect(() =>
+      card.one((e) => typeof e.type === 'function' && e.type.name === 'LocalToolsWebhooksCard', 'webhooks card')
+    ).toThrow()
+  })
+
+  it('counts a phone that pairs while the page is open', async () => {
+    vi.useFakeTimers()
+    const api = createApi()
+    let paired = 0
+    const on = (): PhoneCompanionStatus => ({ ...makePhoneStatus(true), connectedClients: paired })
+    api.phoneStatus = vi.fn(async () => ({ ok: true as const, status: on() }))
+    const card = track(mountComponent(LocalToolsSection, { api }))
+    const chip = () =>
+      card.one((e) => e.type === Section && e.props.title === 'Phone Companion (Wi-Fi QR)', 'phone').props.chip
+    await vi.advanceTimersByTimeAsync(0)
+    expect(chip()).toBe('0 paired')
+    paired = 1
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(chip()).toBe('1 paired')
   })
 })

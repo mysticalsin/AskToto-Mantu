@@ -2,6 +2,7 @@ import { useRef, type KeyboardEvent } from 'react'
 import { OVERLAY_LAYOUT_COPY, parseOverlayLayout, type OverlayLayout } from '@shared/overlay-chrome'
 import { allowedOverlayLayouts, resolveOverlayPresentation } from '@shared/overlay-presentation'
 import type { OverlayPlacement } from '@shared/overlay-placement'
+import { ManagedNote } from '../ui/ManagedChip'
 
 function ChromeDiagram({ id, placement }: { id: OverlayLayout; placement: OverlayPlacement }): JSX.Element {
   return (
@@ -22,12 +23,15 @@ export function OverlayChromePicker({
   value,
   placement,
   locked,
+  managed = locked,
   onChange,
   copy = OVERLAY_LAYOUT_COPY
 }: {
   value: unknown
   placement: OverlayPlacement
   locked: boolean
+  /** The company set it. Defaults to `locked`; pass it where the cards are also dimmed for another reason. */
+  managed?: boolean
   onChange: (id: OverlayLayout) => void
   copy?: Record<OverlayLayout, { title: string; desc: string }>
 }): JSX.Element {
@@ -52,6 +56,7 @@ export function OverlayChromePicker({
 
   return (
     <div>
+      <ManagedNote locked={managed} />
       <div
         role="radiogroup"
         aria-label="How Métis rests"

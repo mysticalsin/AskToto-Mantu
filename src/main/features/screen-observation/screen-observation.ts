@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
+  screenOffNotice,
   screenSourceId,
   type ScreenObservationIdentity,
   type ScreenRegion,
@@ -30,16 +31,25 @@ const CAPTURE_REASONS: ReadonlySet<string> = new Set<ScreenCaptureReason>(['ask'
 export type ScreenRevocationReason =
   | 'permission-revoked'
   | 'private-view'
+  | 'screen-off'
   | 'signed-out'
   | 'screen-locked'
   | 'suspended'
   | 'session-ended'
   | 'display-removed'
 
-export type ScreenRefusalCode = 'idle' | 'background-off' | 'prewarm-off' | 'locked' | 'scope-unsupported' | 'stale'
+export type ScreenRefusalCode =
+  | 'idle'
+  | 'screen-off'
+  | 'background-off'
+  | 'prewarm-off'
+  | 'locked'
+  | 'scope-unsupported'
+  | 'stale'
 
 const REFUSAL_MESSAGES: Record<ScreenRefusalCode, string> = {
   idle: 'Métis only looks at the screen when you ask it to.',
+  'screen-off': screenOffNotice(),
   'background-off': 'Background screen context is off.',
   'prewarm-off': 'Métis does not capture the screen on hover.',
   locked: 'Métis does not look at the screen while it is locked or the computer is asleep.',
@@ -50,8 +60,8 @@ const STALE_SEND_MESSAGE = 'That screenshot is no longer current. Capture the sc
 
 export class ScreenObservationRefusedError extends Error {
   readonly code: ScreenRefusalCode
-  constructor(code: ScreenRefusalCode) {
-    super(REFUSAL_MESSAGES[code])
+  constructor(code: ScreenRefusalCode, message = REFUSAL_MESSAGES[code]) {
+    super(message)
     this.name = 'ScreenObservationRefusedError'
     this.code = code
   }
@@ -90,6 +100,11 @@ export interface ScreenObservationDeps {
   privateViewBlockedError: () => Error
   /** The OS answer for Screen Recording: 'granted', 'denied', 'restricted', 'not-determined' or 'unknown'. */
   screenAccess: () => string
+  /**
+   * Null while the `screenAsk` setting is on, else the sentence that says it is off. Off means no frame on request and
+   * no earlier frame sent. The Settings self-check is the person's own test.
+   */
+  screenOff: () => string | null
   /** The opt-in `backgroundScreenContext` setting, read at the moment a background capture is requested. */
   backgroundAllowed: () => boolean
   /** The opt-in `screenHoverPrewarm` setting (R-11: a hover does not capture unless the user allowed it). */
@@ -98,7 +113,7 @@ export interface ScreenObservationDeps {
    * The observed screen source changed: a new source id after a capture, `null` after a revocation. The meeting context
    * listens (G14) so an answer built from the previous screen stops. A prewarm is opportunistic and never reports.
    */
-  onSourceChange?: (sourceId: string | null, at: number) => void
+  onSourceChange?: (sourceId: string | null, at: number, revoked?: ScreenRevocationReason) => void
   /** A new frame was issued. Never called for a reused frame; failures are swallowed. */
   onIssued?: (shot: ScreenShot, request: { reason: ScreenCaptureReason; region?: ScreenRegion }) => void
   /** Access to the screen was withdrawn. Failures are swallowed. */
@@ -149,6 +164,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
   let suspended = false
   let lastGranted: boolean | null = null
   let lastPrivateView: boolean | null = null
+  let lastScreenOff: boolean | null = null
   let reusable: { shot: ScreenShot; at: number; reason: ScreenCaptureReason } | null = null
   const issued = new Map<string, ScreenObservationIdentity>()
 
@@ -159,9 +175,9 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     return deps.captureOnce(region ? { displayId, region } : { displayId })
   })
 
-  function notifySource(sourceId: string | null): void {
+  function notifySource(sourceId: string | null, revoked?: ScreenRevocationReason): void {
     try {
-      deps.onSourceChange?.(sourceId, now())
+      deps.onSourceChange?.(sourceId, now(), revoked)
     } catch {
       // observation consumers never change what a capture does
     }
@@ -171,7 +187,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     generation += 1
     reusable = null
     audit('capture.revoked', { reason, generation })
-    notifySource(null)
+    notifySource(null, reason)
     try {
       deps.onRevoked?.(reason, generation)
     } catch {
@@ -190,6 +206,9 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     const privateView = deps.privateViewOn()
     if (privateView && lastPrivateView === false) revoke('private-view')
     lastPrivateView = privateView
+    const screenOff = deps.screenOff() !== null
+    if (screenOff && lastScreenOff === false) revoke('screen-off')
+    lastScreenOff = screenOff
   }
 
   function remember(identity: ScreenObservationIdentity, image: string): void {
@@ -210,6 +229,11 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     const quiet = reason === 'prewarm'
     const tag = phase ? { phase } : {}
     reconcile()
+    const off = reason === 'ask' || reason === 'prewarm' ? deps.screenOff() : null
+    if (off !== null) {
+      if (!quiet) audit('capture.blocked', { reason: 'screen_off', ...tag })
+      throw new ScreenObservationRefusedError('screen-off', off)
+    }
     if (reason === 'background' && !deps.backgroundAllowed()) throw new ScreenObservationRefusedError('background-off')
     if (reason === 'prewarm' && !deps.prewarmAllowed()) throw new ScreenObservationRefusedError('prewarm-off')
     if (locked || suspended) throw new ScreenObservationRefusedError('locked')
@@ -312,7 +336,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
       reconcile() // a Screen Recording grant withdrawn without an event is still withdrawn at the moment of sending
       const identity = issued.get(fingerprint(image))
       if (!identity || identity.generation !== generation) {
-        return { ok: false, reason: 'stale', message: STALE_SEND_MESSAGE }
+        return { ok: false, reason: 'stale', message: deps.screenOff() ?? STALE_SEND_MESSAGE }
       }
       return { ok: true, known: true, identity }
     }

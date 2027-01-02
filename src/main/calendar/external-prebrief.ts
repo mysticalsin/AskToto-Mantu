@@ -1,14 +1,20 @@
+import { isConsumerMailDomain } from '@shared/consumer-mail'
 import type { AccountEntity, DealEntity, PersonEntity } from '@shared/brain'
-import { ExternalPreBriefPayloadSchema, type ExternalPreBriefPayload } from '@shared/external-prebrief'
+import { ExternalPreBriefPayloadSchema, UNKNOWN_COMPANY, type ExternalPreBriefPayload } from '@shared/external-prebrief'
 import type { CalendarEvent, Settings } from '@shared/ipc'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { ExternalMeetingInfo } from '@shared/mantu-domains'
 import type { AutoFilingRule, RecapTemplate, VoiceMemoRecord } from '@shared/meeting-workflows'
 import { MONID_PREBRIEF_TIMEOUT_MS, type MonidMeetingPrepResult } from '@shared/monid-prep'
-import { readAliasMap } from '../brain/corrections'
+import { loadAliasMap } from '../brain/alias-map-load'
+import type { AliasMap } from '../brain/corrections'
 import { readConfidentialMeetingsMemo } from '../brain/confidential-memo'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
+import { loadMembers } from '../brain/account-members'
+import { shownClaim } from '../brain/shown-claim'
+import { isUsersEntry } from '../brain/who-said'
 import { orgOfAddress } from '../calendar'
+import { noticeSubject } from './notice-subject'
 import {
   assembleCoachContext,
   resolveCoachAccount,
@@ -38,7 +44,8 @@ export function setExternalPreBriefEnricher(enricher: ExternalPreBriefEnricher |
 const MAX_ACCOUNTS = 200
 const MAX_PEOPLE = 8
 const MAX_DEALS = 6
-const PUBLIC_EMAIL_DOMAINS = new Set([
+/** Consumer mail domains name no company, so the pre-brief never derives a company name from one. */
+export const PUBLIC_EMAIL_DOMAINS: ReadonlySet<string> = new Set([
   'gmail.com',
   'googlemail.com',
   'outlook.com',
@@ -70,14 +77,10 @@ function readableSettings(): Settings | null {
   return published?.readable === true ? published.settings : null
 }
 
-function readAccountAliases(settings: Settings): Map<string, string> {
+function accountAliases(names: AliasMap): Map<string, string> {
   const out = new Map<string, string>()
-  try {
-    for (const [key, entry] of readAliasMap(settings)) {
-      if (entry.kind === 'account' && entry.id) out.set(key, entry.id)
-    }
-  } catch {
-    return out
+  for (const [key, entry] of names) {
+    if (entry.kind === 'account' && entry.id) out.set(key, entry.id)
   }
   return out
 }
@@ -105,17 +108,17 @@ function domainToLabel(domain: string): string {
     .join(' ')
 }
 
-function inferCompanyName(ev: CalendarEvent, externalInfo: ExternalMeetingInfo): string {
+function inferCompanyName(externalInfo: ExternalMeetingInfo): string {
   const nonPublicDomain = externalInfo.externalDomains.find((d) => {
     const cleanDomain = d.trim().toLowerCase()
-    return cleanDomain.length > 0 && !PUBLIC_EMAIL_DOMAINS.has(cleanDomain)
+    return cleanDomain.length > 0 && !PUBLIC_EMAIL_DOMAINS.has(cleanDomain) && !isConsumerMailDomain(cleanDomain)
   })
   if (nonPublicDomain) {
     const label = clip(domainToLabel(nonPublicDomain), 80)
     if (label) return label
   }
-  const subject = ev.subject.trim()
-  return subject ? clip(subject, 80) : 'External contact'
+  // Unknown is said as unknown: a meeting subject is never a company name (it also goes to outside lookups).
+  return UNKNOWN_COMPANY
 }
 
 /**
@@ -145,7 +148,10 @@ export async function loadExternalPreBriefContext(
     domains: externalInfo.externalDomains,
     ownDomains: [...ownDomains]
   }
-  const hiddenFiles = await readConfidentialMeetingsMemo(settings).catch(() => new Set<string>())
+  // A failed check rejects: the loader's caller then shows the brief without the brain.
+  const hiddenFiles = await readConfidentialMeetingsMemo(settings)
+  // Shown only: without the map a renamed or merged name is not matched, so less is shown.
+  const names = await loadAliasMap(settings).catch((): AliasMap => new Map())
   const library: CoachContextLibrary = {
     accounts: loaded.map((account) => ({
       id: account.id,
@@ -168,19 +174,19 @@ export async function loadExternalPreBriefContext(
         }))
     ),
     hiddenFiles,
-    aliasToAccount: readAccountAliases(settings)
+    aliasToAccount: accountAliases(names)
   }
   const matched = resolveCoachAccount(library.accounts, query, library.aliasToAccount)
   const account = matched ? loaded.find((item) => item.id === matched.id) : undefined
   if (account) {
-    const [peopleRaw, dealsRaw] = await Promise.all([
-      Promise.all(account.people.slice(0, MAX_PEOPLE).map((slug) => loadPerson(settings, slug))),
-      Promise.all(account.deals.slice(0, MAX_DEALS).map((slug) => loadDeal(settings, slug)))
+    const [people, deals] = await Promise.all([
+      loadMembers(account.people.slice(0, MAX_PEOPLE), 'person', names, (slug) => loadPerson(settings, slug)),
+      loadMembers(account.deals.slice(0, MAX_DEALS), 'deal', names, (slug) => loadDeal(settings, slug))
     ])
-    const people = peopleRaw.filter((p): p is PersonEntity => p !== null)
-    const deals = dealsRaw.filter((d): d is DealEntity => d !== null)
     library.peopleByAccount = {
-      [account.id]: people.map((p) => ({ name: p.name, role: p.role }))
+      [account.id]: people
+        .filter((p) => !isUsersEntry(p, settings))
+        .map((p) => ({ name: p.name, role: shownClaim(p.role, p.role_provenance) }))
     }
     library.dealsByAccount = {
       [account.id]: deals.map((d) => ({ name: d.name, stage: d.stage, outcome: d.outcome }))
@@ -264,12 +270,16 @@ function matchRelevantMemos(
   subject: string
 ): Array<{ id: string; title: string; snippet: string }> {
   if (!memos || memos.length === 0) return []
-  const needles = [company, ...attendeeNames, subject].map((s) => s.trim().toLowerCase()).filter((s) => s.length >= 3)
+  // Whole words only: the name "Ann" is not found inside "annual".
+  const needles = [company === UNKNOWN_COMPANY ? '' : company, ...attendeeNames, subject]
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length >= 3)
+    .map((s) => new RegExp(`(?<![\\p{L}\\p{N}])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u'))
   if (needles.length === 0) return []
   const hits: Array<{ id: string; title: string; snippet: string }> = []
   for (const memo of memos) {
     const hay = `${memo.title} ${memo.transcript} ${memo.tags.join(' ')}`.toLowerCase()
-    if (needles.some((needle) => hay.includes(needle))) {
+    if (needles.some((needle) => needle.test(hay))) {
       hits.push({
         id: clip(memo.id, 120),
         title: clip(memo.title || 'Voice note', 120),
@@ -316,11 +326,23 @@ export async function buildExternalPreBrief(
   }
 
   const ctxCompany = ctx.kind === 'ready' || ctx.kind === 'none' ? clip(ctx.company, 120) : ''
-  const baseCompany = ctxCompany || inferCompanyName(ev, externalInfo)
+  // The card and its notice can be seen by others: the same rule as every notice for what may be named.
+  const subject = ev.subject.trim() || 'Upcoming meeting'
+  const shownSubject = noticeSubject({ ...ev, subject })
+  // A company the brain does not hold is guessed from the title's words, so it goes where the title goes.
+  const guessHidden = shownSubject !== subject && ctx.kind !== 'ready'
+  const baseCompany = (guessHidden ? '' : ctxCompany) || inferCompanyName(externalInfo)
 
   const monid =
     enricher && externalInfo.externalAttendees.length > 0
-      ? await runEnricherWithTimeout(enricher, ev, externalInfo, baseCompany, MONID_PREBRIEF_TIMEOUT_MS)
+      ? await runEnricherWithTimeout(
+          enricher,
+          ev,
+          externalInfo,
+          // A guessed company can carry words of the meeting subject: only an account name or the domain goes out.
+          ctx.kind === 'ready' ? ctxCompany : inferCompanyName(externalInfo),
+          MONID_PREBRIEF_TIMEOUT_MS
+        )
       : null
 
   const company = monid?.company?.name?.trim() ? clip(monid.company.name, 120) : baseCompany
@@ -422,14 +444,16 @@ export async function buildExternalPreBrief(
     recentMemos.length > 0 ||
     companySnapshot !== null ||
     ctx.kind === 'ready'
-  const fallbackLine = hasHistory ? null : clip(`First tracked meeting with ${company}`, 180)
+  // History that could not be read is not "no history".
+  const unread = ctx.kind === 'unavailable' || company === UNKNOWN_COMPANY
+  const fallbackLine = hasHistory || unread ? null : clip(`First tracked meeting with ${company}`, 180)
 
   const fallbackDate = new Date(safeNowMs + 10 * 60_000)
   const fallbackIso = Number.isFinite(fallbackDate.getTime()) ? fallbackDate.toISOString() : new Date().toISOString()
 
   return ExternalPreBriefPayloadSchema.parse({
     meetingKey: clip(`${ev.subject}@${ev.start}`, 300) || '@',
-    subject: clip(ev.subject.trim() || 'Upcoming meeting', 240),
+    subject: clip(shownSubject, 240),
     startIso: clip(ev.start.trim() || fallbackIso, 64),
     minutesUntil,
     company,
@@ -470,4 +494,17 @@ export function externalPreBriefNotificationText(payload: ExternalPreBriefPayloa
   }
 
   return line2 ? `${line1}\n${line2}` : line1
+}
+
+/** The OS notice. Held back by quiet mode, it is dropped once the meeting it counts down to has started. */
+export function externalPreBriefNotice(payload: ExternalPreBriefPayload): {
+  title: string
+  body: string
+  heldForMs: number
+} {
+  return {
+    title: `${payload.company === UNKNOWN_COMPANY ? payload.subject : payload.company} in ${payload.minutesUntil} min`,
+    body: externalPreBriefNotificationText(payload),
+    heldForMs: payload.minutesUntil * 60_000
+  }
 }

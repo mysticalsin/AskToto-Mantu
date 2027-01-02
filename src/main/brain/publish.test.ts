@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -14,9 +15,10 @@ import {
   type Confidence,
   type MeetingExtraction
 } from '@shared/brain'
-import { writeDeal, writeAccount, writePerson, writeMeetingExtraction, writeIndex, slugify } from './store'
+import { brainDir, writeDeal, writeAccount, writePerson, writeMeetingExtraction, writeIndex, slugify } from './store'
 import { readAliasMap } from './corrections'
 import { ingestExtraction } from './ingest'
+import { AliasMapUnavailableError } from './alias-map-load'
 import { storageAt, useStorageForTests } from '../infra/storage/meetings-storage'
 import * as transcripts from '../transcripts'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
@@ -26,6 +28,7 @@ import {
   publishIndexes,
   publishAll,
   publishForExtraction,
+  removeMeetingCard,
   removeFromWiki,
   removeWiki,
   wikiDir,
@@ -78,20 +81,18 @@ vi.mock('../transcripts', async (importOriginal) => {
 })
 
 /**
- * QA MQA-152 — readAliasMap is the OTHER full-corpus scan a publish run makes: corrections.ts's
- * readEntityAliasMap raw-reads and decrypts every entity file (deliberately bypassing store.ts's cache)
- * and then decodes the corrections journal. Counting its calls is how this file proves a batch publish
- * builds it ONCE instead of once per note card. Partial mock — real implementation plus a counter —
- * mirroring the ../transcripts wrapper above.
+ * QA MQA-152 — the alias map is the OTHER full-corpus scan a publish run makes: it reads every entity file and the
+ * corrections journal. Counting its loads is how this file proves a batch publish builds it ONCE instead of once per
+ * note card. Partial mock — real implementation plus a counter — mirroring the ../transcripts wrapper above.
  */
 const aliasScans = vi.hoisted(() => ({ n: 0 }))
-vi.mock('./corrections', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./corrections')>()
+vi.mock('./alias-map-load', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./alias-map-load')>()
   return {
     ...actual,
-    readAliasMap: (...args: Parameters<typeof actual.readAliasMap>) => {
+    loadAliasMap: (...args: Parameters<typeof actual.loadAliasMap>) => {
       aliasScans.n += 1
-      return actual.readAliasMap(...args)
+      return actual.loadAliasMap(...args)
     }
   }
 })
@@ -877,6 +878,147 @@ describe('publish.ts — Task MI-5 markdown mirror', () => {
     })
   })
 
+  describe('a meeting that must stay hidden gets no card while its publication waits or the disk is silent', () => {
+    const name = 'pricing.md'
+    const card = (): string => join(wikiDir(s), 'meetings', `${slugify(name)}.md`)
+    const write = (confidential: boolean): void =>
+      writeMeetingFile(folder, name, { date: '2026-01-01', title: 'Pricing', confidential })
+
+    beforeEach(async () => {
+      write(false)
+      await publishMeetingCard(s, name)
+      expect(existsSync(card())).toBe(true)
+    })
+    afterEach(() => useStorageForTests())
+
+    /** The real disk, with a step before each question about a path. */
+    const onEveryAsk = (step: (path: string) => void): void => {
+      const ask = (path: string): string => {
+        step(path)
+        return path
+      }
+      useStorageForTests({
+        fs: {
+          readdir: async (path) => readdir(ask(path)),
+          readFile: async (path) => readFile(ask(path)),
+          readFileBounded: async (path) => readFile(ask(path)),
+          realpath: async (path) => realpath(path),
+          stat: async (path) => stat(ask(path)),
+          lstat: async (path) => {
+            const stats = await lstat(ask(path))
+            return { isSymbolicLink: stats.isSymbolicLink(), stats }
+          }
+        }
+      })
+    }
+
+    it('takes the card of a deleted meeting away without first matching any name', async () => {
+      rmSync(join(folder, name))
+      // The knowledge store is silent; the card's own folder still answers.
+      onEveryAsk((path) => {
+        if (path.startsWith(brainDir(s))) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+      })
+      aliasScans.n = 0
+
+      expect(await publishMeetingCard(s, name)).toBe(true)
+
+      expect(existsSync(card())).toBe(false)
+      expect(aliasScans.n).toBe(0)
+    })
+
+    it('takes the card of a known confidential meeting away without first matching any name', async () => {
+      // The knowledge store is silent; the card's own folder still answers.
+      onEveryAsk((path) => {
+        if (path.startsWith(brainDir(s))) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+      })
+      aliasScans.n = 0
+
+      expect(await publishMeetingCard(s, name, new Set([name]))).toBe(true)
+
+      expect(existsSync(card())).toBe(false)
+      expect(aliasScans.n).toBe(0)
+    })
+
+    it('removes the hidden cards, says the others are not written yet, and writes them on the next run', async () => {
+      const cardOf = (file: string): string => join(wikiDir(s), 'meetings', `${slugify(file)}.md`)
+      for (const file of [name, 'gone.md', 'secret.md']) {
+        writeMeetingFile(folder, file, { date: '2026-01-01' })
+        await writeMeetingExtraction(s, slugify(file), MeetingExtractionSchema.parse({ source_file: file }))
+      }
+      await publishAll(s)
+      rmSync(join(folder, 'gone.md'))
+      writeMeetingFile(folder, 'secret.md', { date: '2026-01-01', confidential: true })
+      rmSync(card())
+      // A new record, so the names are read from the disk again, and this one does not answer.
+      await writePerson(s, 'sam-sample', PersonEntitySchema.parse({ id: 'sam-sample', name: 'Sam Sample' }))
+      onEveryAsk((path) => {
+        if (path.endsWith('sam-sample.json')) throw Object.assign(new Error('no answer'), { code: 'EIO' })
+      })
+
+      await expect(publishAll(s)).rejects.toBeInstanceOf(AliasMapUnavailableError)
+      expect(existsSync(cardOf('gone.md'))).toBe(false)
+      expect(existsSync(cardOf('secret.md'))).toBe(false)
+      expect(existsSync(card())).toBe(false)
+
+      useStorageForTests()
+      await publishAll(s)
+      expect(existsSync(card())).toBe(true)
+    })
+
+    it('finishes a run that only had cards to remove, though the names give no answer', async () => {
+      const cardOf = (file: string): string => join(wikiDir(s), 'meetings', `${slugify(file)}.md`)
+      for (const file of ['gone.md', 'secret.md']) {
+        writeMeetingFile(folder, file, { date: '2026-01-01' })
+        await writeMeetingExtraction(s, slugify(file), MeetingExtractionSchema.parse({ source_file: file }))
+      }
+      await publishAll(s)
+      expect(existsSync(cardOf('gone.md'))).toBe(true)
+      expect(existsSync(cardOf('secret.md'))).toBe(true)
+      rmSync(join(folder, 'gone.md'))
+      writeMeetingFile(folder, 'secret.md', { date: '2026-01-01', confidential: true })
+      // A new record, so the names are read from the disk again, and this one does not answer.
+      await writePerson(s, 'sam-sample', PersonEntitySchema.parse({ id: 'sam-sample', name: 'Sam Sample' }))
+      onEveryAsk((path) => {
+        if (path.endsWith('sam-sample.json')) throw Object.assign(new Error('no answer'), { code: 'EIO' })
+      })
+
+      await publishAll(s)
+
+      expect(existsSync(cardOf('gone.md'))).toBe(false)
+      expect(existsSync(cardOf('secret.md'))).toBe(false)
+    })
+
+    // Its file name can be one of the owner's own meetings, and the card there is that meeting's.
+    it('keeps the own card when a shared-folder meeting of the same name is removed', async () => {
+      expect(await removeMeetingCard(s, `team/sample/${name}`)).toBe(true)
+      expect(existsSync(card())).toBe(true)
+    })
+
+    it('takes the card away when the meeting is flagged while names are being matched', async () => {
+      // A new record, so the names are read from the disk again.
+      await writePerson(s, 'sam-sample', PersonEntitySchema.parse({ id: 'sam-sample', name: 'Sam Sample' }))
+      let flagged = false
+      onEveryAsk((path) => {
+        if (!path.endsWith('sam-sample.json')) return
+        flagged = true
+        write(true)
+      })
+
+      await publishMeetingCard(s, name)
+
+      expect(flagged).toBe(true)
+      expect(existsSync(card())).toBe(false)
+    })
+
+    it('trusts the flag in the meeting over an older list handed to it', async () => {
+      write(true)
+
+      await publishMeetingCard(s, name, new Set())
+
+      expect(existsSync(card())).toBe(false)
+    })
+  })
+
   // ── 4. Consent no-op ─────────────────────────────────────────────────────────────────────────────────
 
   describe('consent gate — publishBrainPages off is a true no-op everywhere', () => {
@@ -901,7 +1043,7 @@ describe('publish.ts — Task MI-5 markdown mirror', () => {
       await publishAll(s)
       expect(existsSync(wikiDir(s))).toBe(true)
 
-      const r = removeWiki(s)
+      const r = await removeWiki(s)
       expect(r.ok).toBe(true)
       expect(existsSync(wikiDir(s))).toBe(false)
     })
@@ -919,7 +1061,7 @@ describe('publish.ts — Task MI-5 markdown mirror', () => {
       mkdirSync(join(wikiDir(s), 'personal'), { recursive: true })
       writeFileSync(join(wikiDir(s), 'personal', 'journal.md'), 'private\n', 'utf8')
 
-      const r = removeWiki(s)
+      const r = await removeWiki(s)
 
       expect(existsSync(mine)).toBe(true)
       expect(readFileSync(join(wikiDir(s), 'personal', 'journal.md'), 'utf8')).toBe('private\n')

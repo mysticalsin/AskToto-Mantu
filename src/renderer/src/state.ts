@@ -13,6 +13,8 @@ import type {
   SignInResult
 } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
+import { replayAsk } from './lib/ask-replay'
+import { keptRecaps } from './lib/kept-recap'
 import { composerAttachments } from './lib/composer-attachments'
 import { runPermissionRefresh, type PermissionRefreshEnv } from './lib/permission-refresh'
 import { signInUntilSessionVisible } from './lib/post-auth-load'
@@ -20,8 +22,9 @@ import { applyPermissionPoll } from './lib/same-platform-permissions'
 import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from './lib/display-receipt'
 import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
 import { buildAskStart } from './lib/ask-start'
+import { createTextBatcher } from './lib/stream-batch'
 import { getActiveMode } from './lib/active-mode'
-import { screenFlagsFromMeta, type AnswerState, type AskRequest } from './lib/ask-types'
+import { savedFlagsFromMeta, screenFlagsFromMeta, type AnswerState, type AskRequest } from './lib/ask-types'
 import { notifyCoachPartition, subscribeCoachPartition } from './lib/coach-partition'
 import { shouldPushAutoResize } from './lib/auto-resize-guard'
 export { shouldPushAutoResize }
@@ -257,9 +260,9 @@ export function useAsk(): {
   run: (req: AskRequest) => string
   currentId: () => string | null
   fail: (error: string, label?: string) => string
-  retry: () => string
+  retry: (transcript?: string) => string
   deeper: () => string
-  cancel: (by?: 'user') => AnswerState | null
+  cancel: (by?: 'user' | 'keep') => AnswerState | null
   clear: () => void
 } {
   const [answer, setAnswer] = useState<AnswerState | null>(null)
@@ -274,13 +277,9 @@ export function useAsk(): {
   // still needs startTransition to avoid React #426 (see run() below).
   const answerMountedRef = useRef(false)
   if (answer) answerMountedRef.current = true
-  // Batch streamed tokens to one flush per animation frame. Without this, every token re-renders the
-  // whole markdown answer and Streamdown re-lexes the entire growing string → O(n^2) on fast providers.
-  const pendingRef = useRef('')
-  const rafRef = useRef(0)
-  const firstTokenSentRef = useRef(false) // first delta flushes synchronously (min TTFT); rest batch per RAF
   // True from run() until the NEW request's first chunk of real output lands. The previous text is kept in state (the card shows Thinking meanwhile, awaitingFirst) and the first flush REPLACES rather than appends to it, so stale text never gets old content prefixed onto it. If the request ends with no real output at all (onDone/onError with zero deltas), the stale text is cleared then instead, so a copy/feedback action can never act on the wrong answer.
   const pendingReplaceRef = useRef(false)
+  const kept = useMemo(() => keptRecaps((id) => void window.toto.cancel(id)), []) // summaries outliving a meeting
   const updateAnswer = useCallback(
     (update: (current: AnswerState | null) => AnswerState | null): AnswerState | null => {
       const next = update(answerRef.current)
@@ -320,23 +319,25 @@ export function useAsk(): {
     []
   )
 
-  const flush = useCallback((): void => {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current)
-    rafRef.current = 0
-    const chunk = pendingRef.current
-    if (!chunk) return
-    const id = idRef.current
-    const replace = pendingReplaceRef.current
-    pendingRef.current = ''
-    pendingReplaceRef.current = false
-    updateAnswer((a) => (a && a.id === id ? { ...a, text: replace ? chunk : a.text + chunk, awaitingFirst: false } : a))
-  }, [updateAnswer])
+  // Streamed text is grouped before it is published (see lib/stream-batch).
+  const batch = useMemo(
+    () =>
+      createTextBatcher((chunk) => {
+        const id = idRef.current
+        const replace = pendingReplaceRef.current
+        pendingReplaceRef.current = false
+        updateAnswer((a) =>
+          a && a.id === id ? { ...a, text: replace ? chunk : a.text + chunk, awaitingFirst: false } : a
+        )
+      }),
+    [updateAnswer]
+  )
 
   const finishCurrent = useCallback(
     (completion: 'complete' | 'incomplete', error: string | null, stoppedByUser = false): AnswerState | null => {
       const id = idRef.current
       if (!id) return answerRef.current
-      flush() // includes current tokens that have not reached their animation frame or first paint
+      batch.flush() // includes current tokens that have not been published yet
       idRef.current = '' // terminal ownership ends now; duplicate or late IPC events are inert
       if (completion === 'incomplete') cardsRef.current?.invalidate('incomplete')
       const noOutput = pendingReplaceRef.current
@@ -355,28 +356,24 @@ export function useAsk(): {
           : a
       )
     },
-    [flush, updateAnswer]
+    [batch, updateAnswer]
   )
 
   useEffect(() => {
     const offDelta = window.toto.onDelta((d: StreamDelta) => {
+      kept.add(d.id, d.text)
       if (!idRef.current || d.id !== idRef.current) return
-      pendingRef.current += d.text
-      // Flush the FIRST token synchronously — that's the moment perceived latency is set; a RAF here would
-      // add ~16ms to time-to-first-token. Everything after is batched per frame to avoid O(n^2) re-lexing.
-      if (!firstTokenSentRef.current) {
-        firstTokenSentRef.current = true
-        flush()
+      // The first chunk publishes synchronously: that moment sets perceived latency.
+      if (batch.push(d.text)) {
         // Painted-or-finished, not replaced: a newer request owning idRef means this card was swapped out.
         if (lastReqRef.current?.mode === 'suggest') {
           if (answerRef.current?.id === d.id) cards().painted(answerRef.current)
           reportDisplayReceiptWhenPainted(d.id, () => idRef.current === d.id || !idRef.current)
         }
-      } else if (!rafRef.current) {
-        rafRef.current = requestAnimationFrame(flush)
       }
     })
     const offDone = window.toto.onDone((d: StreamDone) => {
+      kept.end(d.id, true)
       if (!idRef.current || d.id !== idRef.current) return
       const final = finishCurrent('complete', null)
       if (lastReqRef.current?.mode === 'suggest' && final?.id === d.id && final.completion === 'complete') {
@@ -393,16 +390,16 @@ export function useAsk(): {
               provider: m.provider,
               tier: m.tier,
               instant: m.instant,
-              cached: m.cached,
-              savedTokens: m.savedTokens,
-              // Screen grounding is MAIN's verdict, not ours: run() below can only set usedScreen from
-              // the INTENT flag it sent, and on the fast path main decides at send time whether its on-device description still existed (MQA-180). Absent = no verdict (plain/vision asks), so the optimistic value stands.
+              ...savedFlagsFromMeta(m),
+              deeper: m.deeper,
+              // Screen grounding is MAIN's verdict (MQA-180): run() only knows the intent it sent. Absent = no verdict.
               ...(screenFlagsFromMeta(m.usedScreen, lastReqRef.current) ?? {})
             }
           : a
       )
     })
     const offErr = window.toto.onError((e: StreamError) => {
+      kept.end(e.id, false)
       if (!idRef.current || e.id !== idRef.current) return
       // Cancellation detaches before IPC. A still-owned error is real even if it says "abort" or "cancel"; keep partial text, never swallow it.
       finishCurrent('incomplete', e.message || 'The request failed. Try again.')
@@ -412,19 +409,14 @@ export function useAsk(): {
       offDone()
       offMeta()
       offErr()
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      batch.cancel()
     }
-  }, [cards, finishCurrent, flush, updateAnswer])
+  }, [batch, cards, finishCurrent, updateAnswer])
 
   const resetBuffer = useCallback((): void => {
-    pendingRef.current = ''
-    firstTokenSentRef.current = false // next request sync-flushes its own first token
+    batch.reset() // next request publishes its own first chunk at once
     pendingReplaceRef.current = true // next request's first chunk replaces (not appends to) old text
-    if (rafRef.current) {
-      cancelAnimationFrame(rafRef.current)
-      rafRef.current = 0
-    }
-  }, [])
+  }, [batch])
 
   const run = useCallback(
     (req: AskRequest, replay: false | 'retry' | 'deeper' = false): string => {
@@ -438,20 +430,14 @@ export function useAsk(): {
       // Deliberately keep the PREVIOUS answer's text on screen (not blanked to '') until this request's
       // first real chunk lands — see pendingReplaceRef above.
       //
-      // startTransition: this is the update that mounts <Answer>/<Copilot> for the FIRST time in a fresh
-      // session (answer flips null -> non-null), in DIRECT response to synchronous input (Enter keydown, a
-      // toolbar click). Those are lazy-loaded chunks (App.tsx) with no Suspense boundary around their
-      // inline bar-body render slot — if the chunk hasn't resolved yet, an un-transitioned update suspends
-      // mid-synchronous-input and React throws #426 ("Métis hit a snag"), exactly like the view-switch
-      // hazard App.tsx's setView already documents and fixes the same way. Reproduced physically via
-      // Spotlight Ref's ask.fail() (no provider gate, so it's the very first render in a fresh session) —
-      // App.tsx also warms both chunks on mount to shrink the window further, but that alone does not
-      // prevent the crash: React always suspends a lazy component's very FIRST render attempt regardless of
-      // whether the module is already cached, so the transition wrap is the actual fix; the warm-up just
-      // makes it resolve on the very next tick instead of after a real network/parse wait.
+      // startTransition: this update mounts <Answer>/<Copilot> for the FIRST time in a session (answer goes from null),
+      // in direct response to synchronous input (Enter, a toolbar click). They are lazy chunks with no Suspense boundary
+      // around their bar-body slot, and React suspends a lazy component's very first render even when the module is
+      // cached, so an update outside a transition throws #426 ("Métis hit a snag"), the same hazard App.tsx's setView
+      // documents. Reproduced with Spotlight Ref's ask.fail() (no provider gate, so the first render of a session).
+      // App.tsx also warms both chunks on mount, which shrinks the window but does not prevent the crash.
       //
-      // Follow-up asks (Answer already mounted): paint synchronously so the first stream delta never races
-      // a deferred transition and drops / delays TTFT.
+      // Follow-up asks (Answer already mounted) paint synchronously, so the first delta never races a transition.
       const shown = answerRef.current
       previousCardRef.current =
         req.mode === 'suggest' && shown?.ephemeral && shown.completion === 'complete' && shown.text
@@ -519,10 +505,11 @@ export function useAsk(): {
   )
 
   const cancel = useCallback(
-    (by?: 'user') => {
+    (by?: 'user' | 'keep') => {
       const id = idRef.current
       const snapshot = finishCurrent('incomplete', null, by === 'user') // drains and detaches BEFORE IPC; nothing to retain
-      if (id) void window.toto.cancel(id)
+      // Leaving a meeting ('keep') lets its summary run on; everything else is cancelled.
+      if (id && !(by === 'keep' && kept.keep(id, lastReqRef.current?.mode, snapshot))) void window.toto.cancel(id)
       return snapshot
     },
     [finishCurrent]
@@ -554,10 +541,7 @@ export function useAsk(): {
   // One deliberate exception to "exactly": main's fresh-question boundary (IPC.askStart) re-evaluates at
   // replay time, so a replay outside a meeting with follow-up memory off (the default) — or past the idle
   // window — answers fresh, same as any other plain ask. Contamination-free beats replay-continuity.
-  const retry = useCallback(
-    (): string => (lastReqRef.current ? run({ ...lastReqRef.current, bypassCache: true }, 'retry') : ''),
-    [run]
-  )
+  const retry = useCallback((transcript?: string): string => replayAsk(run, lastReqRef.current, transcript), [run])
 
   // "Go deeper": replay the last request (mode + image + history — subject to the same fresh-question boundary
   // as retry above) with the depth flag set, so the model expands its answer. It is a follow-up output: main

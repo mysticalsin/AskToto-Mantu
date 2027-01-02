@@ -8,10 +8,8 @@ import { PROVIDERS, requiresUserBaseUrl, type ProviderId } from '@shared/provide
  * NVIDIA's models list is public. A 200 from it is not success. The check then
  * POSTs {"model":"<id>","messages":[]} using an id from that list, skipping a
  * 404 or 410 and trying the next id. A 200 or 400 on that POST means the key
- * was accepted. A 400 is success only for that NVIDIA POST and for Cloudflare's
- * empty POST. xAI and Gemini still fail on a 400 from GET {base}/models.
- * Cloudflare's worker has no models route: an empty POST to chat completions
- * returns 400 after the key is accepted, and 401 when it is not.
+ * was accepted. A 400 is success only for that NVIDIA POST.
+ * xAI and Gemini still fail on a 400 from GET {base}/models.
  */
 export const API_KEY_PROBE_TIMEOUT_MS = 8_000
 
@@ -66,19 +64,7 @@ function endpointUrl(baseUrl: string, relative: string): { url: string } | { err
 function probeCall(provider: ProviderId, baseUrl: string): ProbeCall | { error: string } {
   if (provider === 'anthropic') return { url: ANTHROPIC_MODELS, method: 'GET', body: null }
   if (requiresUserBaseUrl(provider) && !baseUrl.trim()) {
-    return {
-      error:
-        provider === 'cloudflare'
-          ? 'Cloudflare needs your Worker URL in Advanced settings first.'
-          : 'Custom provider requires a base URL in Advanced settings.'
-    }
-  }
-  // The worker 404s every path except this POST, and it does that before reading the key.
-  // An empty body names no model, so a valid key stops at 400 and is never forwarded.
-  if (provider === 'cloudflare') {
-    const target = endpointUrl(baseUrl, 'chat/completions')
-    if ('error' in target) return target
-    return { url: target.url, method: 'POST', body: '{}' }
+    return { error: 'Custom provider requires a base URL in Advanced settings.' }
   }
   // OpenRouter answers GET /models with 200 before it reads the bearer.
   if (provider === 'openrouter') {
@@ -91,8 +77,20 @@ function probeCall(provider: ProviderId, baseUrl: string): ProbeCall | { error: 
   return { url: target.url, method: 'GET', body: null }
 }
 
+/** The sentence inside a provider's error body, so nobody is shown raw JSON. */
+function providerSentence(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown } | string; message?: unknown }
+    const error = parsed.error
+    const message = typeof error === 'string' ? error : (error?.message ?? parsed.message)
+    return typeof message === 'string' && message.trim() ? message : body
+  } catch {
+    return body
+  }
+}
+
 function failureText(status: number, body: string): string {
-  const text = body.replace(/\s+/g, ' ').trim().slice(0, 240)
+  const text = providerSentence(body).replace(/\s+/g, ' ').trim().slice(0, 240)
   if (status === 401 || status === 403) return text || 'This key was rejected.'
   if (status === 404) return 'This provider has no models list at that address.'
   if (status === 429) return text || 'The provider is rate-limiting this key.'
@@ -104,10 +102,10 @@ function isTimeout(error: unknown): boolean {
   return name === 'TimeoutError' || name === 'AbortError'
 }
 
-function networkFailure(error: unknown, key: string): ProbeResult {
+function networkFailure(error: unknown): ProbeResult {
   if (isTimeout(error)) return { ok: false, error: 'Timed out checking this key. Nothing was saved.' }
-  const message = scrubKey(error instanceof Error ? error.message : 'Could not reach the provider.', key)
-  return { ok: false, error: message || 'Could not reach the provider.' }
+  // The transport's own words ("fetch failed") name neither the problem nor the fix.
+  return { ok: false, error: 'Could not reach the provider. Check your connection. Nothing was saved.' }
 }
 
 function bearerHeaders(key: string, json: boolean): Record<string, string> {
@@ -207,20 +205,11 @@ async function probeOnce(input: ProbeInput, key: string): Promise<ProbeResult> {
       signal: AbortSignal.timeout(input.timeoutMs ?? API_KEY_PROBE_TIMEOUT_MS)
     })
   } catch (error) {
-    return networkFailure(error, key)
+    return networkFailure(error)
   }
   if (response.ok) {
     await discard(response)
     return { ok: true }
-  }
-  // A 400 is success only for this empty Cloudflare POST. NVIDIA handles its own POST.
-  if (input.provider === 'cloudflare' && target.method === 'POST' && response.status === 400) {
-    await discard(response)
-    return { ok: true }
-  }
-  if (input.provider === 'cloudflare' && response.status === 404) {
-    await discard(response)
-    return { ok: false, error: 'This Worker URL has no key check at that address.' }
   }
   return rejected(response.status, await readText(response), key)
 }
@@ -240,7 +229,7 @@ async function probeNvidia(input: ProbeInput, key: string): Promise<ProbeResult>
       signal
     })
   } catch (error) {
-    return networkFailure(error, key)
+    return networkFailure(error)
   }
   if (!listed.ok) return rejected(listed.status, await readText(listed), key)
   const ids = catalogIds(await readText(listed), key)
@@ -257,7 +246,7 @@ async function probeNvidia(input: ProbeInput, key: string): Promise<ProbeResult>
         signal
       })
     } catch (error) {
-      return networkFailure(error, key)
+      return networkFailure(error)
     }
     if (response.status === 404 || response.status === 410) {
       await discard(response)

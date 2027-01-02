@@ -534,13 +534,7 @@ export class DictationSession {
       return
     }
     turn.phase = 'listening'
-    turn.assistCtx = createAssistTurnContext(
-      turn.id,
-      this.deps.now(),
-      observation.target,
-      turn.language,
-      observation.surrounding
-    )
+    turn.assistCtx = createAssistTurnContext(turn.id, this.deps.now(), observation.target, turn.language, observation)
     this.deps.onTargetBound?.(observation)
     assistOnListening(this.deps.assist, turn.assistCtx)
     this.#audit('started')

@@ -68,6 +68,22 @@ describe('self-correction (V2)', () => {
     // Leading "Never mind" with nothing before it stays intact
     expect(applySelfCorrections('Never mind, I found the file.')).toBe('Never mind, I found the file.')
 
+    // A cue inside an ordinary sentence is not a command: the words stay.
+    for (const sentence of [
+      'Please do not scratch that paint when you move it.',
+      'If we cancel that order we lose the discount.',
+      'Do not forget that the report is due on Friday.',
+      'I will never mind a short delay.',
+      'Legal asked us to strike that clause from the contract.',
+      'They plan to scrap that project next quarter.',
+      'Thanks for the update. Please cancel that subscription today.',
+      'It is hard to forget that meeting.',
+      'I will never forget that.',
+      'There is no wait at the counter today.'
+    ]) {
+      expect(applySelfCorrections(sentence)).toBe(sentence)
+    }
+
     // Weak cues: >=2 substantive replacement words
     expect(applySelfCorrections("Let's meet at the cafe, no wait, let's stay in the office.")).toBe(
       "Let's stay in the office."

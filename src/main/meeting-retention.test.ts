@@ -1,16 +1,22 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, existsSync, symlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, symlinkSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { brainDir, readIndex, slugify } from './brain/store'
 import { saveMeeting } from './transcripts'
 import { sweepExpiredMeetings } from './recall'
+import { sweepPastRetention } from './meeting-retention-run'
 import type { Settings } from '@shared/ipc'
 import { useStorageForTests } from './infra/storage/meetings-storage'
 
 vi.mock('electron')
 
 let testSettings: Settings
-vi.mock('./store', () => ({ getSettings: () => testSettings }))
+vi.mock('./store', () => ({
+  getSettings: () => testSettings,
+  getApiKey: () => '',
+  getAllowedProviders: () => null
+}))
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -55,6 +61,23 @@ describe('retention sweep only purges files Métis provably wrote (SEC-T M6)', (
     const r = await sweepExpiredMeetings(30, deps)
     expect(r.deleted).toBe(1)
     expect(existsSync(old)).toBe(false)
+    expect(readIndex(testSettings).sourceRefreshRequested).toBeFalsy() // nothing is left to read again
+  })
+
+  it('has everything read afresh when what the second brain holds of a purged meeting could not be removed', async () => {
+    const old = await saveMeeting(testSettings, {
+      title: 'Old one',
+      mode: 'meeting',
+      startedAt: Date.now() - 100 * DAY,
+      lines: [],
+      recap: 'r'
+    })
+    // A folder stands for a stored reading that another program holds.
+    const stored = join(brainDir(testSettings), 'meetings', `${slugify(basename(old))}.json`)
+    mkdirSync(join(stored, 'held'), { recursive: true })
+
+    expect((await sweepExpiredMeetings(30, deps)).deleted).toBe(1)
+    expect(readIndex(testSettings).sourceRefreshRequested).toBe(true)
   })
 
   it('does not follow a symlink wearing a meeting name', async () => {
@@ -81,3 +104,15 @@ describe('retention sweep only purges files Métis provably wrote (SEC-T M6)', (
 function writeTarget(_real: string): string {
   return '---\ntype: meeting-transcript\ntitle: "Linked"\ndate: 2020-03-03T09:00:00.000Z\n---\n\nbody\n'
 }
+
+describe('a confirmed shorter window deletes at once', () => {
+  it('sweeps with the window as it stands, one run after the other', async () => {
+    const calls: number[] = []
+    const sweep = async (days: number) => {
+      calls.push(days)
+      return { deleted: 0 }
+    }
+    await Promise.all([sweepPastRetention(() => 90, sweep), sweepPastRetention(() => 30, sweep)])
+    expect(calls).toEqual([90, 30])
+  })
+})

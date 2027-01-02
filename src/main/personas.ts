@@ -3,12 +3,15 @@ import type { AskStart, ConversationMode, Profile } from '@shared/ipc'
 import { DEFAULT_ASK_CAVEMAN, type AskCavemanLevel } from '@shared/caveman-ask'
 import {
   summaryPromptFor,
+  templateRecapPrompt,
   INJECTION_GUARD,
   GROUNDING_RAIL,
   effectiveModePrompt,
   recapPromptFor,
+  OWNER_EVIDENCE_RULE,
   retargetForTypedAsk
 } from '@shared/prompts'
+import { chosenRecapTemplate } from './features/meetings/recap-templates'
 import { ANSWER_FIRST_RAIL, answerLengthInstruction } from '@shared/answer-first'
 import { codingLevelLine } from '@shared/coding-level'
 import { lockedSkillsAppendix } from './mode-skills'
@@ -151,7 +154,13 @@ export function buildSystemParts(
   askCaveman?: AskCavemanLevel,
   codingLevel?: string
 ): SystemParts {
-  const untrusted = req.mode === 'suggest' || req.mode === 'summary' || req.mode === 'recap' || req.mode === 'vision'
+  // A question about the screen arrives here as a plain answer with the text of the screen in `screenContext`.
+  const untrusted =
+    req.mode === 'suggest' ||
+    req.mode === 'summary' ||
+    req.mode === 'recap' ||
+    req.mode === 'vision' ||
+    !!req.screenContext
   const guard = untrusted ? INJECTION_GUARD : ''
   // Lead with the injection guard so the security boundary is the FIRST thing the model reads — before any
   // untrusted transcript/screen text further down (the model otherwise reads the hostile text first, then
@@ -164,11 +173,21 @@ export function buildSystemParts(
   // Personalize custom instruction is stable per machine: it belongs in the cached prefix.
   const prefix = systemPrompt && systemPrompt.trim() ? systemPrompt.trim() + '\n\n' : ''
 
+  // The picked template applies to recaps only; a "summarize so far" during a meeting carries no recapMode.
+  const template = req.mode === 'recap' || req.recapMode ? chosenRecapTemplate() : null
+  if (template && (req.mode === 'recap' || req.mode === 'summary')) {
+    const brief = req.mode === 'summary' ? '\nKeep every section brief: this runs on a small on-device model.' : ''
+    const cite = req.mode === 'recap' ? OWNER_EVIDENCE_RULE : ''
+    const cachedPrefix = lead + prefix + templateRecapPrompt(template.sections) + cite + brief + ctx + lang
+    return { cachedPrefix, volatile: '', mode: layoutMode }
+  }
+
   if (req.mode === 'summary') {
     return { cachedPrefix: lead + prefix + summaryPromptFor(layoutMode) + ctx + lang, volatile: '', mode: layoutMode }
   }
   if (req.mode === 'recap') {
-    return { cachedPrefix: lead + prefix + recapPromptFor(layoutMode) + ctx + lang, volatile: '', mode: layoutMode }
+    const cachedPrefix = lead + prefix + recapPromptFor(layoutMode) + OWNER_EVIDENCE_RULE + ctx + lang
+    return { cachedPrefix, volatile: '', mode: layoutMode }
   }
 
   // Fact-check (mode:'answer', kind:'factcheck') has a strict "Respond in EXACTLY this format … VERDICT: …"

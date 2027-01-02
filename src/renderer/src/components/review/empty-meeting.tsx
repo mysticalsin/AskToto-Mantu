@@ -1,15 +1,55 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, RotateCcw, Save } from 'lucide-react'
 import type { AnswerState } from '../../lib/ask-types'
 import { confirmAction } from '../../lib/navigation-guard'
 import type { ConfirmActionInput, NavigationGuardService } from '../../lib/navigation-guard'
-import { TextButton } from '../ui'
+import { Spinner, TextButton } from '../ui'
+import { MIC_WAS_UNAVAILABLE, readSpeechProblem, subscribeSpeechProblem } from '../../lib/listen-stop-drain'
 
 /** Why Save is unavailable for a meeting that captured no speech. */
 export const NOTHING_TO_SAVE = 'Nothing to save: no speech was heard.'
 
 /** Shown when a listen has no speech, so Generate and Save are not silent no-ops. */
 export const NOTHING_TO_SAVE_OR_GENERATE = 'Nothing was transcribed, so there is nothing to generate or save.'
+
+/** A meeting with no line is saved only for what the person wrote in it. */
+export const NOTHING_TRANSCRIBED_SAVED = 'Nothing was transcribed. Your own notes are saved.'
+
+/** The reason while Stop is still decoding: nothing can be said yet about what was captured. */
+export const STILL_FINISHING = 'The transcript is still being finished.'
+
+/**
+ * Why this Review has no lines. "Nothing was transcribed" is only for a model that worked and heard nothing: while
+ * Stop decodes, or after a failure, the true reason is shown. A reopened past meeting has no live Listen.
+ */
+export function useEmptyReason(finishing?: boolean, isPastMeeting?: boolean, saved?: boolean): string {
+  const problem = useSyncExternalStore(subscribeSpeechProblem, readSpeechProblem, readSpeechProblem)
+  if (isPastMeeting) return NOTHING_TO_SAVE_OR_GENERATE
+  return finishing ? STILL_FINISHING : (problem ?? (saved ? NOTHING_TRANSCRIBED_SAVED : NOTHING_TO_SAVE_OR_GENERATE))
+}
+
+/** The reason on the review page, with the way to fix it where the app has one. */
+export function EmptyWhy({ text }: { text: string }): JSX.Element {
+  return (
+    <>
+      {text}
+      {text === MIC_WAS_UNAVAILABLE && (
+        <TextButton onClick={() => void window.toto.openPermissionSettings('microphone')}>
+          Open Microphone settings
+        </TextButton>
+      )}
+    </>
+  )
+}
+
+/** Stop is decoding. Quit waits about 2 s, so say what quitting costs. */
+export function FinishingNote(): JSX.Element {
+  return (
+    <div className="flex items-center gap-2 py-1 text-[13px] text-[color:var(--color-ink-2)]">
+      <Spinner size={13} /> finishing transcript… Keep Métis open: quitting now loses what is not transcribed yet.
+    </div>
+  )
+}
 
 export const ALREADY_SAVED = 'Already saved to your meetings folder.'
 
@@ -64,9 +104,11 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
 export function ColdCallIdle({
   canGenerate,
   onRetryCoaching,
-  coaching
+  coaching,
+  emptyWhy = NOTHING_TO_SAVE_OR_GENERATE
 }: {
   canGenerate: boolean
+  emptyWhy?: string
   onRetryCoaching?: () => void | Promise<unknown>
   coaching: AnswerState | null
 }): JSX.Element {
@@ -89,7 +131,7 @@ export function ColdCallIdle({
   if (!canGenerate) {
     return (
       <div className="flex items-center justify-between gap-2 py-1">
-        <span className="text-[13px] text-[color:var(--color-ink-3)]">{NOTHING_TO_SAVE_OR_GENERATE}</span>
+        <span className="text-[13px] text-[color:var(--color-ink-3)]">{emptyWhy}</span>
       </div>
     )
   }
@@ -158,11 +200,12 @@ export function ColdCallIdle({
 export function saveBlockedReason(
   lines: number,
   savedPath: string | null | undefined,
-  streaming: boolean
+  streaming: boolean,
+  emptyWhy = NOTHING_TO_SAVE_OR_GENERATE
 ): string | undefined {
   if (savedPath) return ALREADY_SAVED
   if (streaming) return WAIT_FOR_SUMMARY
-  if (lines === 0) return NOTHING_TO_SAVE_OR_GENERATE
+  if (lines === 0) return emptyWhy
   return undefined
 }
 
@@ -188,8 +231,10 @@ export function ReviewSaveButton({
   onSave,
   lines,
   savedPath,
-  streaming
+  streaming,
+  emptyWhy
 }: {
+  emptyWhy?: string
   onSave: () => void
   lines: number
   savedPath?: string | null
@@ -205,7 +250,7 @@ export function ReviewSaveButton({
     },
     []
   )
-  const blocked = saveBlockedReason(lines, savedPath, streaming)
+  const blocked = saveBlockedReason(lines, savedPath, streaming, emptyWhy)
   if (savedPath && phase !== 'saving') return <SavedMark />
   const onClick = (): void => {
     if (blocked || busy.current) return
@@ -270,6 +315,8 @@ export const emptyMeeting = {
   Note: EmptyMeetingNote,
   SaveButton: ReviewSaveButton,
   ColdCall: ColdCallIdle,
+  Finishing: FinishingNote,
+  Why: EmptyWhy,
   canGenerate: coachingCanGenerate
 }
 
@@ -280,9 +327,14 @@ export const emptyMeeting = {
 export async function confirmEmptyDisregard(
   guard: NavigationGuardService,
   lineCount: number,
-  savedPath?: string | null
+  savedPath?: string | null,
+  emptyWhy = NOTHING_TO_SAVE_OR_GENERATE
 ): Promise<boolean> {
-  return lineCount > 0 || !!savedPath || confirmAction(guard, EMPTY_DISREGARD_CONFIRMATION)
+  const asked =
+    emptyWhy === NOTHING_TO_SAVE_OR_GENERATE
+      ? EMPTY_DISREGARD_CONFIRMATION
+      : { ...EMPTY_DISREGARD_CONFIRMATION, message: `${emptyWhy} Disregarding this meeting removes it for good.` }
+  return lineCount > 0 || !!savedPath || confirmAction(guard, asked)
 }
 
 /** The Disregard button's click handler: runs `onDiscard` once confirmEmptyDisregard allows it. */
@@ -290,10 +342,11 @@ export function disregardHandler(
   guard: NavigationGuardService,
   lineCount: number,
   onDiscard?: () => void,
-  savedPath?: string | null
+  savedPath?: string | null,
+  emptyWhy?: string
 ): () => void {
   return () => {
-    void confirmEmptyDisregard(guard, lineCount, savedPath).then((ok) => {
+    void confirmEmptyDisregard(guard, lineCount, savedPath, emptyWhy).then((ok) => {
       if (ok) onDiscard?.()
     })
   }

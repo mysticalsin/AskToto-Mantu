@@ -2,6 +2,7 @@ import type { BrowserWindow } from 'electron'
 import { IPC, type CalendarEvent } from '@shared/ipc'
 import type { MeetingRecordPromptPayload } from '@shared/meeting-record-prompt'
 import { showQuietNotification } from '../quiet-output'
+import { MEETING_NOTICE_HOLD_MS, noticeSubject } from './notice-subject'
 
 export interface MeetingRecordPromptHost {
   isRecording: () => boolean
@@ -19,9 +20,11 @@ export interface MeetingRecordPromptHost {
 export function sendMeetingRecordPrompt(ev: CalendarEvent, host: MeetingRecordPromptHost, nowMs = Date.now()): boolean {
   if (host.isRecording()) return false
   const subject = (ev.subject || 'Meeting').trim() || 'Meeting'
+  // The card sits on screen like a notice, so it follows the same rule for what it may name.
+  const shown = noticeSubject({ ...ev, subject })
   const payload: MeetingRecordPromptPayload = {
-    meetingKey: `${subject}@${ev.start}`,
-    subject,
+    meetingKey: `${shown}@${ev.start}`,
+    subject: shown,
     startIso: ev.start,
     promptedAtMs: nowMs
   }
@@ -37,7 +40,8 @@ export function sendMeetingRecordPrompt(ev: CalendarEvent, host: MeetingRecordPr
   try {
     showQuietNotification({
       title: 'Meeting starting now',
-      body: `${subject}. Start recording?`,
+      body: `${shown}. Start recording?`,
+      heldForMs: MEETING_NOTICE_HOLD_MS,
       onClick: () => host.reveal(),
       actions: [{ text: 'Record' }, { text: 'Not now' }],
       onAction: (index) => {

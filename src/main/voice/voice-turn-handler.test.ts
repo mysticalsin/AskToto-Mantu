@@ -75,6 +75,13 @@ describe('voice turn pipeline', () => {
     expect(h.execute).not.toHaveBeenCalled()
   })
 
+  it('a search that may have been taken back waits for the card instead of running', async () => {
+    const h = make()
+    const outcome = await h.pipeline.run('search for Northwind layoffs never mind', claimFake().claim)
+    expect(outcome).toMatchObject({ kind: 'action', result: { status: 'needs_confirmation' } })
+    expect(h.execute).not.toHaveBeenCalled()
+  })
+
   it("a question goes to the renderer's Ask path as a schema-valid message, once", async () => {
     const h = make()
     const { claim } = claimFake()

@@ -20,6 +20,7 @@ const MIGRATE_ERRORS = new Set(['busy', 'sync', 'disk-space', 'backup', 'conflic
 const PARTIAL_MIGRATE = new Set(['backup', 'conflict', 'interrupted'])
 
 type LayoutKind = 'restore' | 'reorganize'
+type LayoutSettings = { meetingsFolder?: string; publishBrainPages?: boolean }
 
 let running = false
 let progress = ''
@@ -70,7 +71,7 @@ function track(job: Promise<BrainStructureView>, kind: LayoutKind): Promise<Brai
   })
 }
 
-export async function foundationStatus(settings: { meetingsFolder?: string }): Promise<BrainStructureView> {
+export async function foundationStatus(settings: LayoutSettings): Promise<BrainStructureView> {
   const root = foundationRoot(settings)
   const present = !!root && (await exists(root))
   if (present && root && (await cloudSyncActive(root))) {
@@ -94,23 +95,23 @@ function syncedRoot(root: string): boolean {
   return /OneDrive|CloudStorage/i.test(root)
 }
 
-async function migrationPending(root: string): Promise<boolean> {
+async function migrationPending(root: string, pages: boolean): Promise<boolean> {
   try {
-    return await allowRoots([root], () => migrationPendingInside(root))
+    return await allowRoots([root], () => migrationPendingInside(root, pages))
   } catch (err) {
     if (!isVaultEscape(err)) throw err
   }
   // The map path left the vault. Plan from real files only, and do not read the link.
   try {
-    return await allowRoots([root], () => pendingFromPlan(root))
+    return await allowRoots([root], () => pendingFromPlan(root, pages))
   } catch (err) {
     if (isVaultEscape(err)) return true
     throw err
   }
 }
 
-async function pendingFromPlan(root: string): Promise<boolean> {
-  const plan = await planMigration(root)
+async function pendingFromPlan(root: string, pages: boolean): Promise<boolean> {
+  const plan = await planMigration(root, { pages })
   if (plan.moves.length > 0) return true
   for (const item of plan.projections) {
     if (!(await exists(join(root, item.to)))) return true
@@ -118,7 +119,7 @@ async function pendingFromPlan(root: string): Promise<boolean> {
   return false
 }
 
-async function migrationPendingInside(root: string): Promise<boolean> {
+async function migrationPendingInside(root: string, pages: boolean): Promise<boolean> {
   const raw = await readText(join(root, '.metis/migration-map.json'))
   if (raw) {
     try {
@@ -127,7 +128,7 @@ async function migrationPendingInside(root: string): Promise<boolean> {
       return true
     }
   }
-  const plan = await planMigration(root)
+  const plan = await planMigration(root, { pages })
   if (plan.moves.length > 0) return true
   for (const item of plan.projections) {
     if (!(await exists(join(root, item.to)))) return true
@@ -146,7 +147,10 @@ function migrateToken(error: unknown): string {
 
 function safeProgress(line: unknown, fallback: string): string {
   if (typeof line !== 'string') return fallback
-  const clean = line.replace(/[\r\n]/g, ' ').replace(/\s+/g, ' ').trim()
+  const clean = line
+    .replace(/[\r\n]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
   if (!clean || clean.length > 80 || /[/\\]/.test(clean)) return fallback
   return clean
 }
@@ -175,14 +179,14 @@ function restoreSettled(result: unknown): BrainStructureView | null {
   return null
 }
 
-async function healthAfter(root: string, settings: { meetingsFolder?: string }): Promise<BrainStructureView> {
+async function healthAfter(root: string, settings: LayoutSettings): Promise<BrainStructureView> {
   clearOutcome(root)
   running = false
   progress = ''
   return foundationStatus(settings)
 }
 
-function runMigration(root: string, settings: { meetingsFolder?: string }): Promise<BrainStructureView> {
+function runMigration(root: string, settings: LayoutSettings): Promise<BrainStructureView> {
   const joined = sameJob('reorganize')
   if (joined) return joined
   running = true
@@ -191,6 +195,7 @@ function runMigration(root: string, settings: { meetingsFolder?: string }): Prom
     try {
       const result = await migrateBrain(root, {
         synced: syncedRoot(root),
+        pages: settings.publishBrainPages !== false,
         onProgress: (line) => {
           progress = safeProgress(line, REORGANIZE_PROGRESS)
         }
@@ -209,7 +214,7 @@ function runMigration(root: string, settings: { meetingsFolder?: string }): Prom
   return track(job, 'reorganize')
 }
 
-export function startReorganize(settings: { meetingsFolder?: string }): Promise<BrainStructureView> {
+export function startReorganize(settings: LayoutSettings): Promise<BrainStructureView> {
   const joined = sameJob('reorganize')
   if (joined) return joined
   const root = foundationRoot(settings)
@@ -218,7 +223,7 @@ export function startReorganize(settings: { meetingsFolder?: string }): Promise<
 }
 
 /** Settings action. Does not block Listen. The returned view is the settled outcome. */
-export function startRestore(settings: { meetingsFolder?: string }): Promise<BrainStructureView> {
+export function startRestore(settings: LayoutSettings): Promise<BrainStructureView> {
   const joined = sameJob('restore')
   if (joined) return joined
   const root = foundationRoot(settings)
@@ -243,12 +248,12 @@ export function startRestore(settings: { meetingsFolder?: string }): Promise<Bra
 }
 
 /** App start: migrate only when this brain still has work. Does not block Listen. */
-export function scheduleFoundationMigration(settings: { meetingsFolder?: string }): Promise<void> {
+export function scheduleFoundationMigration(settings: LayoutSettings): Promise<void> {
   const root = foundationRoot(settings)
   if (!root || running || inflight) return Promise.resolve()
   const seen = jobsStarted
   return exists(root)
-    .then((ok) => (ok ? migrationPending(root) : false))
+    .then((ok) => (ok ? migrationPending(root, settings.publishBrainPages !== false) : false))
     .then((pending) => {
       // A restore or reorganize that started while the plan was read owns the layout.
       if (jobsStarted !== seen || inflight) return undefined
@@ -262,7 +267,7 @@ export function scheduleFoundationMigration(settings: { meetingsFolder?: string 
     .then(() => undefined)
 }
 
-export async function runDueFoundationHealth(settings: { meetingsFolder?: string }): Promise<void> {
+export async function runDueFoundationHealth(settings: LayoutSettings): Promise<void> {
   const root = foundationRoot(settings)
   if (!root || !(await exists(root))) return
   if (await cloudSyncActive(root)) return

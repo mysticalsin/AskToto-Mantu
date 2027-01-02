@@ -18,6 +18,7 @@ import {
   parseQaEntries,
   parseTagsList,
   normalizeTagList,
+  containsMarkdownTable,
   type ParsedActionItem,
   type RecapQaEntry
 } from './recap-section-parser'
@@ -169,15 +170,21 @@ function KeyQaSectionCard({ heading, body }: { heading: string; body: string }):
   )
 }
 
-function ActionItemsSectionCard({ heading, body }: { heading: string; body: string }): JSX.Element {
-  const items: ParsedActionItem[] = isEmptyRecapBody(body) ? [] : parseActionItems(body)
-  const [checkedMap, setCheckedMap] = useState<Record<number, boolean>>(() => {
-    const init: Record<number, boolean> = {}
-    items.forEach((item, idx) => {
-      if (item.initialDone) init[idx] = true
-    })
-    return init
-  })
+const actionItemsOf = (body: string): ParsedActionItem[] => (isEmptyRecapBody(body) ? [] : parseActionItems(body))
+
+function ActionItemsSectionCard({
+  heading,
+  body,
+  onToggle
+}: {
+  heading: string
+  body: string
+  onToggle?: (index: number, done: boolean) => void
+}): JSX.Element {
+  const items = actionItemsOf(body)
+  // Ticks of a text that cannot be saved. With `onToggle` the text holds them, so a failed save shows.
+  const [checkedMap, setCheckedMap] = useState<Record<number, boolean>>({})
+  const isDone = (idx: number): boolean => (onToggle ? undefined : checkedMap[idx]) ?? items[idx]!.initialDone
 
   if (items.length === 0) {
     return (
@@ -193,10 +200,11 @@ function ActionItemsSectionCard({ heading, body }: { heading: string; body: stri
     )
   }
 
-  const doneCount = items.reduce((acc, _item, idx) => acc + (checkedMap[idx] ? 1 : 0), 0)
+  const doneCount = items.reduce((acc, _item, idx) => acc + (isDone(idx) ? 1 : 0), 0)
 
   const toggleItem = (idx: number): void => {
-    setCheckedMap((prev) => ({ ...prev, [idx]: !prev[idx] }))
+    if (onToggle) onToggle(idx, !isDone(idx))
+    else setCheckedMap((prev) => ({ ...prev, [idx]: !isDone(idx) }))
   }
 
   return (
@@ -230,7 +238,7 @@ function ActionItemsSectionCard({ heading, body }: { heading: string; body: stri
 
       <div className="mt-2.5 flex flex-col gap-1.5">
         {items.map((item, idx) => {
-          const done = Boolean(checkedMap[idx])
+          const done = isDone(idx)
           return (
             <div
               key={idx}
@@ -429,7 +437,8 @@ export function ModeRecapView({
   title,
   editable,
   onDoubleClickEdit,
-  onTagsChange
+  onTagsChange,
+  onActionToggle
 }: {
   mode: string
   sections: ModeRecapSectionView[]
@@ -437,6 +446,7 @@ export function ModeRecapView({
   editable?: boolean
   onDoubleClickEdit?: () => void
   onTagsChange?: (nextTags: string[]) => void
+  onActionToggle?: (index: number, done: boolean) => void
 }): JSX.Element {
   const shown = canonicalizeModeId(mode) || 'general'
   const label = Object.prototype.hasOwnProperty.call(BUILTIN_MODE_LABELS, shown)
@@ -449,6 +459,15 @@ export function ModeRecapView({
   const ordered = sections
     .map((section, index) => ({ ...section, index, rank: ranks.get(section.heading.toLowerCase()) ?? layout.length }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
+
+  // An item's number counts the action sections as written, not as laid out here.
+  const actionOffsets = new Map<number, number>()
+  let actionCount = 0
+  sections.forEach((s, index) => {
+    if (classifyRecapSection(s.heading) !== 'action') return
+    actionOffsets.set(index, actionCount)
+    actionCount += actionItemsOf(s.body).length
+  })
 
   const hasTagsSection = ordered.some((s) => Boolean(s.body) && classifyRecapSection(s.heading) === 'tags')
 
@@ -481,7 +500,14 @@ export function ModeRecapView({
         const kind = classifyRecapSection(s.heading)
         const key = `${s.heading}-${s.index}`
         if (kind === 'qa') return <KeyQaSectionCard key={key} heading={s.heading} body={s.body} />
-        if (kind === 'action') return <ActionItemsSectionCard key={key} heading={s.heading} body={s.body} />
+        if (kind === 'action') {
+          const offset = actionOffsets.get(s.index)!
+          const toggle =
+            onActionToggle && !containsMarkdownTable(s.body)
+              ? (idx: number, done: boolean) => onActionToggle(offset + idx, done)
+              : undefined
+          return <ActionItemsSectionCard key={key} heading={s.heading} body={s.body} onToggle={toggle} />
+        }
         if (kind === 'tags')
           return <TagsSectionCard key={key} heading={s.heading} body={s.body} onTagsChange={onTagsChange} />
         return <DefaultSectionCard key={key} heading={s.heading} body={s.body} />

@@ -118,7 +118,14 @@ describe('useStableSpeakerChoices and TranscriptParagraphRow memo stability', ()
       copyError: null,
       onCopy: () => undefined
     })
-    const choicesBefore = mounted.byType(SpeakerNameChoices)
+    // The rows are one memoized component, so they are mounted on their own with the props they were handed.
+    const choices = (): ReturnType<typeof mounted.byType> => {
+      const [rows] = mounted.all().filter((el) => 'choiceLabels' in el.props)
+      return mountComponent((rows.type as unknown as { type: never }).type, rows.props as never).byType(
+        SpeakerNameChoices
+      )
+    }
+    const choicesBefore = choices()
     expect(choicesBefore).toHaveLength(3)
     const firstLabels = choicesBefore[0].props.labels
     expect(firstLabels).toEqual(['Alice Martin'])
@@ -126,7 +133,7 @@ describe('useStableSpeakerChoices and TranscriptParagraphRow memo stability', ()
     mounted.update({
       speechLines: [...initial, { speaker: 'them', name: 'Speaker 2', text: 'Four.', t: 4_000 }]
     })
-    const choicesAfter = mounted.byType(SpeakerNameChoices)
+    const choicesAfter = choices()
     expect(choicesAfter).toHaveLength(4)
     expect(choicesAfter[0].props.labels).toBe(firstLabels)
     mounted.unmount()

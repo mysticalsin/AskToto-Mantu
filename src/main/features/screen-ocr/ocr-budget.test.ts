@@ -32,42 +32,19 @@ function looks(changing: boolean, ms: number): number {
   return reads
 }
 
-function percentile(values: number[], p: number): number {
-  const sorted = [...values].sort((a, b) => a - b)
-  const index = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))
-  return sorted[index] ?? 0
-}
-
-/** Cumulative lateness of `count` timers spaced by `gapMs`. */
-async function tickLateness(count: number, gapMs: number): Promise<number[]> {
-  const lates: number[] = []
-  const started = performance.now()
-  await new Promise<void>((resolve) => {
-    let n = 0
-    const tick = (): void => {
-      lates.push(Math.max(0, performance.now() - started - (n + 1) * gapMs))
-      n += 1
-      if (n >= count) resolve()
-      else setTimeout(tick, gapMs)
-    }
-    setTimeout(tick, gapMs)
-  })
-  return lates
-}
-
-function delayedReader(delayMs: number) {
+/** A reader that answers only when the test says so. */
+function heldReader() {
+  const asked: string[] = []
   let onMessage: ((message: unknown) => void) | null = null
   return {
+    asked,
+    answer() {
+      for (const id of asked) {
+        onMessage?.({ id, flat: 'sample board', text: { width: 8, height: 8, lines: [] }, pictures: [] })
+      }
+    },
     postMessage(message: unknown) {
-      const id = (message as { id?: string }).id
-      setTimeout(() => {
-        onMessage?.({
-          id,
-          flat: 'sample board',
-          text: { width: 8, height: 8, lines: [] },
-          pictures: []
-        })
-      }, delayMs)
+      asked.push(String((message as { id?: string }).id))
     },
     on(event: 'message' | 'exit', listener: (message: unknown) => void) {
       if (event === 'message') onMessage = listener
@@ -144,15 +121,21 @@ describe('OCR budget', () => {
     expect(ageMs).toBe(0)
   })
 
-  it('keeps a timer on schedule beside ocrFrames().readText', async () => {
-    const alone = percentile(await tickLateness(8, 20), 95)
-    installOcrFrameParentForTest(() => delayedReader(180))
-    const pending = ocrFrames().readText('QUJD')
-    const during = percentile(await tickLateness(8, 20), 95)
-    const text = await pending
-    console.log(`OCR_BUDGET_READ_PUMP ${JSON.stringify({ during, alone, text })}`)
-    expect(text).toBe('sample board')
-    // The 180 ms helper is async. A blocking read would add that stall on top of this machine.
-    expect(during).toBeLessThan(alone + 50)
+  it('leaves the main process free while ocrFrames().readText waits for the reader', async () => {
+    const reader = heldReader()
+    installOcrFrameParentForTest(() => reader)
+    let answered = false
+    const pending = ocrFrames()
+      .readText('QUJD')
+      .then((text) => {
+        answered = true
+        return text
+      })
+    // No clock: the reader answers only after these timers, so a read that waited for it on this thread would never end.
+    for (let tick = 0; tick < 8; tick++) await new Promise((resolve) => setTimeout(resolve, 1))
+    expect(reader.asked).toHaveLength(1)
+    expect(answered).toBe(false)
+    reader.answer()
+    expect(await pending).toBe('sample board')
   })
 })

@@ -13,6 +13,8 @@ export const MEETING_WORKFLOWS_IPC = {
   saveRecapTemplate: 'meetingWorkflows:saveRecapTemplate',
   deleteRecapTemplate: 'meetingWorkflows:deleteRecapTemplate',
   matchRecapTemplate: 'meetingWorkflows:matchRecapTemplate',
+  getDefaultRecapTemplate: 'meetingWorkflows:getDefaultRecapTemplate',
+  setDefaultRecapTemplate: 'meetingWorkflows:setDefaultRecapTemplate',
   listAutoFilingRules: 'meetingWorkflows:listAutoFilingRules',
   saveAutoFilingRule: 'meetingWorkflows:saveAutoFilingRule',
   deleteAutoFilingRule: 'meetingWorkflows:deleteAutoFilingRule',
@@ -110,6 +112,8 @@ export const SaveRecapTemplateInputSchema = z
   })
   .strict()
 export type SaveRecapTemplateInput = z.infer<typeof SaveRecapTemplateInputSchema>
+
+export const SetDefaultRecapTemplateInputSchema = z.object({ id: z.string().trim().min(1).max(80).nullable() }).strict()
 
 export const MatchRecapTemplateInputSchema = z
   .object({
@@ -236,12 +240,24 @@ export const DailyDigestEntrySchema = z
     kind: DailyDigestEntryKindSchema,
     title: z.string().max(200),
     timestamp: z.string().min(1).max(64),
-    wordCount: z.number().int().nonnegative(),
+    /** Absent when the words could not be read just now. */
+    wordCount: z.number().int().nonnegative().optional(),
     durationSec: z.number().nonnegative().optional(),
     preview: z.string().max(400).optional()
   })
   .strict()
 export type DailyDigestEntry = z.infer<typeof DailyDigestEntrySchema>
+
+/** The words of these entries, and whether one of them could not be counted. */
+export function digestWordTotal(entries: readonly Pick<DailyDigestEntry, 'wordCount'>[]): {
+  count: number
+  partial: boolean
+} {
+  return {
+    count: entries.reduce((sum, entry) => sum + (entry.wordCount ?? 0), 0),
+    partial: entries.some((entry) => entry.wordCount === undefined)
+  }
+}
 
 export const DailyDigestBlockSchema = z
   .object({

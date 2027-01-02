@@ -16,7 +16,7 @@ describe('SpeechSlotControl', () => {
   it('offers one Local or Cloud choice and defaults to Local', () => {
     const html = renderToStaticMarkup(createElement(SpeechSlotControl, { settings: base, patch: () => undefined }))
     expect(html).toContain('aria-label="Transcription source"')
-    expect(html).toContain('Local · Parakeet Ultra')
+    expect(html).toContain('Local · Parakeet v3')
     expect(html).toContain('Cloud · Nova-3')
     expect(html).toContain('value="local"')
     expect(html).not.toContain('never switches to local')
@@ -64,7 +64,9 @@ describe('SpeechSlotControl', () => {
       })
     )
     expect(engineLocked).not.toMatch(/<select[^>]*disabled/)
-    expect(engineLocked).toContain('A different on-device engine is selected below.')
+    expect(engineLocked).toContain('Local · Whisper')
+    // Local is the stored engine itself, so no note calls it a different one.
+    expect(engineLocked).not.toContain('A different on-device engine')
   })
 
   it('does not present another hosted route as the Nova-3 choice', () => {
@@ -106,5 +108,14 @@ describe('SpeechSlotControl', () => {
       createElement(SpeechSlotControl, { settings: { ...base, asrEngine: 'apple' }, patch: () => undefined })
     )
     expect(apple).toContain('Local · Apple Speech')
+  })
+})
+
+describe('SpeechSlotControl with TinyASR', () => {
+  it('names it in the Local option', () => {
+    const html = renderToStaticMarkup(
+      createElement(SpeechSlotControl, { settings: { ...base, asrEngine: 'tinyasr' }, patch: () => undefined })
+    )
+    expect(html).toContain('Local · TinyASR')
   })
 })

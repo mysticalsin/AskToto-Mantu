@@ -11,8 +11,7 @@ import { existsSync, readFileSync } from 'node:fs'
 
 /**
  * Read a `const NAME = '...'` string literal straight out of a TypeScript source file, with no TS loader
- * (plain `node` cannot import a .ts file). Same technique check-cloudflare-key-valid.mjs already uses for
- * METIS_WORKER_URL / the Cloudflare default model, for the same reason: the placeholder this gate compares
+ * (plain `node` cannot import a .ts file). The placeholder this gate compares
  * against must never drift from the value the app actually falls back to at runtime.
  * @param {string} sourcePath - absolute path to the .ts file that declares the constant
  * @param {string} constName - the exact identifier, e.g. "DEV_OPERATOR_PUBLIC_KEY"

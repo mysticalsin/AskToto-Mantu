@@ -87,7 +87,8 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
     for (const name of Object.keys(process.env)) {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
-    setSettings({ meetingsFolder })
+    // A picked model keeps today's route: these cases are about failover and retry, not about which model reads first.
+    setSettings({ meetingsFolder, providerModels: { anthropic: 'claude-sonnet-4-6' } })
     createStreamMock.mockReset()
   })
 
@@ -267,6 +268,17 @@ describe('ingestFailureCounts (T6 6c)', () => {
       }
     })
     expect(ingestFailureCounts(idx)).toEqual({ failed: 3, exhausted: 1, topError: '404 page not found' })
+  })
+
+  it('says when the shared reason is that the files cannot be read here', () => {
+    const locked = { at: 1, ok: false, error: 'Meeting file could not be decrypted.', unreadable: {} }
+    const idx = BrainIndexSchema.parse({ ingested: { 'a.md': locked, 'b.md': locked, 'c.md': locked } })
+    expect(ingestFailureCounts(idx)).toEqual({
+      failed: 3,
+      exhausted: 0,
+      topError: 'Meeting file could not be decrypted.',
+      topErrorUnread: true
+    })
   })
 
   it('omits topError when no single error is shared by at least the threshold count', () => {

@@ -1,4 +1,10 @@
-import { isLowDeviceTier, readBridgedDeviceTier, type DeviceTier } from '@shared/perf-onboarding-compositor'
+import {
+  isLowDeviceTier,
+  noteSoftwareRendering,
+  readBridgedDeviceTier,
+  type DeviceTier
+} from '@shared/perf-onboarding-compositor'
+import { isSoftwareRendering } from './software-rendering-probe'
 
 /**
  * Hardware-adaptive visual quality tier for renderer surfaces.
@@ -64,7 +70,11 @@ export function orbCanvasDpr(tier: VisualQualityTier = resolveVisualQualityTier(
 }
 
 /** Stamps `data-quality-tier` on `document.documentElement` once at renderer startup. */
-export function installQualityTier(doc?: Document): VisualQualityTier {
+export function installQualityTier(
+  doc?: Document,
+  softwareRendering: () => boolean = isSoftwareRendering
+): VisualQualityTier {
+  noteSoftwareRendering(softwareRendering())
   const tier = resolveVisualQualityTier()
   const root = (doc ?? (typeof document !== 'undefined' ? document : undefined))?.documentElement
   if (root) root.dataset.qualityTier = tier

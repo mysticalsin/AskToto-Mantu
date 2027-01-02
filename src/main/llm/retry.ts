@@ -24,8 +24,7 @@ function errorBlob(err: unknown): { text: string; status: number | null } {
     statusCode?: unknown
     cause?: { code?: unknown; message?: unknown }
   }
-  const status =
-    typeof e.status === 'number' ? e.status : typeof e.statusCode === 'number' ? e.statusCode : null
+  const status = typeof e.status === 'number' ? e.status : typeof e.statusCode === 'number' ? e.statusCode : null
   const parts = [e.message, e.code, e.type, e.cause?.code, e.cause?.message]
     .filter((p) => p != null)
     .map((p) => String(p))
@@ -74,7 +73,11 @@ export function isProxyOperatorFault(err: unknown): boolean {
 
 /** The operator-facing sentence, without the routing marker the user has no use for. */
 export function stripProxyFaultMarker(message: string): string {
-  return message.split(PROXY_OPERATOR_FAULT_MARKER).join('').replace(/\s{2,}/g, ' ').trim()
+  return message
+    .split(PROXY_OPERATOR_FAULT_MARKER)
+    .join('')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
 }
 
 /**
@@ -86,14 +89,25 @@ export function isTransient(err: unknown): boolean {
   if (!text && status == null) return false
   if (ABORT_PATTERN.test(text)) return false
   // Auth is not transient — it has its own refresh-and-replay path. A 401 must never be retried here.
-  if (status === 401 || (status == null && AUTH_PATTERN.test(text) && !/\b5\d\d\b/.test(text)))
-    return false
+  if (status === 401 || (status == null && AUTH_PATTERN.test(text) && !/\b5\d\d\b/.test(text))) return false
   if (status != null) {
     if (status === 429) return true
     if (status >= 500 && status <= 599) return true
     if (status >= 400 && status <= 499) return false // other 4xx are permanent (bad request, not found…)
   }
   return TRANSIENT_PATTERN.test(text)
+}
+
+// The provider answered, so the person's network is fine. A message that names a failed connection never counts.
+const PROVIDER_FAULT = /\b(500|502|503|504|529)\b|service unavailable|internal server error|bad gateway|overloaded/i
+const NO_CONNECTION =
+  /econn|etimedout|eai_again|enotfound|epipe|und_err|fetch failed|socket hang up|(network|connection) error/i
+
+/** What a person reads when retrying did not help either. The answer card looks for words such as "network" in it. */
+export function transientSentence(message: string, provider: string): string {
+  if (PROVIDER_FAULT.test(message) && !NO_CONNECTION.test(message))
+    return `${provider} answered with a problem on its side. Wait a moment, then try again.`
+  return "Connection issue — couldn't reach the provider after retrying. Check your network and try again."
 }
 
 export interface BackoffOptions {

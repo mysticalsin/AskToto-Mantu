@@ -1,29 +1,14 @@
 import { app } from 'electron'
-import {
-  readdirSync,
-  readFileSync,
-  existsSync,
-  mkdirSync,
-  writeFileSync,
-  appendFileSync,
-  unlinkSync,
-  renameSync
-} from 'node:fs'
+import { readFileSync, existsSync, writeFileSync, unlinkSync, renameSync } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { join, basename } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
-import type {
-  SaveDraftTranscriptResult,
-  SaveMeeting,
-  SaveNote,
-  Settings} from '@shared/ipc'
+import type { SaveDraftTranscriptResult, SaveMeeting, SaveNote, Settings } from '@shared/ipc'
 import { LiveMeetingStartedAtSchema } from '@shared/ipc'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { localKeystoreEnabled, useFileBackend } from './secrets'
-import {
-  clearTrackedDecryptedTemps, trackDecryptedTempPath, trackedDecryptedTempPaths
-} from './decrypted-temp-files'
+import { clearTrackedDecryptedTemps, trackDecryptedTempPath, trackedDecryptedTempPaths } from './decrypted-temp-files'
 import { subscribeWillQuit } from './lifecycle/quit-listeners'
 import {
   generateContentKey,
@@ -32,21 +17,28 @@ import {
   wrapContentKey,
   wrapContentKeyWithFileBackend
 } from './infra/security/content-key-wrap'
-import { readTrustedAdminManaged, lockPathToCurrentUserWin32 } from './win-security'
+import { lockPathToCurrentUserWin32 } from './win-security'
+import { adminPolicyText } from './sign-in-files'
 import { mainLog, auditLog } from './logger'
+import { appendIndexRow, ensureMeetingsFolder, freeFile } from './infra/storage/meetings-folder'
 import { resolveMeetingsFolder } from './infra/storage/paths'
 import { devEnv, isPackagedBuild } from './dev-env'
 import { safeMeetingBasename } from './meeting-path'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { meetingDurationMinutes } from '@shared/meeting-duration'
-import { runListenFoundationHook } from './brain/foundation/listen-hook'
 import { classifyAll, storageAt } from './infra/storage/meetings-storage'
 import { atomicSavedWrite } from './infra/storage/atomic-saved-write'
 import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
 import { makeDisposableCopyReadOnly } from './infra/storage/readonly-copy'
 import { composeSavedMeeting } from './features/meetings/compose-saved-meeting'
-import { getActiveMeetingContext, getActiveMeetingSubject } from './features/speaker-attribution/active-meeting-state'
-import { draftFilename, finalizeDraftMeeting, isDraftMeetingFinalized, serializeDraftWrite, knownDraftPathsForMeeting, trackDraftWrite } from './infra/storage/draft-transcript-write-state'
+import {
+  draftFilename,
+  finalizeDraftMeeting,
+  isDraftMeetingFinalized,
+  serializeDraftWrite,
+  knownDraftPathsForMeeting,
+  trackDraftWrite
+} from './infra/storage/draft-transcript-write-state'
 import { unlinkDraftFiles } from './infra/storage/draft-file-unlink'
 import { createWriteAdmissionGuard } from './infra/storage/write-with-admission'
 import type { FileClass } from './infra/storage/gateway'
@@ -58,6 +50,8 @@ import {
 import { meetingAudioDiscarded, meetingAudioSaved } from './features/meetings/meeting-audio-lifecycle'
 import {
   buildDraftTranscriptDocument,
+  hasOwnWords,
+  ownWordsDraft,
   promoteDraftTranscript,
   recoveredDraftIndexFields
 } from './features/meetings/draft-transcript-document'
@@ -86,13 +80,11 @@ import {
   applyDebriefSection,
   buildNoteDocument,
   DEBRIEF_HEADING,
-  formatIndexRow,
-  indexDateString,
-  INDEX_HEADER,
-  README
+  indexDateString
 } from './transcript-markdown-documents'
 import { draftCleanupCandidates } from './transcript-draft-cleanup'
 import { readEnvelopeLocalKey } from './transcript-envelope-reader'
+import { settledMark } from './memory-partition/item-owner'
 
 // Optional at-rest encryption for transcripts/notes. Two on-disk formats share one fixed-length
 // `ATKENC<n>\n` magic prefix so detection stays a simple prefix check:
@@ -145,7 +137,7 @@ function resolveEscrowPem(raw: string | null | undefined): string | null {
 let warnedIgnoredEscrowEnv = false
 
 /** Raw-parse an `escrowPubKey` string out of managed-config.json text (escrow isn't a Settings schema key). */
-function escrowFromManagedContent(raw: string): string | null {
+export function escrowFromManagedContent(raw: string): string | null {
   try {
     const obj = JSON.parse(raw)
     return typeof obj?.escrowPubKey === 'string' ? obj.escrowPubKey : null
@@ -163,7 +155,7 @@ function escrowFromManagedContent(raw: string): string | null {
  * user-writable source. The per-user `userData/managed-config.json` is writable by the current user (and
  * anything running as them), so a planted `escrowPubKey` there would silently wrap every transcript to an
  * attacker key (readable off OneDrive). Escrow is therefore admin-machine-path-only (ACL-gated by
- * trustedAdminManagedPath) or env (dev) — the per-user tier is deliberately NOT consulted here.
+ * readTrustedAdminManaged) or env (dev) — the per-user tier is deliberately NOT consulted here.
  *
  * The process environment is user-writable on exactly the same terms (HKCU\Environment, `launchctl
  * setenv`), so devEnv() closes the env tier in packaged builds (MQA-153).
@@ -180,9 +172,9 @@ function readEscrowPubKey(): string | null {
     )
   }
   try {
-    // readTrustedAdminManaged() is null on win32 unless admin-owned + not user-writable, and reads
+    // adminPolicyText() is null on win32 unless admin-owned + not user-writable, and was read
     // through the same held fd that verified that trust (closes the check-path/read-path TOCTOU).
-    const admin = readTrustedAdminManaged()
+    const admin = adminPolicyText()
     const machine = admin ? resolveEscrowPem(escrowFromManagedContent(admin)) : null
     if (machine) return machine
   } catch {
@@ -494,7 +486,11 @@ let tempCleanupHooked = false
 /** Unlink decrypted transcript temps. A second call is a no-op. */
 export function cleanupDecryptedTemps(): void {
   for (const path of trackedDecryptedTempPaths()) {
-    try { if (existsSync(path)) unlinkSync(path) } catch { /* best-effort cleanup */ }
+    try {
+      if (existsSync(path)) unlinkSync(path)
+    } catch {
+      /* best-effort cleanup */
+    }
   }
   clearTrackedDecryptedTemps()
 }
@@ -560,88 +556,27 @@ export async function decryptMeetingToTempAsync(path: string, bytes: Buffer): Pr
   return tmp
 }
 
-/**
- * Startup sweep: removes orphaned `asktoto-<hex>-*.md` cleartext temp files left by a previous
- * session that was hard-killed (SIGKILL) before the will-quit cleanup hook could run.
- *
- * INTEGRATOR: call this from the main process immediately after `app.whenReady()` resolves,
- * before any transcript is opened, e.g.:
- *   import { sweepStaleTempFiles } from './transcripts'
- *   app.whenReady().then(() => { sweepStaleTempFiles(); … })
- */
-export function sweepStaleTempFiles(): void {
-  try {
-    const tmp = app.getPath('temp')
-    for (const name of readdirSync(tmp)) {
-      if (/^asktoto-[0-9a-f]+-.*\.md$/.test(name)) {
-        try {
-          unlinkSync(join(tmp, name))
-        } catch {
-          /* best-effort — file may already be deleted or still open */
-        }
-      }
-    }
-  } catch {
-    /* ignore — temp dir unreadable */
-  }
-}
-
-/** Ensure the meetings folder exists and is self-documenting (README + index). Safe to call repeatedly. */
-export function ensureMeetingsFolder(settings: Settings): string {
-  const folder = resolveMeetingsFolder(settings)
-  try {
-    if (!existsSync(folder)) mkdirSync(folder, { recursive: true })
-    const readme = join(folder, 'README.md')
-    if (!existsSync(readme)) writeFileSync(readme, README, 'utf8')
-    const index = join(folder, 'index.md')
-    if (!existsSync(index)) writeFileSync(index, INDEX_HEADER, 'utf8')
-  } catch {
-    /* fail-open: folder may be offline/unwritable */
-  }
-  return folder
-}
-
-export function appendIndexRow(
-  folder: string,
-  dateStr: string,
-  title: string,
-  mode: string,
-  durMin: number,
-  fileName: string
-): void {
-  try {
-    const index = join(folder, 'index.md')
-    if (!existsSync(index)) writeFileSync(index, INDEX_HEADER, 'utf8')
-    appendFileSync(index, formatIndexRow(dateStr, title, mode, durMin, fileName), 'utf8')
-  } catch {
-    /* ignore */
-  }
-}
-
 // The meetings root is resolved in infra/storage/paths.ts; re-exported for this module's importers.
 export { detectOneDrive } from './infra/storage/paths'
-export { resolveMeetingsFolder }
+export { appendIndexRow, ensureMeetingsFolder, resolveMeetingsFolder }
 
 /** Save any single Q&A / answer as a Dust-readable markdown note. Returns the file path. */
 export async function saveNote(settings: Settings, n: SaveNote): Promise<string> {
   // MQA-278 — refuses Act 2 onboarding-demo-tagged data before touching disk. See @shared/demo-guard.
   refuseIfDemoTagged('saveNote', n.title, n.mode, n.question)
-  const folder = ensureMeetingsFolder(settings)
+  const folder = await ensureMeetingsFolder(settings)
   const started = Date.now()
   const title = cleanTitle(n.title || n.question || 'Note') || 'Note'
   // Encrypted at rest → the filename must not leak the plaintext title either (see opaqueNamePart above).
-  const namePart = settings.encryptTranscripts ? opaqueNamePart() : slug(title)
-  let file = join(folder, `${stamp(started)}-note-${namePart}.md`)
-  for (let i = 2; existsSync(file); i++) {
-    file = join(folder, `${stamp(started)}-note-${namePart}-${i}.md`)
-  }
+  const namePart = (settings.encryptTranscripts ? opaqueNamePart() : slug(title)) + (await settledMark())
+  const file = await freeFile(folder, `${stamp(started)}-note-${namePart}`)
   const document = buildNoteDocument(n, title, started)
   // Atomic write (encrypted at rest when enabled).
   await writeSaved(file, document, settings.encryptTranscripts)
 
   // The plaintext index.md would leak titles/dates, defeating encryption — skip it in that mode.
   if (!settings.encryptTranscripts) {
-    appendIndexRow(folder, indexDateString(started), title, 'note', 0, file.slice(folder.length + 1))
+    await appendIndexRow(folder, indexDateString(started), title, 'note', 0, file.slice(folder.length + 1))
   }
   return file
 }
@@ -655,18 +590,14 @@ export function meetingDurationMin(m: { startedAt: number; durationMs?: number; 
 
 /** Write a meeting as Dust-readable markdown + frontmatter. Returns the file path. */
 export async function saveMeeting(settings: Settings, m: SaveMeeting, beforeReplace?: () => void): Promise<string> {
-  const { started, title, durMin, document } = await composeSavedMeeting(settings, m, getActiveMeetingContext().attendees, getActiveMeetingSubject())
-  const folder = ensureMeetingsFolder(settings)
-  // Encrypted at rest → the filename must not leak the plaintext title either (see opaqueNamePart above).
-  const namePart = settings.encryptTranscripts ? opaqueNamePart() : slug(title)
-  let file = join(folder, `${stamp(started)}-${namePart}.md`)
-  for (let n = 2; existsSync(file); n++) {
-    file = join(folder, `${stamp(started)}-${namePart}-${n}.md`)
-  }
+  // The calendar title and invitees come from this recording's own start, never from what is on now.
+  const { started, title, durMin, document } = await composeSavedMeeting(settings, m)
+  const folder = await ensureMeetingsFolder(settings)
+  const namePart = (settings.encryptTranscripts ? opaqueNamePart() : slug(title)) + (await settledMark())
+  const file = await freeFile(folder, `${stamp(started)}-${namePart}`)
   await writeSaved(file, document, settings.encryptTranscripts, beforeReplace)
-  void runListenFoundationHook(settings, { title, startedAt: started, file })
   if (!settings.encryptTranscripts) {
-    appendIndexRow(folder, indexDateString(started), title, m.mode, durMin, file.slice(folder.length + 1))
+    await appendIndexRow(folder, indexDateString(started), title, m.mode, durMin, file.slice(folder.length + 1))
   }
   return file
 }
@@ -754,32 +685,30 @@ export async function saveDraftTranscript(
   if (!liveStartedAt.success) return { status: 'disabled' }
   let finishWrite: (() => void) | undefined
   const admission = createWriteAdmissionGuard(beforeReplace)
-  // Summary-only retention also applies to crash-recovery snapshots, which contain raw speech.
-  // Leave previously permitted files untouched, as the normal summary-only save does.
-  if (isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings)))
-    return { status: 'disabled' }
+  // Summary-only retention also applies to crash-recovery snapshots: no raw speech, only what the person wrote.
+  const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))
   try {
     const started = liveStartedAt.data
-    // Meeting identity is sealed across folder changes, so a late tick cannot recreate a finalized
-    // draft under a newly selected meetings folder.
-    if (isDraftMeetingFinalized(started)) return { status: 'disabled' }
-    const folder = ensureMeetingsFolder(settings)
-    const file = join(folder, draftFilename(started, stamp(started)))
+    // A finished meeting stays finished across folder changes: a late tick writes no draft into the new folder.
+    if (isDraftMeetingFinalized(started) || (summaryOnly && !hasOwnWords(started, m))) return { status: 'disabled' }
+    const file = join(resolveMeetingsFolder(settings), draftFilename(started, stamp(started)))
     // Register synchronously before the first await so completed-save cleanup sees this operation.
     finishWrite = trackDraftWrite(file, started) ?? undefined
     if (!finishWrite) return { status: 'disabled' }
     return await serializeDraftWrite(file, async () => {
-      const title = cleanTitle(m.title) || `${m.mode} meeting`
+      const kept = summaryOnly ? await ownWordsDraft(m, started, file) : m
+      if (!kept) return { status: 'disabled' }
+      await ensureMeetingsFolder(settings)
+      const title = cleanTitle(kept.title) || `${m.mode} meeting`
       refuseReservedSpeechProse(title, m.mode)
-      const transcript = await renderMeetingTranscriptAsync(m.lines)
-      const document = buildDraftTranscriptDocument(m, started, title, transcript)
+      const transcript = summaryOnly ? '_Only the summary is kept._' : await renderMeetingTranscriptAsync(m.lines)
+      const document = buildDraftTranscriptDocument(kept, started, title, transcript)
       await writeSaved(file, document, settings.encryptTranscripts, admission.guard)
       return { status: 'saved' }
     })
   } catch {
     const refusal = admission.refusal
-    if (refusal) throw refusal.error
-    // Keep ordinary failures nonthrowing while allowing the renderer to report an unsaved snapshot.
+    if (refusal) throw refusal.error // ordinary failures do not throw: the renderer reports an unsaved snapshot
     return { status: 'failed' }
   } finally {
     finishWrite?.()
@@ -840,7 +769,7 @@ export async function clearDraftTranscript(
   try {
     // Current and durable-save folders (finalizeDraftMeeting adds every earlier one); it seals the startedAt identity first.
     const candidateFiles = draftCleanupCandidates(settings, startedAt, savedTranscriptPath)
-    const files = await finalizeDraftMeeting(startedAt, candidateFiles)
+    const files = await finalizeDraftMeeting(startedAt, candidateFiles, true)
     // The save is durable: seal the journal first, so a crash before the purge never promotes a second copy.
     await endLiveMeetingJournal(startedAt, 'finalized')
     const { failed } = await unlinkDraftFiles(files)
@@ -875,7 +804,7 @@ function isFile(fileClass: FileClass | undefined): boolean {
  */
 export async function recoverOrphanDrafts(
   settings: Settings,
-  savedDrafts?: ReadonlySet<string>,
+  savedDrafts?: Pick<ReadonlySet<string>, 'has'>,
   journal?: DraftJournalHooks | null
 ) {
   let recovered = 0
@@ -943,8 +872,8 @@ export async function recoverOrphanDrafts(
         // just wrote, not the live toggle: index.md is always cleartext, so a preserved-encrypted
         // recovery would otherwise leak the meeting's title and date beside the ciphertext.
         if (!wasEncrypted) {
-          const { dateStr, title, mode } = recoveredDraftIndexFields(text)
-          appendIndexRow(folder, dateStr, title, mode, 0, basename(out))
+          const { dateStr, title, mode } = recoveredDraftIndexFields(promoted)
+          await appendIndexRow(folder, dateStr, title, mode, 0, basename(out))
         }
       } catch {
         /* one unreadable draft must not block recovering the others */
@@ -956,4 +885,9 @@ export async function recoverOrphanDrafts(
   return { recovered }
 }
 
-export { recapMarkdownToHtml, recapSectionKey, parseRecapMarkdown, frontmatterTopicsFromRecap } from './transcripts-recap'
+export {
+  recapMarkdownToHtml,
+  recapSectionKey,
+  parseRecapMarkdown,
+  frontmatterTopicsFromRecap
+} from './transcripts-recap'

@@ -5,6 +5,7 @@ import { cpus, totalmem } from 'node:os'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 import { mainLog } from './logger'
+import { endHelper } from './end-helper'
 import { getPackageRuntimeContract } from './features/components/speech-pack/package-runtime-state'
 import { resolveOptionalRuntimeReadiness } from './features/components/speech-pack/runtime-components'
 import {
@@ -24,7 +25,6 @@ const REQUEST_TIMEOUT_MS = 15_000
  *  2026-11-18: five first embeds timed out together at 15 s). Its requests get this budget instead. */
 const COLD_START_TIMEOUT_MS = 60_000
 const DIARIZE_TIMEOUT_MS = 120_000
-const EXIT_TIMEOUT_MS = 5_000
 export const SPEAKER_EMBEDDING_IDLE_UNLOAD_MS = 90_000
 
 interface PendingRequest {
@@ -41,12 +41,12 @@ interface AdmittedWork {
 interface Generation {
   number: number
   child: UtilityProcess
-  state: 'active' | 'releasing' | 'blocked'
+  state: 'active' | 'releasing'
   pending: Map<string, PendingRequest>
   termination: Promise<void> | null
   resolveTermination: (() => void) | null
   rejectTermination: ((error: Error) => void) | null
-  exitTimer: NodeJS.Timeout | null
+  cancelForcedEnd: (() => void) | null
   idleTimer: NodeJS.Timeout | null
   /** True once the helper has answered any request: its model is loaded. */
   warm: boolean
@@ -62,7 +62,6 @@ export class SpeakerEmbeddingBusyError extends Error {
 
 let current: Generation | null = null
 let releaseGate: Promise<void> | null = null
-let blockedRelease: { generation: Generation; error: Error } | null = null
 let generationNumber = 1
 let requestNumber = 1
 let admittedPcmBytes = 0
@@ -72,18 +71,6 @@ const ownerAdmissionVersion: Record<SpeakerEmbeddingOwner, number> = { live: 0, 
 const admittedWorkByOwner: Record<SpeakerEmbeddingOwner, Set<AdmittedWork>> = {
   live: new Set(),
   import: new Set()
-}
-
-/** True only when the OS confirms no process has this pid (ESRCH); an unknown pid or a permission
- *  error is not proof. */
-function processGone(pid: number | undefined): boolean {
-  if (typeof pid !== 'number') return false
-  try {
-    process.kill(pid, 0)
-    return false
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === 'ESRCH'
-  }
 }
 
 function asError(error: unknown): Error {
@@ -109,31 +96,36 @@ function armIdleTimer(generation: Generation): void {
   if (generation.state !== 'active' || generation.pending.size > 0 || admittedRequests > 0 || current !== generation) {
     return
   }
-  const timer = setTimeout(() => {
-    generation.idleTimer = null
-    if (
-      generation.state !== 'active' ||
-      generation.pending.size > 0 ||
-      admittedRequests > 0 ||
-      current !== generation
-    ) {
-      return
-    }
-    void terminateGeneration(generation, new Error('Speaker embedding idle timeout.')).catch((error) => {
-      mainLog.warn('[speaker-embedding] idle helper did not exit:', asError(error).message)
-    })
-  }, Math.min(SPEAKER_EMBEDDING_IDLE_UNLOAD_MS, computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform).speakerHelperIdleMs))
+  const timer = setTimeout(
+    () => {
+      generation.idleTimer = null
+      if (
+        generation.state !== 'active' ||
+        generation.pending.size > 0 ||
+        admittedRequests > 0 ||
+        current !== generation
+      ) {
+        return
+      }
+      void terminateGeneration(generation, new Error('Speaker embedding idle timeout.')).catch((error) => {
+        mainLog.warn('[speaker-embedding] idle helper did not exit:', asError(error).message)
+      })
+    },
+    Math.min(
+      SPEAKER_EMBEDDING_IDLE_UNLOAD_MS,
+      computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform).speakerHelperIdleMs
+    )
+  )
   timer.unref?.()
   generation.idleTimer = timer
 }
 
 function finishTermination(generation: Generation): void {
   clearIdleTimer(generation)
-  if (generation.exitTimer) clearTimeout(generation.exitTimer)
-  generation.exitTimer = null
+  generation.cancelForcedEnd?.()
+  generation.cancelForcedEnd = null
   if (current === generation) current = null
   if (releaseGate === generation.termination) releaseGate = null
-  if (blockedRelease?.generation === generation) blockedRelease = null
   generation.resolveTermination?.()
   generation.resolveTermination = null
   generation.rejectTermination = null
@@ -163,7 +155,7 @@ function spawnGeneration(): Generation {
     termination: null,
     resolveTermination: null,
     rejectTermination: null,
-    exitTimer: null,
+    cancelForcedEnd: null,
     idleTimer: null,
     warm: false
   }
@@ -195,26 +187,17 @@ function terminateGeneration(generation: Generation, error: Error): Promise<void
     generation.resolveTermination = resolve
     generation.rejectTermination = reject
   })
+  generation.termination.catch(() => {})
   releaseGate = generation.termination
-  generation.exitTimer = setTimeout(() => {
-    if (generation.state !== 'releasing') return
-    // The exit event can be missed; when the OS confirms the process is gone there is nothing left to overlap with.
-    if (processGone(generation.child.pid)) return finishTermination(generation)
-    generation.state = 'blocked'
-    const failure = new Error(
-      'Could not confirm that the speaker embedding helper exited; restart is blocked to prevent overlapping native extractors.'
-    )
-    blockedRelease = { generation, error: failure }
+  generation.cancelForcedEnd = endHelper(generation.child, 'speaker-embedding', (gone) => {
+    // The exit event can be missed; a process the OS says is gone has ended.
+    if (gone) return finishTermination(generation)
+    if (current === generation) current = null
     if (releaseGate === generation.termination) releaseGate = null
-    generation.rejectTermination?.(failure)
+    generation.rejectTermination?.(new Error('Could not confirm that the speaker embedding helper exited.'))
     generation.resolveTermination = null
     generation.rejectTermination = null
-  }, EXIT_TIMEOUT_MS)
-  try {
-    generation.child.kill()
-  } catch (killError) {
-    mainLog.warn('[speaker-embedding] helper termination request failed:', asError(killError).message)
-  }
+  })
   return generation.termination
 }
 
@@ -226,12 +209,9 @@ async function requestHost(
   owner: SpeakerEmbeddingOwner,
   admittedEpoch: number
 ): Promise<SpeakerEmbeddingHostResponse> {
-  const blockedBeforeWait = blockedRelease?.error
-  if (blockedBeforeWait) throw blockedBeforeWait
   const gate = releaseGate
-  if (gate) await gate
-  const blockedAfterWait = (() => blockedRelease?.error)()
-  if (blockedAfterWait) throw blockedAfterWait
+  // A helper that never confirms its exit is left behind; the next one still starts.
+  if (gate) await gate.catch(() => {})
   if (ownerEpoch[owner] !== admittedEpoch) throw new Error('Speaker embedding processing was cancelled.')
 
   // No await between the epoch check, generation choice and pending-map insertion: release cannot race
@@ -240,23 +220,16 @@ async function requestHost(
   clearIdleTimer(generation)
   const id = `g${generation.number}:r${requestNumber++}`
   const timeoutMs =
-    request.type === 'diarize'
-      ? DIARIZE_TIMEOUT_MS
-      : generation.warm
-        ? REQUEST_TIMEOUT_MS
-        : COLD_START_TIMEOUT_MS
+    request.type === 'diarize' ? DIARIZE_TIMEOUT_MS : generation.warm ? REQUEST_TIMEOUT_MS : COLD_START_TIMEOUT_MS
   return new Promise<SpeakerEmbeddingHostResponse>((resolve, reject) => {
-    const timer = setTimeout(
-      () => {
-        generation.pending.delete(id)
-        const failure = new Error(`Speaker embedding ${request.type} timed out.`)
-        reject(failure)
-        void terminateGeneration(generation, failure).catch((terminationError) => {
-          mainLog.error('[speaker-embedding] timed-out helper did not exit:', asError(terminationError).message)
-        })
-      },
-      timeoutMs
-    )
+    const timer = setTimeout(() => {
+      generation.pending.delete(id)
+      const failure = new Error(`Speaker embedding ${request.type} timed out.`)
+      reject(failure)
+      void terminateGeneration(generation, failure).catch((terminationError) => {
+        mainLog.error('[speaker-embedding] timed-out helper did not exit:', asError(terminationError).message)
+      })
+    }, timeoutMs)
     generation.pending.set(id, { resolve, reject, timer })
     try {
       generation.child.postMessage({ ...request, id })
@@ -519,7 +492,6 @@ export async function releaseSpeakerEmbedding(
   // and supersedes this teardown instead of extending its wait or being killed by it.
   await Promise.all(otherWorkAtRelease)
   if (hasNewOwner()) return 'superseded'
-  if (blockedRelease) throw blockedRelease.error
   if (releaseGate) {
     await releaseGate
     return hasNewOwner() ? 'superseded' : 'released'

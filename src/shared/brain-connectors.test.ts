@@ -24,6 +24,16 @@ describe('brain connector validation', () => {
     expect(refuseUnpinnedHost('', 'mcp.example.test')).toMatch(/host changed/)
   })
 
+  it('lets a key go over plain http only to this computer', () => {
+    for (const host of ['localhost:4001', '127.0.0.1', '127.3.0.9', '[::1]:4001']) {
+      expect(mcpEndpointError('bidstack', `http://${host}/mcp`), host).toBeNull()
+    }
+    for (const url of ['http://192.0.2.10/mcp', 'http://polo.example.test/mcp', 'http://127.0.0.1.example.test/mcp']) {
+      expect(mcpEndpointError('bidstack', url), url).toMatch(/Use an https server address/)
+    }
+    expect(mcpEndpointError('bidstack', 'https://polo.example.test/mcp')).toBeNull()
+  })
+
   it('removes a token from an error and does not invent one', () => {
     const leaked = `connect failed for ${TOKEN} at https://mcp.example.test/mcp`
     const redacted = redactConnectorToken(leaked, TOKEN)

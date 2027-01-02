@@ -101,7 +101,10 @@ export function createVoiceTurnPipeline(deps: VoiceTurnPipelineDeps): VoiceTurnP
     }
     switch (route.kind) {
       case 'action':
-        return { kind: 'action', result: await executor.handle(route.request, claim, 'push-to-talk') }
+        return {
+          kind: 'action',
+          result: await executor.handle(route.request, claim, 'push-to-talk', route.confirm)
+        }
       case 'ask': {
         if (!claim.consume()) return { kind: 'stale' }
         const ask = VoiceAskSchema.safeParse({ turnId: claim.turnId, text: route.text })

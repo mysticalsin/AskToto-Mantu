@@ -84,3 +84,39 @@ export function requestHostname(input: unknown): string | null {
     return null
   }
 }
+
+export type EgressBlockedVia = 'fetch' | 'chromium' | 'websocket'
+export type EgressBlockedHandler = (host: string, via: EgressBlockedVia) => void
+
+let activeAllowlist: readonly string[] | null = null
+let activeBlockedHandler: EgressBlockedHandler | null = null
+
+/** Track the active managed egress allowlist in pure shared state so non-Electron transports can consult it. */
+export function setActiveEgressPolicy(
+  allow: readonly string[] | null,
+  onBlocked?: EgressBlockedHandler | null
+): () => void {
+  const prevAllow = activeAllowlist
+  const prevHandler = activeBlockedHandler
+  activeAllowlist = allow === null ? null : [...allow]
+  activeBlockedHandler = onBlocked ?? null
+  return () => {
+    activeAllowlist = prevAllow
+    activeBlockedHandler = prevHandler
+  }
+}
+
+/** Active managed egress allowlist, or null when no policy is installed. */
+export function getActiveEgressAllowlist(): readonly string[] | null {
+  return activeAllowlist === null ? null : [...activeAllowlist]
+}
+
+/** True when `hostname` is permitted under the active managed egress allowlist. */
+export function isEgressHostAllowed(hostname: string): boolean {
+  return hostAllowed(hostname, activeAllowlist)
+}
+
+/** Report a blocked egress attempt to the active guard's logger/audit hook, if installed. */
+export function notifyEgressBlocked(host: string, via: EgressBlockedVia): void {
+  activeBlockedHandler?.(host, via)
+}

@@ -1,5 +1,5 @@
 import { azureFromManagedContent } from './auth-config'
-import { readTrustedAdminManaged } from './win-security'
+import { adminPolicyText } from './sign-in-files'
 
 /**
  * MQA-107 — is SSO enforcement imposed by ADMIN-TRUSTED machine policy rather than self-serve Settings?
@@ -11,7 +11,7 @@ import { readTrustedAdminManaged } from './win-security'
  * (both are user-writable), so they never make enforcement un-resettable. Re-exported from auth.ts for auth.test.ts.
  */
 export function isAdminManagedEnforced(): boolean {
-  const admin = readTrustedAdminManaged()
+  const admin = adminPolicyText()
   if (!admin) return false
   try {
     if (JSON.parse(admin)?.requireAuth === true) return true

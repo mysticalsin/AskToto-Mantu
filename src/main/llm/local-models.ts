@@ -1,11 +1,11 @@
 import { app } from 'electron'
-import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, statSync, statfsSync } from 'node:fs'
+import { existsSync, statSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
 import { totalmem } from 'node:os'
 import { auditLog, type AuditEvent } from '../logger'
 import { availableMemoryGB } from './available-memory'
 import { hkMRamFloorOverrideActive, hostFloorOverridden, type HkMRamFloorOverride } from '../qa-hk-m'
+import { sha256OfFile } from '../infra/storage/file-digest'
 
 /**
  * Code-reviewed metadata for the Métis Local model payload.
@@ -364,9 +364,8 @@ export function modelSource(id: string): 'bundled' | 'download' {
 /** Main-process-only paths. Missing packaged files stay on the bundle path and fail closed. */
 export function modelPaths(id: string): LocalModelPaths {
   const entry = getModel(id)
-  const dir = modelSource(id) === 'bundled'
-    ? join(process.resourcesPath, 'local-llm', 'models', id)
-    : join(modelsRoot(), id)
+  const dir =
+    modelSource(id) === 'bundled' ? join(process.resourcesPath, 'local-llm', 'models', id) : join(modelsRoot(), id)
   const profile = spawnProfileFor(entry)
   return {
     dir,
@@ -440,9 +439,10 @@ export function listModels(download?: LocalModelDownloadState): LocalModelSummar
     const filesPresent = isDownloaded(model.id)
     const enoughRam = advertisedRamGB() >= model.minTotalRamGB
     const dl = download && download.modelId === model.id ? download : undefined
-    const bundleError = source === 'bundled' && !filesPresent
-      ? bundledIntegrityFailures.get(modelPaths(model.id).dir) ?? new InvalidBundledModelError(model.id).message
-      : null
+    const bundleError =
+      source === 'bundled' && !filesPresent
+        ? (bundledIntegrityFailures.get(modelPaths(model.id).dir) ?? new InvalidBundledModelError(model.id).message)
+        : null
     const diskError = filesPresent || source === 'bundled' ? null : diskShortageFor(model.id)
     // Missing/damaged installed resources need repair, not disk space or a download. For optional
     // models, preserve RAM/disk eligibility and the observable download states.
@@ -474,18 +474,6 @@ export function listModels(download?: LocalModelDownloadState): LocalModelSummar
             ? (dl?.error ?? diskError ?? null)
             : null
     }
-  })
-}
-
-function hashFile(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(path)
-    stream.on('data', (chunk: string | Buffer) => {
-      hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-    })
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
   })
 }
 
@@ -522,7 +510,7 @@ async function verifyFileChecksum(
 ): Promise<void> {
   const identity = fileIdentity(path)
   if (verifiedFileIdentity.get(path) === identity) return
-  const digest = await hashFile(path)
+  const digest = await sha256OfFile(path)
   if (digest !== spec.sha256) {
     localAudit('local.model.checksum_fail', { modelId, file })
     throw new ChecksumMismatchError(modelId, file, spec.sha256, digest)
@@ -550,7 +538,9 @@ export async function verifyIntegrity(id: string, ramFloorOverride?: HkMRamFloor
       if (bundled && !fileMatches(path, entry[file].bytes)) throw new InvalidBundledModelError(id)
       await verifyFileChecksum(id, file, path, entry[file])
       if (!fileMatches(path, entry[file].bytes)) {
-        throw new Error(`Local model "${id}" (${file}) has an incorrect size. Select Retry in Settings to download it again.`)
+        throw new Error(
+          `Local model "${id}" (${file}) has an incorrect size. Select Retry in Settings to download it again.`
+        )
       }
     } catch (error) {
       if (!bundled) throw error

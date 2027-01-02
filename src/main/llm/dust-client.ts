@@ -31,6 +31,9 @@ export interface DustClientCreds {
   baseURL?: string
 }
 
+/** Naming the library is what loads it: see LAZY_SDK_IMPORTS in electron.vite.config.ts. */
+export const loadDustLibrary = (): unknown => 'mock' in DustAPI
+
 export function createDustApi(creds: DustClientCreds): DustAPI {
   return new DustAPI(
     { url: creds.baseURL || 'https://dust.tt' },

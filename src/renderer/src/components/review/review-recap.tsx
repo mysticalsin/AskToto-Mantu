@@ -1,12 +1,14 @@
+import { certainOwners } from '@shared/recap-certain-owners'
+import type { TranscriptLine } from '@shared/transcript-line'
 import { Markdown } from '../Markdown'
 import { ModeRecapView, modeRecapSections } from '../ModeRecap'
-import { stripHiddenRecapSections, updateRecapTagsInMarkdown } from '../recap-section-parser'
+import { setRecapActionDone, stripHiddenRecapSections, updateRecapTagsInMarkdown } from '../recap-section-parser'
+import { draftWithFileOwners, type EditedRecap } from './useReviewLines'
 export { updateRecapTagsInMarkdown }
 
 export const INCOMPLETE_RECAP_COPY = 'This summary may be incomplete. Review it before using it, or retry.'
 
-/** An in-place recap edit that was saved, paired with the recap text it replaced. */
-export type EditedRecap = { base: string; text: string }
+export type { EditedRecap }
 
 /** The recap markdown every consumer reads (Markdown render, Copy Summary, Export JSON/PDF, CRM payload),
  *  so an edit reflects everywhere at once. The in-place copy of a saved edit stands only while App is
@@ -15,9 +17,15 @@ export type EditedRecap = { base: string; text: string }
  *  every export and the CRM payload — while the file said something else, with no recovery short of
  *  leaving the screen and reopening. Comparing against `base` makes the override yield to the streaming
  *  regeneration and then to the regenerated recap the moment either arrives. */
-export function displayedRecapText(edited: EditedRecap | null, incoming: string | undefined): string {
+export function displayedRecapText(
+  edited: EditedRecap | null,
+  incoming: string | undefined,
+  generatedFrom?: readonly TranscriptLine[]
+): string {
   const text = incoming ?? ''
-  return edited && edited.base === text ? edited.text : text
+  if (edited && edited.base === text) return edited.text
+  // With no lines to check them, only the citations come off.
+  return certainOwners(text, generatedFrom ?? [])
 }
 
 export function RecapBody({
@@ -25,13 +33,14 @@ export function RecapBody({
   mode,
   editable,
   onDoubleClickEdit,
-  onTagsChange
+  onChange
 }: {
   text: string
   mode: string
   editable?: boolean
   onDoubleClickEdit?: () => void
-  onTagsChange?: (nextTags: string[]) => void
+  /** Saves a small change of the summary text. Absent while it cannot be saved. */
+  onChange?: (change: (text: string) => string) => void
 }): JSX.Element {
   const sections = modeRecapSections(text, mode)
   if (sections.length >= 2) {
@@ -41,7 +50,8 @@ export function RecapBody({
         sections={sections}
         editable={editable}
         onDoubleClickEdit={onDoubleClickEdit}
-        onTagsChange={onTagsChange}
+        onTagsChange={onChange && ((tags) => onChange((now) => updateRecapTagsInMarkdown(now, tags)))}
+        onActionToggle={onChange && ((index, done) => onChange((now) => setRecapActionDone(now, index, done)))}
       />
     )
   }
@@ -57,42 +67,70 @@ export function RecapBody({
   )
 }
 
-/** Persist an inline recap mutation (such as adding/removing tags) to disk via the same path as Save. */
-export function applyInlineRecapTags(args: {
+type InlineSaves = {
+  path: string
+  waiting: number
+  latest: number
+  tail?: Promise<void>
+  /** What a failed save goes back to, and the text these saves have put in the file. */
+  kept: EditedRecap | null
+  written?: string
+}
+const inlineSaves = new WeakMap<object, InlineSaves>()
+
+/** Persist a small change of the summary (a tag, a tick) to disk via the same path as Save. */
+export function applyInlineRecapChange(args: {
   savedPath: string | null | undefined
   savedPathRef: { current: string | null | undefined }
   recapSaving: boolean
   recapText: string
   recapBase: string
   prevEdited: EditedRecap | null
-  nextTags: string[]
+  change: (text: string) => string
   setEditedRecap: (next: EditedRecap | null) => void
   setRecapEditError: (err: string | null) => void
   onUpdateRecap?: (file: string, text: string) => Promise<{ ok: boolean; error?: string }>
   onRecapSaved?: (text: string) => void
 }): void {
   if (!args.savedPath || args.recapSaving || args.savedPathRef.current !== args.savedPath) return
-  const updated = updateRecapTagsInMarkdown(args.recapText, args.nextTags)
+  const updated = args.change(args.recapText)
   if (updated === args.recapText) return
   const targetPath = args.savedPath
   args.setEditedRecap({ base: args.recapBase, text: updated })
   args.setRecapEditError(null)
   const file = targetPath.split(/[/\\]/).pop() ?? targetPath
-  const save = args.onUpdateRecap ? args.onUpdateRecap(file, updated) : window.toto.recallUpdateRecap(file, updated)
-  void save.then(
-    (r) => {
-      if (args.savedPathRef.current !== targetPath) return
-      if (r.ok) args.onRecapSaved?.(updated)
-      else {
-        args.setEditedRecap(args.prevEdited)
-        args.setRecapEditError(r.error || 'Could not save tag changes.')
-      }
-    },
-    (e) => {
-      if (args.savedPathRef.current !== targetPath) return
-      args.setEditedRecap(args.prevEdited)
-      args.setRecapEditError(`Could not save tag changes: ${e instanceof Error ? e.message : String(e)}`)
+  // The screen may not hold the person's own sections (a summary written again), so the write takes the file's.
+  const send = async (): Promise<{ ok: boolean; error?: string }> => {
+    const text = await draftWithFileOwners(file, updated, args.recapText, args.recapText)
+    return args.onUpdateRecap ? args.onUpdateRecap(file, text) : window.toto.recallUpdateRecap(file, text)
+  }
+  // One at a time: App reports a save that a newer one overtook as failed.
+  let saves = inlineSaves.get(args.savedPathRef)
+  if (!saves?.waiting || saves.path !== targetPath) {
+    saves = { path: targetPath, waiting: 0, latest: 0, kept: args.prevEdited }
+    inlineSaves.set(args.savedPathRef, saves)
+  }
+  const queue = saves
+  const mine = ++queue.latest
+  queue.waiting += 1
+  const settle = (error: string | null): void => {
+    queue.waiting -= 1
+    if (error === null) {
+      queue.kept = { base: args.recapBase, text: updated }
+      queue.written = updated
     }
+    // A newer change holds this one too, so only the newest answer reaches the screen.
+    if (args.savedPathRef.current !== targetPath || mine !== queue.latest) return
+    if (error === null) args.onRecapSaved?.(updated)
+    else {
+      args.setEditedRecap(queue.kept)
+      if (queue.written !== undefined) args.onRecapSaved?.(queue.written)
+      args.setRecapEditError(error)
+    }
+  }
+  queue.tail = (queue.tail ? queue.tail.then(send) : send()).then(
+    (r) => settle(r.ok ? null : r.error || 'Could not save your changes.'),
+    (e) => settle(`Could not save your changes: ${e instanceof Error ? e.message : String(e)}`)
   )
 }
 

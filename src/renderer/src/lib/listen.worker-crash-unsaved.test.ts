@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MeetingMicCaptureRevoked } from '@shared/ipc'
 import type { MeetingPhaseSnapshot } from '@shared/meeting-phase'
 import type { TranscriptLine } from '@shared/transcript-line'
+import { meetingNotes } from './meeting-notes-live'
 import { advanceMeetingSession, drainAction, type MeetingSession } from './meeting-session'
 import { retiringMeeting } from './retiring-meeting'
 import { transcriptToText } from './transcript'
@@ -309,6 +310,7 @@ function meetingHost(options: {
     return '/synthetic/crash.md'
   })
   const persist = vi.fn(async () => undefined)
+  const pinQuestion = vi.fn()
   const meetingStart = { current: 100 }
   const savedRef = { current: options.saved ?? '' }
   const view = { current: options.view ?? 'copilot' }
@@ -344,7 +346,10 @@ function meetingHost(options: {
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
     settings: undefined,
-    ask: { clear: vi.fn(), cancel: vi.fn(() => null), run: vi.fn(() => 'run') },
+    ask: { clear: vi.fn() },
+    recap: { answer: null, clear: vi.fn(), run: vi.fn(() => 'run') },
+    cancelForExit: vi.fn(() => null),
+    lastQuestion: { pin: pinQuestion },
     saveLiveMeetingNowRef: { current: save },
     writeupSpansRef: { current: { mark: vi.fn(), reset: vi.fn(), stop: vi.fn() } },
     liveRecapTargetRef: { current: null },
@@ -354,10 +359,13 @@ function meetingHost(options: {
     persistAndRetireLiveMeeting: persist,
     persistLiveMeetingOnExitRef: { current: persist },
     retiringMeeting,
+    meetingNotes,
     nextMeetingStart: (previous: number) => previous + 1,
     retireSpeculativeMeeting: vi.fn(),
     freshMeetingPauseClock: () => ({}),
     meetingPauseRef: { current: {} },
+    newMeetingWaitRef: { current: false },
+    startWatchdog: { disarm: vi.fn() },
     suggest: { cancel: vi.fn(), clear: vi.fn() },
     followup: { clear: vi.fn() },
     memory: { newThread: vi.fn() },
@@ -376,6 +384,7 @@ function meetingHost(options: {
     save,
     savedLines,
     persist,
+    pinQuestion,
     meetingStart,
     savedRef,
     session,
@@ -489,6 +498,7 @@ describe('worker crash is a Stop', () => {
     meeting.maybeFireRecap()
     meeting.maybeFireRecap()
     expect(meeting.setView).toHaveBeenCalledWith('review')
+    expect(meeting.pinQuestion).toHaveBeenCalledTimes(1) // a question still being answered goes along, as at Stop
     expect(meeting.save).toHaveBeenCalledTimes(1)
     expect(meeting.savedLines[0]).toEqual([expect.objectContaining({ text: SPOKEN.text })])
     expect(meeting.session.current.phase).toBe('review')
@@ -719,7 +729,7 @@ describe('worker crash is a Stop', () => {
 
   it('a crash drops a streaming provisional caption', async () => {
     await begin()
-    worklets.at(-1)?.emit({ audio: Float32Array.from([0.2]), partial: false })
+    worklets.at(-1)?.emit({ audio: Float32Array.from([0.2]), partial: true })
     await settle()
     workers.at(-1)?.emit({ type: 'text', text: 'Synthetic draft caption.', speaker: 'you', partial: true })
     await settle()

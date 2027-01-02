@@ -116,9 +116,10 @@ import {
 } from '@shared/ipc'
 import type { ScreenRepairResult } from '@shared/screen-permission'
 import type { RightEdgeState, RightEdgeSurfaceState } from '@shared/right-edge-state'
-import type { ProviderId } from '@shared/providers'
+import type { KeyId, ProviderId } from '@shared/providers'
 import type { RecapStatus } from '@shared/recap-status'
 import type { RecallHydration } from '@shared/recall-hydration'
+import type { OpenSourceRequest as Source } from '@shared/source-open'
 import type { RecallSearchResult } from '@shared/recall-search'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 
@@ -262,13 +263,10 @@ const api = {
   /** Sent only after `setSettings({ onboardingDone: true })` resolves. Never use this as a settings write. */
   onboardingExit: (destination: 'answer' | 'settings'): void => ipcRenderer.send(IPC.onboardingExit, destination),
   recoverEncryptedProfile: (): Promise<ProfileRecoveryResult> => ipcRenderer.invoke(IPC.settingsRecoverProfile),
-  setApiKey: (provider: ProviderId, key: string): Promise<{ hasKeys: Record<string, boolean> }> =>
+  setApiKey: (provider: KeyId, key: string): Promise<{ hasKeys: Record<string, boolean> }> =>
     ipcRenderer.invoke(IPC.setApiKey, { provider, key }),
-  clearApiKey: (provider: ProviderId): Promise<{ hasKeys: Record<string, boolean> }> =>
+  clearApiKey: (provider: KeyId): Promise<{ hasKeys: Record<string, boolean> }> =>
     ipcRenderer.invoke(IPC.clearApiKey, { provider }),
-  /** MQA-261: put back the Cloudflare key this build shipped with, after the user removed it. */
-  restoreEmbeddedCloudflareKey: (): Promise<{ ok: boolean; error?: string; hasKeys: Record<string, boolean> }> =>
-    ipcRenderer.invoke(IPC.restoreEmbeddedCloudflareKey),
   testApiKey: (provider: ProviderId, key: string): Promise<TestKeyResponse> =>
     ipcRenderer.invoke(IPC.testApiKey, { provider, key }),
   detectApiKey: (key: string): Promise<DetectApiKeyResponse> => ipcRenderer.invoke(IPC.detectApiKey, { key }),
@@ -502,11 +500,10 @@ const api = {
     ipcRenderer.invoke(IPC.addTeamTranscriptFolder),
   removeTeamTranscriptFolder: (folder: string): Promise<PublicSettings> =>
     ipcRenderer.invoke(IPC.removeTeamTranscriptFolder, folder),
-  // shell.openPath resolves to '' on success or a non-empty OS error string on failure — callers need the
-  // string to surface a failure (e.g. a deleted/unmounted meetings folder), not just fire-and-forget it.
+  // shell.openPath resolves '' or an OS error string: callers show the failure (e.g. a deleted meetings folder).
   openMeetingsFolder: (): Promise<string> => ipcRenderer.invoke(IPC.openPath),
   openBrainForClaude: (): Promise<{ ok: boolean; path: string }> => ipcRenderer.invoke(IPC.openBrainForClaude),
-  recallList: (trace?: HistoryTrace): Promise<MeetingSummary[]> => ipcRenderer.invoke(IPC.recallList, trace),
+  recallList: (t?: HistoryTrace, n?: number): Promise<MeetingSummary[]> => ipcRenderer.invoke(IPC.recallList, t, n),
   recallSearch: (q: string): Promise<RecallSearchResult> => ipcRenderer.invoke(IPC.recallSearch, q),
   onMemoryPartitionChanged: (cb: () => void): Unsub => sub(IPC.memoryPartitionChanged, cb),
   recallOpen: (file: string): Promise<string> => ipcRenderer.invoke(IPC.recallOpen, file),
@@ -514,9 +511,9 @@ const api = {
   // An explicit recallRead/recallOpen downloading one cloud-only meeting: hydrating, then done or failed.
   // LEAD_ACTION: M2-0032 consumes the hydration progress event and MeetingSummary.notDownloaded
   onRecallHydration: (cb: (d: RecallHydration) => void): Unsub => sub(IPC.recallHydration, cb),
-  // User-initiated decrypted markdown copy of ONE saved meeting (native save dialog in main). Exists so
-  // external tools (e.g. Claude local ingesting into the second brain) can read a meeting even when
-  // at-rest encryption is on.
+  onOpenSource: (cb: (d: Source) => void): Unsub => sub(IPC.recallOpenSource, cb),
+  // User-initiated decrypted markdown copy of ONE saved meeting (native save dialog in main), so external tools
+  // (e.g. Claude local ingesting into the second brain) can read a meeting even when at-rest encryption is on.
   recallExportPlain: (file: string): Promise<RecallExportPlainResult> =>
     ipcRenderer.invoke(IPC.recallExportPlain, file),
   diagnosticsExport: (): Promise<DiagnosticsExportResult> => ipcRenderer.invoke(IPC.diagnosticsExport),
@@ -807,7 +804,7 @@ const api = {
     licenseLast4: string
     licenseExpiresAt: number | null
     integrations: Array<{ id: string; kind: string; label: string; hasCredential: boolean; last4: string }>
-    mcpServers: Array<{ id: string; kind: string; label: string; tools: string[] }>
+    mcpServers: Array<{ id: string; kind: string; label: string; tools: string[]; refused?: string }>
   }> => ipcRenderer.invoke(IPC.operatorStatus),
   operatorReportingStatus: (): Promise<{
     status: 'off-by-policy' | 'pending' | 'enrolled' | 'revoked'
@@ -818,8 +815,6 @@ const api = {
     ipcRenderer.invoke(IPC.licenseActivate, payload),
   licenseStatus: (): Promise<LicenseStatusResult> => ipcRenderer.invoke(IPC.licenseStatus),
   licenseGate: (): Promise<LicenseGateVerdict> => ipcRenderer.invoke(IPC.licenseGate),
-  cloudflareConnect: (): Promise<{ ok: boolean; href?: string; error?: string }> =>
-    ipcRenderer.invoke(IPC.cloudflareConnect),
   identitySnapshot: (): Promise<IdentitySnapshot> => ipcRenderer.invoke(IPC.identitySnapshot),
   memberLicenseActivate: (payload: MemberActivatePayload): Promise<MemberActivateResult> =>
     ipcRenderer.invoke(IPC.memberLicenseActivate, payload),

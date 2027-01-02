@@ -161,7 +161,7 @@ describe('entitlement gates', () => {
 
 describe('funded asks', () => {
   it('has no funded providers and no ask transport, even if a heartbeat listed some', async () => {
-    setOperatorFundedProvidersForTests(['openai', 'cloudflare'])
+    setOperatorFundedProvidersForTests(['openai', 'deepseek'])
     expect(operatorFundedProviders()).toEqual([])
     expect(operatorAskTransport(store.settings)).toBeNull()
     setOperatorFetchForTests(

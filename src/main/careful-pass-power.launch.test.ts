@@ -7,6 +7,9 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...actual, execFile: execFileMock }
 })
 
+// On GitHub's Windows machine the program is really there: these tests are about the PowerShell launch.
+vi.mock('./infra/process/win-helper', () => ({ winHelperSpec: () => null, refuseWinHelper: vi.fn() }))
+
 import { childEnv } from './child-env'
 import { createPowerReader } from './careful-pass-power'
 import { WINDOWS_POWERSHELL } from './win-security'

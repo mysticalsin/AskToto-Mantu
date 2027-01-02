@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ObjectionChoice } from '../lib/use-consent-objection'
 import { CrashCard } from '../features/feedback/CrashCard'
 import { totoMembers } from './voice/use-bridge-state'
 import { MeetingOpenErrorToast } from './MeetingOpenErrorToast'
@@ -15,11 +16,7 @@ import { isQuietPolicy, type QuietDeferredBatch, type QuietPolicy } from '@share
 import { startQuietPolicyPoll } from '../lib/quiet-policy-poll'
 
 /** Contract-tested inventory of the overlay toasts that can arrive without a current owner request. */
-export const QUIET_TOAST_COMPONENTS = [
-  'UpdateReadyToast',
-  'RecoveredDraftToast',
-  'ShortcutFailureToast'
-] as const
+export const QUIET_TOAST_COMPONENTS = ['UpdateReadyToast', 'RecoveredDraftToast', 'ShortcutFailureToast'] as const
 export const DIRECT_TOAST_COMPONENTS = [
   'NewMeetingToast',
   'VisibilityToast',
@@ -45,8 +42,9 @@ export interface OverlayToastsProps {
   onDismissOpenMeetingError: () => void
   operatorGateNotice: string | null
   onDismissOperatorGate: () => void
-  /** Meeting audio turned Ready from the Listen start toast: start Listen. */
-  onListenRightsReady?: () => void
+  /** Start Listen from its start toast: meeting audio turned Ready, or (`true`) microphone only. */
+  onListenRightsReady?: (micOnly?: boolean) => void
+  micOnlyBarred?: boolean
   /** Recording chrome is showing (the consent reminder only arms while it is). */
   listening: boolean
   /** Renderer phase is still admitting. */
@@ -64,6 +62,8 @@ export interface OverlayToastsProps {
   onCancelConsent: () => void
   onDismissConsent: () => void
   onAckConsentReminder: () => void
+  /** Turns the listening reminder off. Absent when the company keeps it on. */
+  onTurnOffConsentReminder?: () => void
   /** The shortcut-conflict toast's action: opens Settings on the tab that lists the keyboard shortcuts. */
   onOpenShortcuts: () => void
   /** Failed-start action. Opens Settings on Speech, not Identity. */
@@ -73,7 +73,8 @@ export interface OverlayToastsProps {
   /** User's Métis language selection for English-first bilingual recording consent notices. */
   consentLanguage?: string | null
   /** True ONLY after recording has fully stopped due to a participant objection. */
-  consentObjectionStopped?: boolean
+  /** An object while the stopped recording still waits to be deleted or kept. */
+  consentObjectionStopped?: boolean | ObjectionChoice
   onDismissConsentObjectionStopped?: () => void
   onConsentObjectionStop?: () => void
 }
@@ -267,7 +268,11 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
     }
   }, [])
   const hasUnsolicited = updateReady.open || props.recoveredDraftCount > 0 || !!shortcutToast.message
-  const quiet = !quietPolicy || quietPolicy.toast !== 'allow'
+  // No system tells Métis whether the screen is shared, so `toast` is held on every computer. These notices hold no
+  // meeting content and stay in Métis' own window: that doubt alone does not keep them back. A recording does, and so
+  // does everything that holds a coach cue: Always, a reported share, Focus.
+  const onlyShareUnknown = quietPolicy?.coachCue === 'allow' && !captureActive
+  const quiet = quietPolicy?.toast !== 'allow' && !onlyShareUnknown
   useEffect(() => {
     if (!hasUnsolicited) offeredWhileQuiet.current = false
     else if (quiet && !offeredWhileQuiet.current) {
@@ -311,6 +316,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         message={props.operatorGateNotice}
         onDismiss={props.onDismissOperatorGate}
         onListenRightsReady={props.onListenRightsReady}
+        micOnlyBarred={props.micOnlyBarred}
       />
       <ShortcutFailureToast
         message={nextQuietToast === 'shortcut' ? shortcutToast.message : null}
@@ -333,10 +339,12 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
           props.onDismissConsent()
           props.onAckConsentReminder()
         }}
+        onTurnOff={props.onTurnOffConsentReminder}
         language={props.consentLanguage}
         objectionStopped={Boolean(props.consentObjectionStopped) && !props.minimized}
         onDismissObjectionStopped={props.onDismissConsentObjectionStopped}
         onObjectionStop={props.onConsentObjectionStop}
+        objectionChoice={typeof props.consentObjectionStopped === 'object' ? props.consentObjectionStopped : undefined}
       />
       {restartNotice && (
         <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
@@ -350,11 +358,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
           </button>
         </div>
       )}
-      <CrashCard
-        captureActive={captureActive}
-        onVisible={setCrashVisible}
-        onOpen={() => props.onOpenReport?.()}
-      />
+      <CrashCard captureActive={captureActive} onVisible={setCrashVisible} onOpen={() => props.onOpenReport?.()} />
       {deferredBatch && !quiet && !hasUnsolicited && (
         <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
           Métis held background updates while quiet. They are ready now.
@@ -389,12 +393,10 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
       !!deferredBatch ||
       !!restartNotice ||
       props.newMeetingToast ||
-      props.recoveredDraftCount > 0 ||
       props.consentReminderOpen ||
       !!props.visibilityToast ||
       !!props.openMeetingError ||
       !!props.operatorGateNotice ||
-      !!shortcutToast.message ||
       crashVisible)
   return (
     <div

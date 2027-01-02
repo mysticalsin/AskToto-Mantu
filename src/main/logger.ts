@@ -3,11 +3,13 @@ import log from 'electron-log'
 import { chromiumProfilePath } from './lifecycle/profile-path'
 import type { ContractAuditEventName } from '@shared/contracts/audit-event'
 import { app } from 'electron'
-import { tmpdir } from 'node:os'
+import { EOL, tmpdir } from 'node:os'
 import { join, dirname, basename, extname } from 'node:path'
 import { createHash } from 'node:crypto'
-import { rm, stat } from 'node:fs/promises'
+import { appendFile, mkdir, rm, stat } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
+import { BackgroundLines } from './infra/storage/background-lines'
+import { diskIsSlow, onceDiskAnswers, runWaitingRecords } from './infra/storage/disk-answers'
 import { ensureLogDir } from './infra/storage/log-dir'
 import {
   isObservabilityEvent,
@@ -75,6 +77,59 @@ export function initLogging(): void {
 /** The shared main logger (file + dev console). Use for diagnostics + crash dumps. */
 export const mainLog = log
 
+/** The parts of electron-log's file object (src/node/transports/file/File.js) that its types leave out. */
+type LogFile = { writeLine(line: string): void; increaseBytesWrittenCounter(text: string): void }
+
+let background: { file: LogFile; writeNow: LogFile['writeLine']; lines: BackgroundLines; path: string } | null = null
+
+/**
+ * From here on a line of main.log never holds the main process: a disk that did not answer stopped the whole app at the
+ * next line. Until then a line is on the disk when the call returns, because the last line before a failed start says
+ * why. A native crash and a Windows sign-out can lose the lines of the last moment. Audit records have rules of their own
+ * (auditLog).
+ */
+export function logInBackground(): void {
+  if (background) return
+  try {
+    const live = log.transports.file.getFile()
+    const { path } = live
+    const file = live as unknown as LogFile
+    const options = { mode: log.transports.file.writeOptions?.mode }
+    const lines = new BackgroundLines(async (text) => {
+      try {
+        await appendFile(path, text, options)
+      } catch {
+        await mkdir(dirname(path), { recursive: true }) // removed while the app runs
+        await appendFile(path, text, options)
+      }
+    })
+    background = { file, writeNow: file.writeLine.bind(file), lines, path }
+    file.writeLine = (line) => {
+      lines.add(line + EOL)
+      file.increaseBytesWrittenCounter(line + EOL) // electron-log rotates by it
+    }
+    log.transports.file.resolvePathFn = (): string => path // the folder is there: no look at every line
+  } catch {
+    /* the lines go on being written at once */
+  }
+}
+
+/** The process ends: writes what still waits, and every later line at once again. */
+export function finishLog(): void {
+  if (!background) return
+  const { file, writeNow, lines, path } = background
+  background = null
+  file.writeLine = writeNow
+  try {
+    ensureLogDir(dirname(path)) // it may have been removed while the app ran
+  } catch {
+    /* then nothing can be written there */
+  }
+  const rest = lines.take()
+  if (rest) writeNow(rest.slice(0, -EOL.length)) // it adds the last line end itself
+  runWaitingRecords()
+}
+
 /**
  * electron-log rotates `main.log` to main.old.log beside it once it passes `maxSize`. The rotated generation holds
  * the same kind of lines as the live file, so an erasure has to remove it too (G95 P-06). Null when the path is unknown.
@@ -107,6 +162,8 @@ export async function mainLogRotatedPresent(): Promise<boolean> {
  */
 export async function clearMainLogFile(): Promise<void> {
   try {
+    background?.lines.take() // nothing written before the erasure may arrive after it
+    await background?.lines.settled()
     log.transports.file.getFile().clear()
   } catch {
     /* best effort: a log that cannot be emptied never throws into the caller */
@@ -227,8 +284,6 @@ export type AuditEvent =
   | 'auth.expired'
   | 'teams.notice.posted'
   | 'teams.transcripts.pulled'
-  // Teams call roster handed to the desktop: a count only, never a display name.
-  | 'teams.presence.roster'
   | 'auth.refresh_failed'
   | 'auth.session_unreadable'
   | 'auth.denied'
@@ -426,14 +481,8 @@ export type AuditEvent =
   | 'brain.consolidation'
   | 'brain.intelligence_index'
   | 'brain.intelligencePass.start'
-  // Wave 4 (main/mcp/pushQueue.ts): an outbound CRM/task-manager action was queued, retried, sent, or
-  // dead-lettered — the audit trail for the push queue's own lifecycle, separate from 'mcp.push' (one
-  // live attempt).
-  | 'mcp.push.queued'
-  | 'mcp.push.retried'
-  | 'mcp.push.dead_letter'
+  // A push held because its meeting is confidential, apart from 'mcp.push' (one attempt).
   | 'mcp.push.skipped_confidential'
-  | 'mcp.push.operator_requeue'
   | 'local.runtime.start'
   | 'local.runtime.stop'
   | 'local.runtime.crash'
@@ -572,9 +621,43 @@ export function setAuditActor(fn: () => string | undefined): void {
 const ENVELOPE_OWNED = new Set(['ts', 'seq', 'prev', 'event', 'actor'])
 
 /**
+ * The records the app writes over and over while somebody works: reading History, AI calls, screen readings, the memory's
+ * work in the background, the speaking key, its own start and stalls. Only these may wait for the disk. Every other name,
+ * also one added later, is on the disk when the call returns: a forgotten name then costs time and never a record.
+ */
+const MAY_WAIT: ReadonlySet<AuditEvent> = new Set([
+  'history.request',
+  'history.transition',
+  'provider.request',
+  'provider.retry',
+  'provider.failed',
+  'provider.failover',
+  'llm.call',
+  'ask.instant',
+  'ask.cache.hit',
+  'ask.cache.store',
+  'capture.screen',
+  'screen.preprocess.describe',
+  'scheduler.job',
+  'brain.ingest',
+  'brain.retention_filtered',
+  'voice.chord',
+  'app.boot.stage',
+  'app.stall',
+  'app.stall.sampled',
+  'app.stall.sample_failed',
+  'app.stall.summary'
+])
+
+/**
  * Append a structured audit record. NEVER pass secrets or message/transcript CONTENT — metadata only
  * (provider id, mode, outcome, byte counts, domain, event type). Best-effort; never throws.
  * The envelope owns ts, seq, prev, event and actor; a detail cannot replace those fields.
+ *
+ * The record is on the disk when the call returns, behind everything that happened before it. In the running app those in
+ * MAY_WAIT ask the disk first, and so does every record while the disk hangs: a disk can stop for seconds at any moment,
+ * and a write then stops the whole app with it. The record waits in memory, in order and with its own time, for one quick
+ * answer (a few milliseconds on a healthy disk) or until the app ends.
  */
 export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>): void {
   try {
@@ -589,19 +672,25 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
         /* a broken resolver must never block the audit write */
       }
     }
+    const payload = Object.fromEntries(Object.entries(fields).filter(([key]) => !ENVELOPE_OWNED.has(key)))
+    const ts = new Date().toISOString()
+    const append = (): void => appendAuditRecord(ts, { event, ...(actor ? { actor } : {}), ...payload })
+    if (background && (diskIsSlow() || MAY_WAIT.has(event))) {
+      onceDiskAnswers(auditFilePath(), append)
+      return
+    }
+    if (background) runWaitingRecords()
+    append()
+  } catch {
+    /* never let auditing break the app */
+  }
+}
+
+function appendAuditRecord(ts: string, record: Record<string, unknown>): void {
+  try {
     if (!chainLoaded) loadChainTip()
     chainSeq += 1
-    const payload = Object.fromEntries(
-      Object.entries(fields).filter(([key]) => !ENVELOPE_OWNED.has(key))
-    )
-    const line = JSON.stringify({
-      ts: new Date().toISOString(),
-      seq: chainSeq,
-      prev: chainPrev,
-      event,
-      ...(actor ? { actor } : {}),
-      ...payload
-    })
+    const line = JSON.stringify({ ts, seq: chainSeq, prev: chainPrev, ...record })
     // Advance the tip BEFORE handing the line to the transport: audit.info is synchronous here
     // (file transport sync:true), but the chain must stay correct even if a future transport buffers.
     chainPrev = sha256(line)
@@ -609,12 +698,6 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
   } catch {
     /* never let auditing break the app */
   }
-}
-
-/** How many roster names were handed to one desktop. The count is the only field. */
-export function auditTeamsRoster(count: number): void {
-  if (!Number.isSafeInteger(count) || count < 0) return
-  auditLog('teams.presence.roster', { count })
 }
 
 /** Test seam: the current chain tip, so a behavioral test can prove continuity without parsing files. */

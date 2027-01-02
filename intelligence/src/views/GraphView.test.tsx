@@ -118,3 +118,15 @@ describe('GraphView content-free meetings', () => {
     expect(html).toContain('inspector-pane')
   })
 })
+
+describe('GraphView group colours', () => {
+  it('gives each group shown its own colour, whatever its id', () => {
+    const account = (name: string, community_id: number) =>
+      node({ id: `account:${name}`, label: name, type: 'account', account: name, community_id, community_label: name })
+    // Three ids that fall on the same place of the ten colours.
+    const html = render(data([account('Acme', 1), account('Globex', 11), account('Initech', 21)], []))
+    const dots = [...html.matchAll(/h-2\.5 w-2\.5 rounded-full" style="background:(#[0-9A-F]{6})/g)].map((m) => m[1])
+    expect(dots).toHaveLength(3)
+    expect(new Set(dots).size).toBe(3)
+  })
+})

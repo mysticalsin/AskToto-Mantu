@@ -142,7 +142,8 @@ describe('M2-0033 retry policy across backfill callers', () => {
     for (const name of Object.keys(process.env)) {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
-    setSettings({ meetingsFolder })
+    // A picked model keeps today's route: these cases are about failover and retry, not about which model reads first.
+    setSettings({ meetingsFolder, providerModels: { anthropic: 'claude-sonnet-4-6' } })
     setApiKey('anthropic', 'fake-anthropic-key')
   }
 

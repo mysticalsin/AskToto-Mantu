@@ -16,11 +16,6 @@ pub const MAX_EVENT_PAIRS: usize = 600;
 const MAX_JOIN_HOPS: usize = 3;
 const MAX_QUERY_PATHS: usize = 12;
 
-const CORPORATE_SUFFIXES: &[&str] = &[
-    "inc", "incorporated", "llc", "ltd", "limited", "corp", "corporation", "co", "company", "sas",
-    "sarl", "sa", "gmbh", "ag", "plc", "bv", "nv", "srl", "spa", "pty", "group", "holdings",
-];
-
 const STOPWORDS: &[&str] = &[
     "the", "and", "for", "with", "from", "that", "this", "what", "who", "when", "where", "which",
     "how", "why", "are", "was", "were", "have", "has", "had", "been", "being", "about", "into",
@@ -181,38 +176,21 @@ pub fn normalize_name(raw: &str) -> String {
     out.trim().to_string()
 }
 
-fn core_words(norm: &str, strip_corp: bool) -> Vec<String> {
-    let mut words: Vec<String> = norm
-        .split_whitespace()
-        .filter(|w| !w.is_empty())
-        .map(|w| w.to_string())
-        .collect();
-    if strip_corp && words.len() > 1 {
-        while words.len() > 1
-            && CORPORATE_SUFFIXES.contains(&words.last().map(|s| s.as_str()).unwrap_or(""))
-        {
-            words.pop();
-        }
-    }
-    words
+fn core_words(norm: &str) -> Vec<String> {
+    norm.split_whitespace().map(|w| w.to_string()).collect()
 }
 
-/// NVIDIA Auto-Ontology `consolidate.py:_shares_a_name` + corporate-suffix canonicalization.
-/// Single-word names never match by containment alone (prevents "cache" merging into "cache strategy"),
-/// EXCEPT when stripping a trailing legal suffix leaves identical core words (e.g. "Stripe" == "Stripe Inc").
-fn shares_a_name(kind: &str, left_norm: &str, right_norm: &str) -> bool {
+/// NVIDIA Auto-Ontology `consolidate.py:_shares_a_name`.
+/// Single-word names never match by containment alone (prevents "cache" merging into "cache strategy").
+fn shares_a_name(left_norm: &str, right_norm: &str) -> bool {
     if left_norm.is_empty() || right_norm.is_empty() {
         return false;
     }
     if left_norm == right_norm {
         return true;
     }
-    let strip_corp = kind == "account" || kind == "organization";
-    let lw = core_words(left_norm, strip_corp);
-    let rw = core_words(right_norm, strip_corp);
-    if strip_corp && lw == rw && !lw.is_empty() {
-        return true;
-    }
+    let lw = core_words(left_norm);
+    let rw = core_words(right_norm);
     let lset: HashSet<&str> = lw.iter().map(|s| s.as_str()).collect();
     let rset: HashSet<&str> = rw.iter().map(|s| s.as_str()).collect();
     if lset.len() < 2 || rset.len() < 2 {
@@ -342,7 +320,11 @@ fn is_antisymmetric_role(role: &str) -> bool {
 }
 
 fn is_protected_kind(kind: &str) -> bool {
-    matches!(kind, "timestamp" | "subject" | "meeting" | "date")
+    // Companies and deals are one record only when the store says so (brain/company-name.ts), never by a similar name.
+    matches!(
+        kind,
+        "timestamp" | "subject" | "meeting" | "date" | "account" | "organization" | "deal"
+    )
 }
 
 // ── Pillar 1: Conservative Same-Type Entity Canonicalization ─────────────────────────────────
@@ -419,16 +401,15 @@ fn consolidate_entities(
     let mut uf = UnionFind::new(nodes.len());
     let mut cluster_sim: HashMap<usize, f64> = HashMap::new();
 
-    for (kind, idxs) in &by_kind {
+    for idxs in by_kind.values() {
         if idxs.len() < 2 {
             continue;
         }
-        let strip_corp = kind == "account" || kind == "organization";
         // Inverted blocking index: only compare pairs that share a core word or normalized alias!
         // Reduces 10k-entity consolidation from O(N^2) (50M pairs) to near-linear O(N).
         let mut blocks: HashMap<String, Vec<usize>> = HashMap::new();
         for &idx in idxs {
-            for w in core_words(&norm_labels[idx], strip_corp) {
+            for w in core_words(&norm_labels[idx]) {
                 if w.len() >= 2 {
                     blocks.entry(w).or_default().push(idx);
                 }
@@ -463,26 +444,22 @@ fn consolidate_entities(
                     let sim = if alias_match {
                         1.0
                     } else {
-                        if !shares_a_name(kind, &norm_labels[i], &norm_labels[j]) {
+                        if !shares_a_name(&norm_labels[i], &norm_labels[j]) {
                             continue;
                         }
-                        let l_core = core_words(&norm_labels[i], strip_corp).join(" ");
-                        let r_core = core_words(&norm_labels[j], strip_corp).join(" ");
-                        if strip_corp && l_core == r_core && !l_core.is_empty() {
-                            1.0
-                        } else {
-                            let s = cosine_trigram(&norm_labels[i], &norm_labels[j]);
-                            if s < threshold {
-                                let shorter = l_core.len().min(r_core.len()) as f64;
-                                let longer = l_core.len().max(r_core.len()) as f64;
-                                if longer > 0.0 && (shorter / longer) >= 0.72 && s >= 0.78 {
-                                    s
-                                } else {
-                                    continue;
-                                }
-                            } else {
+                        let l_core = core_words(&norm_labels[i]).join(" ");
+                        let r_core = core_words(&norm_labels[j]).join(" ");
+                        let s = cosine_trigram(&norm_labels[i], &norm_labels[j]);
+                        if s < threshold {
+                            let shorter = l_core.len().min(r_core.len()) as f64;
+                            let longer = l_core.len().max(r_core.len()) as f64;
+                            if longer > 0.0 && (shorter / longer) >= 0.72 && s >= 0.78 {
                                 s
+                            } else {
+                                continue;
                             }
+                        } else {
+                            s
                         }
                     };
                     let root = uf.union(i, j);
@@ -1730,32 +1707,34 @@ mod tests {
     }
 
     #[test]
-    fn consolidates_same_type_corporate_and_multiword_aliases_only() {
+    fn consolidates_same_type_multiword_names_and_never_companies_or_deals() {
         let nodes = vec![
-            node("acc-stripe", "account", "Stripe Payments Inc"),
-            node("acc-stripe-2", "account", "Stripe Payments"),
+            node("topic-stripe", "topic", "Stripe Payments Inc"),
+            node("topic-stripe-2", "topic", "Stripe Payments"),
             node("person-stripe", "person", "Stripe Payments"), // different kind: MUST NOT merge!
-            node("acc-cache", "account", "Cache"),
-            node("acc-cache-2", "account", "Cache Invalidation Strategy"), // 1-word containment: MUST NOT merge!
+            node("topic-cache", "topic", "Cache"),
+            node("topic-cache-2", "topic", "Cache Invalidation Strategy"), // 1-word containment: MUST NOT merge!
+            node("acc-fabrikam", "account", "Fabrikam"),
+            node("acc-fabrikam-ltd", "account", "Fabrikam Ltd"),
+            node("deal-fabrikam", "deal", "Fabrikam deal"),
+            node("deal-fabrikam-ltd", "deal", "Fabrikam Ltd deal"),
         ];
-        let edges = vec![
-            KnowledgeEdge {
-                from: "person-stripe".into(),
-                to: "acc-stripe-2".into(),
-                kind: "works_at".into(),
-                confidence: "EXTRACTED".into(),
-                weight: 1,
-                meetings: vec!["m1.md".into()],
-                reason: String::new(),
-            },
-        ];
+        let edges = vec![KnowledgeEdge {
+            from: "person-stripe".into(),
+            to: "topic-stripe-2".into(),
+            kind: "works_at".into(),
+            confidence: "EXTRACTED".into(),
+            weight: 1,
+            meetings: vec!["m1.md".into()],
+            reason: String::new(),
+        }];
         let compiled = compile_ontology(1, nodes, edges, Vec::new(), DEFAULT_CONSOLIDATE_THRESHOLD);
         assert_eq!(compiled.merges.len(), 1);
-        assert_eq!(compiled.nodes.len(), 4);
+        assert_eq!(compiled.nodes.len(), 8);
         assert!(compiled.nodes.iter().any(|n| n.id == "person-stripe"));
-        assert!(compiled.nodes.iter().any(|n| n.id == "acc-cache"));
-        assert!(compiled.nodes.iter().any(|n| n.id == "acc-cache-2"));
-        // Edge re-pointed cleanly to surviving canonical account
+        assert!(compiled.nodes.iter().any(|n| n.id == "acc-fabrikam-ltd"));
+        assert!(compiled.nodes.iter().any(|n| n.id == "deal-fabrikam-ltd"));
+        // Edge re-pointed cleanly to the surviving node
         assert_eq!(compiled.edges.len(), 1);
         assert_eq!(compiled.edges[0].to, compiled.merges[0].canonical_id);
     }

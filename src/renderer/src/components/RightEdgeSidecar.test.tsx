@@ -114,6 +114,28 @@ describe('right-edge dock', () => {
     expect(submissions).toBe(2)
   })
 
+  it('stops a summary being written, and sends instead once a question is typed', () => {
+    let stopped = 0
+    const chat = (value: string): ReactNode =>
+      SidecarChat({
+        value,
+        onChange: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => {
+          stopped += 1
+        },
+        stoppable: true
+      })
+    const stop = findElement(chat(''), 'button')!.props
+    expect(stop).toMatchObject({ type: 'button', 'aria-label': 'Stop summary' })
+    ;(stop.onClick as () => void)()
+    expect(stopped).toBe(1)
+    expect(findElement(chat(''), 'textarea')!.props.disabled).toBe(false)
+    const send = findElement(chat('Who signs it?'), 'button')!.props
+    expect(send).toMatchObject({ type: 'submit', 'aria-label': 'Ask Métis', disabled: false })
+    expect(send.onClick).toBeUndefined()
+  })
+
   it('renders the supplied answer inside an accessible vertical dock', () => {
     const markup = renderToStaticMarkup(
       <RightEdgeSidecar
@@ -235,7 +257,7 @@ describe('right-edge dock', () => {
     expect(live).toContain('>1:05</span>')
     expect(live).toContain('data-right-edge-status="Listening"')
     expect(live).toContain('aria-label="Pause meeting"')
-    expect(live).toContain('aria-label="End meeting &amp; get summary"')
+    expect(live).toContain('aria-label="Stop meeting"')
     expect(live).toContain('aria-label="Show transcript"')
     expect(live).not.toContain('aria-label="History"')
 
@@ -294,7 +316,8 @@ describe('right-edge dock', () => {
       const markup = renderToStaticMarkup(
         <RightEdgeSidecar open onOpen={() => undefined} onClose={() => undefined} liveNotice={liveNotice} />
       )
-      expect(markup).toContain(`aria-label="${liveNotice.replaceAll("'", '&#x27;')}"`)
+      const attribute = liveNotice.replaceAll('&', '&amp;').replaceAll("'", '&#x27;')
+      expect(markup).toContain(`aria-label="${attribute}"`)
       return markup.match(/class="right-edge-sidecar__status-notice"[^>]*>([^<]*)<\/p>/)?.[1] ?? ''
     }
 
@@ -315,11 +338,13 @@ describe('right-edge dock', () => {
     ).toBe('Mic lost · connect a microphone')
     expect(
       visibleNotice(
-        "Couldn't start the microphone because another app is using it. Close that app or choose another microphone in Settings → Audio, then try again."
+        "Couldn't start the microphone because another app is using it. Close that app or choose another microphone in Settings → Speech & dictation, then try again."
       )
     ).toBe('Mic in use by another app')
     expect(
-      visibleNotice('No microphone was found. Connect one or choose another in Settings → Audio, then try again.')
+      visibleNotice(
+        'No microphone was found. Connect one or choose another in Settings → Speech & dictation, then try again.'
+      )
     ).toBe('No microphone found')
     expect(visibleNotice('Microphone unavailable. Listening to system audio only.')).toBe(
       'Mic unavailable · system audio only'
@@ -328,7 +353,6 @@ describe('right-edge dock', () => {
       'System audio needs Screen Recording permission. Listening to microphone only.'
     )
   })
-
   it('does not expose an inert dismissal control while the dock must remain open', () => {
     const markup = renderToStaticMarkup(
       <RightEdgeSidecar
@@ -341,7 +365,6 @@ describe('right-edge dock', () => {
         onSubmit={() => undefined}
       />
     )
-
     expect(markup).not.toContain('aria-label="Close Métis"')
     expect(markup).not.toContain('aria-label="Hide Métis"')
     expect(markup).toContain('tabindex="-1"')
@@ -422,7 +445,8 @@ describe('right-edge dock', () => {
       expect(call).toContain('onSettings={onBarSettings}')
       expect(call).toContain('liveNotice={liveError}')
     }
-    expect(app.match(/meetingPauseRef\.current = freshMeetingPauseClock\(\)/g)).toHaveLength(2)
+    // A new clock at every start and at a new chat, except while the meeting it leaves still drains.
+    expect(app.match(/[=:] freshMeetingPauseClock\(\)/g)).toHaveLength(2)
     expect(app).toContain('meetingPauseRef.current = setMeetingPaused(meetingPauseRef.current')
     expect(app).toMatch(
       /const toggleTranscript = useCallback\(\(\) => \{\s*if \(view !== 'copilot' \|\| collapsed\) \{\s*setTranscriptShown\(true\)\s*setCollapsed\(false\)\s*setView\('copilot'\)/
@@ -711,6 +735,7 @@ async function bundleK01Harness(): Promise<{ js: string; css: string }> {
     configFile: false,
     logLevel: 'silent',
     define: { __METIS_FEEDBACK_EMAIL__: '""', __METIS_QA_IDENTITY__: 'false' },
+    worker: { format: 'es' }, // as in electron.vite.config.ts; the code highlighter runs in a worker
     resolve: {
       alias: {
         '@': rendererSrc,

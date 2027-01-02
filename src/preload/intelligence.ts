@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { BrainRead, BrainStatus, EntityKind } from '@shared/brain'
+import type { OpenSourceResult } from '@shared/source-open'
 import type { CallTypeListResult, SetCallTypeResult } from '@shared/call-type-ipc'
 import type { GovernanceStatusView, SecondPassStartView, SecondPassStatusView } from '@shared/brain-governance-ipc'
 
@@ -40,7 +41,7 @@ const api = {
     skipped?: string
     receipt: {
       ok: boolean
-      engine: 'rust-okf-organizer' | 'js-fallback'
+      engine: 'js-fallback'
       date: string
       forced: boolean
       filesWritten: number
@@ -61,7 +62,7 @@ const api = {
     lastRunDate: string | null
     lastRunAt: number | null
     lastSummary: {
-      engine: 'rust-okf-organizer' | 'js-fallback'
+      engine: 'js-fallback'
       date: string
       filesWritten: number
       filesPruned: number
@@ -70,6 +71,8 @@ const api = {
       durationMs: number
     } | null
   } | null> => ipcRenderer.invoke('brain:okfStatus'),
+  openSource: (file: string, passage?: string): Promise<OpenSourceResult> =>
+    ipcRenderer.invoke('brain:openSource', { file, passage }),
   getCallTypes: (): Promise<CallTypeListResult> => ipcRenderer.invoke('brain:callTypes'),
   setCallType: (file: string, callType: string): Promise<SetCallTypeResult> =>
     ipcRenderer.invoke('brain:setCallType', { file, callType }),
@@ -82,7 +85,13 @@ const api = {
     field: string
     decision: 'accept' | 'dismiss'
     expectedValue?: unknown
-  }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('brain:field-decision', payload)
+  }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('brain:field-decision', payload),
+  companyMerge: (fromId: string, intoId: string): Promise<{ ok: boolean; error?: string; seq?: number }> =>
+    ipcRenderer.invoke('brain:companyMerge', { fromId, intoId }),
+  companyKeepApart: (fromId: string, intoId: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('brain:companyKeepApart', { fromId, intoId }),
+  companyUndo: (seq: number): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('brain:companyUndo', { seq })
 }
 
 contextBridge.exposeInMainWorld('intelligence', api)

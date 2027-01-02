@@ -8,12 +8,12 @@
 | ExCom Operator Dashboard (Cloudflare Worker + D1) | <= 24h (daily D1 export) | < 30 min | Cloudflare Worker version rollback + D1 point-in-time / SQL backup restore |
 
 ## 1. Local Profile Backup & Restore
-1. **Export:** Open `Settings -> Privacy -> Export my data` (or back up the configured `Métis Meetings` directory plus Electron `userData` excluding `Cache/` and `GPUCache/`).
-2. **Brain index corruption recovery:** Before every rebuild, Métis preserves a timestamped snapshot of `.brain/index.json` (`src/main/brain/rebuild-preserve.test.ts`). Corrupt `corrections.json` journals or OneDrive conflict copies are quarantined rather than overwritten.
+1. **Export:** Open `Settings -> Meetings -> Export my data` (or back up the configured `Métis Meetings` directory plus Electron `userData` excluding `Cache/` and `GPUCache/`).
+2. **Brain index corruption recovery:** Before a rebuild, Métis copies an index it cannot read into `.brain-preserved/`, and aborts the rebuild if that copy fails (`src/main/brain/rebuild-preserve.test.ts`). Corrupt `corrections.json` journals or OneDrive conflict copies are quarantined rather than overwritten.
 3. **Restore:** Place the `Métis Meetings` folder on the target machine, launch Métis, sign in with Entra SSO, and point `Settings -> Meetings -> Folder` to the restored directory. Métis re-indexes automatically.
 
 ## 2. Installer Rollback (macOS & Windows)
-1. **Halt rollout:** Pause or unassign the Intune deployment ring / mark the faulty GitHub Release as pre-release or remove it from the `latest*.yml` update feed (`docs/runbooks/update.md`).
+1. **Halt rollout:** Pause or unassign the Intune deployment ring. For installed apps that update from the feed, release a new, higher version with the previous good code; do not edit or delete `latest*.yml` by hand (`docs/runbooks/update.md`).
 2. **Restore prior signed artifact:**
    - **macOS:** Re-publish the previous notarized `Metis-<prev>-arm64.dmg` / `Metis-<prev>-x64.dmg` from Azure DevOps `macos` pipeline artifacts.
    - **Windows (per-user / Intune):** Re-assign the previous signed `Install.intunewin` (wrapping `Metis-Setup-<prev>.exe`) or `Metis-<prev>.msi` from Azure DevOps `windows` / `intune` pipeline artifacts.

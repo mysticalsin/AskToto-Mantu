@@ -11,7 +11,16 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { extractFile, getRawHeader, listPackage } from '@electron/asar'
-import { closeSync, createReadStream, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from 'node:fs'
+import {
+  closeSync,
+  createReadStream,
+  existsSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync
+} from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { REPO_ROOT } from './local-model-assets.mjs'
 import { verifyLocalModelPayload } from './lib/local-model-inventory.mjs'
@@ -158,6 +167,12 @@ function verifyPackagedDependencyPruning() {
       )
     }
   }
+}
+
+// The TinyASR addon is built, not tracked: without this check a package ships without it and no gate notices.
+for (const arch of target === 'mac' ? packagedArches : ['x64']) {
+  const name = `tinyasr-core.${target === 'mac' ? 'darwin' : 'win32'}-${arch}.node`
+  requireRegularFile(join(resourcesRoot, 'tinyasr-core', name))
 }
 
 verifyPackagedDependencyPruning()
@@ -638,6 +653,12 @@ if (target === 'mac') {
   }
 } else {
   verifyPeX64(join(resourcesRoot, '..', executableName || 'Metis.exe'))
+  // The small Windows program: present, x64, and the built bytes unless signtool has rewritten them.
+  const winHelper = join('win-helper', 'metis-win-helper.exe')
+  await requireSameFile(join(REPO_ROOT, 'resources', winHelper), join(resourcesRoot, winHelper), {
+    verifyHash: !postSign
+  })
+  verifyPeX64(join(resourcesRoot, winHelper))
 }
 
 const { qaIdentity } = assertQaFaultHookMatchesIdentity(join(resourcesRoot, 'app.asar'))

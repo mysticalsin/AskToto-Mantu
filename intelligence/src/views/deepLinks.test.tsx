@@ -2,7 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DashboardData } from '../types/data'
 import { AccountsView } from './AccountsView'
-import { MeetingsView } from './MeetingsView'
+import { BriefingView } from './BriefingView'
+import { MeetingsView, Related } from './MeetingsView'
 import { PeopleView } from './PeopleView'
 
 let currentSearch = ''
@@ -88,5 +89,54 @@ describe('Intelligence deep-link recovery and highlighting', () => {
     currentState = { highlight: 'roadmap-md' }
     const htmlFromState = renderToStaticMarkup(<MeetingsView data={data} />)
     expect(htmlFromState).toContain('data-highlighted="true"')
+  })
+})
+
+// The other half of the contract above: every link carries the parameter the target view reads.
+describe('Intelligence deep links as they are written', () => {
+  const today = new Date().toISOString().slice(0, 10)
+  const meetings = [
+    { file: 'kickoff.md', date: today, title: 'Kickoff' },
+    { file: 'follow-up.md', date: today, title: 'Follow-up' }
+  ]
+  const linked = {
+    ...data,
+    people: [{ slug: 'ada', name: 'Ada Lovelace', account: 'Acme', meetings, commitments: [], stance_trail: [] }],
+    deals: [
+      {
+        bid_id: 'acme-cloud',
+        account: 'Acme',
+        display_name: 'Acme cloud',
+        outcome: 'open',
+        claims: [],
+        meetingDays: [today],
+        meetings,
+        commitments: [{ text: 'Send it', by: 'you', status: 'open', due_hint: '', quote: '', date: today, meeting: 'kickoff.md' }]
+      }
+    ],
+    meetings_feed: [{ slug: 'kickoff-md', file: 'kickoff.md', title24: 'Kickoff', date: today, topics: [] }]
+  } as unknown as DashboardData
+
+  it('links Today to the deal and to the new meeting', () => {
+    const html = renderToStaticMarkup(<BriefingView data={linked} />)
+    expect(html).toContain('href="/deals?bid=acme-cloud"')
+    expect(html).toContain('href="/meetings?highlight=kickoff-md"')
+  })
+
+  it('links an account to its people and deals', () => {
+    const html = renderToStaticMarkup(<AccountsView data={linked} />)
+    expect(html).toContain('href="/people?person=ada"')
+    expect(html).toContain('href="/deals?bid=acme-cloud"')
+  })
+
+  it('links a person to the account', () => {
+    expect(renderToStaticMarkup(<PeopleView data={linked} />)).toContain('href="/accounts?acct=acme"')
+  })
+
+  it('links a related meeting to the row it highlights', () => {
+    const links = { people: linked.people, accounts: [], deals: [], meetings_feed: [] }
+    expect(renderToStaticMarkup(<Related links={links} slug="kickoff-md" />)).toContain(
+      'href="/meetings?highlight=follow-up-md"'
+    )
   })
 })

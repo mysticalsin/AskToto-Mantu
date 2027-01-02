@@ -4,6 +4,7 @@ import type { MeetingRef } from '@shared/brain'
 import type { DealDecisionInput } from '@shared/brain-decision'
 import { DECISION_CATEGORY_LABELS } from '@shared/brain-decision'
 import { OBJECTION_CATEGORIES } from '@shared/brain-opportunity'
+import { coachDay } from '@shared/live-coach/coach-day'
 import { Chip, TextButton } from './ui'
 import {
   RESULT_OPTIONS,
@@ -126,7 +127,7 @@ export function DealDecisionForm({
               />
               <span className="truncate">
                 {m.title || m.file}
-                {m.date ? ` · ${m.date.slice(0, 10)}` : ''}
+                {m.date ? ` · ${coachDay(m.date).slice(0, 10)}` : ''}
               </span>
             </label>
           ))}

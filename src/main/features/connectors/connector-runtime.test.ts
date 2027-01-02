@@ -386,6 +386,21 @@ describe('Apple Calendar create waits for the confirm card (G65c)', () => {
     expect(appendTimeSavedEvent).not.toHaveBeenCalled()
   })
 
+  it('the card says the day, the start and the length in local time', async () => {
+    vi.useRealTimers()
+    const seen = answerCards(false)
+    await runConnectorWriteDetailed('apple.calendar.event.create', { ...EVENT, endIso: '2026-10-25T11:30:00Z' }, ASKED)
+    const when = new Intl.DateTimeFormat(undefined, {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    }).format(Date.parse(EVENT.startIso))
+    expect(seen[0].details).toEqual([{ label: 'When', value: `${when}, 1 h 30 min` }])
+  })
+
   it('a declined card never reaches EventKit', async () => {
     vi.useRealTimers()
     answerCards(false)

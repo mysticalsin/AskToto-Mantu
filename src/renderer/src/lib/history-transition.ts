@@ -24,6 +24,7 @@ import {
 } from 'react'
 import type { HistoryTransition } from '@shared/ipc'
 import type { RendererView } from '@shared/renderer-view'
+import { keepListPlace } from './list-place'
 
 /**
  * App's view state. `setView` switches views as a transition (App explains the #426 hazard this avoids) and
@@ -43,6 +44,7 @@ export function useTransitionView(
         setViewRaw((prev) => {
           const next = typeof v === 'function' ? v(prev) : v
           recorder.requested(prev, next)
+          keepListPlace(prev, next)
           return next
         })
         countNavCommit()
@@ -72,7 +74,9 @@ export interface HistoryTransitionDeps {
   wallClock: () => number
 }
 
-export function createHistoryTransitionRecorder(deps: HistoryTransitionDeps = defaultDeps()): HistoryTransitionRecorder {
+export function createHistoryTransitionRecorder(
+  deps: HistoryTransitionDeps = defaultDeps()
+): HistoryTransitionRecorder {
   let from: RendererView | null = null
   let involvesHistory = false
   return {

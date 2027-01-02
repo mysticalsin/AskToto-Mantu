@@ -92,7 +92,7 @@ describe('MicrosoftAccountSection', () => {
     await m.settle()
     button(m, /^Sign in with Microsoft/).props.onClick()
     await m.settle()
-    expect(m.text()).toContain('Settings → Calendar')
+    expect(m.text()).toContain('Settings → Meetings')
     expect(m.text()).not.toContain('Signed in')
   })
 

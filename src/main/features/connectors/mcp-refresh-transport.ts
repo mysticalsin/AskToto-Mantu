@@ -1,3 +1,4 @@
+import { mcpEndpointError } from '@shared/brain-connectors'
 import type { McpConnection } from '@shared/mcp-connections'
 import { getMcpApiKey } from '../../mcp/mcpSecrets'
 import { resolvePipedreamBearerToken } from '../../mcp/pipedream-oauth'
@@ -18,6 +19,9 @@ export function createMcpPushTransport(
   }
 ): McpTransport {
   return async (toolName, args) => {
+    // A row saved before the address rule keeps its key, and nothing is sent until the address is changed.
+    const refused = mcpEndpointError(conn.kind, conn.endpointUrl)
+    if (refused) return { ok: false, error: refused }
     const usesPipedreamOAuth =
       conn.id === 'pipedream' ||
       (conn.kind === 'odoo' && /^https:\/\/(?:remote\.)?mcp\.pipedream\.net(?:\/|$)/i.test(conn.endpointUrl))

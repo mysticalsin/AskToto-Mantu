@@ -49,7 +49,7 @@ describe('enterprise-live Speech: cloud transcript source', () => {
     expect(html.includes('Cloudflare Nova-3')).toBe(true)
     expect(html.includes('Soniox')).toBe(false)
     expect(html.includes('aria-label="Transcription engine"')).toBe(false)
-    expect(html.includes('Parakeet Ultra · European languages')).toBe(false)
+    expect(html.includes('Parakeet v3 · European languages')).toBe(false)
     expect(html.includes('—')).toBe(false)
   })
 
@@ -58,7 +58,7 @@ describe('enterprise-live Speech: cloud transcript source', () => {
       enterpriseLive: { managed: false, inferenceMode: 'legacy', summaryOnly: false }
     })
     expect(html.includes('aria-label="Transcription engine"')).toBe(true)
-    expect(html.includes('Parakeet Ultra · European languages')).toBe(true)
+    expect(html.includes('Parakeet v3 · European languages')).toBe(true)
     expect(html.includes('aria-label="Transcript source"')).toBe(false)
   })
 
@@ -95,5 +95,4 @@ describe('enterprise-live Speech: cloud transcript source', () => {
     expect(html.includes('aria-label="Cloudflare account id for Nova"')).toBe(true)
     expect(html.includes('—')).toBe(false)
   })
-
 })

@@ -13,7 +13,7 @@ const PRIMARY = [
 
 const RESCAN = [
   'no-drag cl-focus bg-transparent px-0 py-1 text-[12px] font-medium',
-  'text-[color:var(--cl-primary)] underline-offset-2 hover:underline disabled:opacity-50'
+  'text-[color:var(--color-accent-text)] underline-offset-2 hover:underline disabled:opacity-50'
 ].join(' ')
 
 /** Shown once under the tool list. The old Claude/Codex banner used this same sentence. */
@@ -72,13 +72,7 @@ export function AiConnectConnector({
         One check finds every AI command-line tool on this device. Nothing is installed.
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          className={PRIMARY}
-          disabled={busy || locked}
-          aria-busy={busy}
-          onClick={onConnect}
-        >
+        <button type="button" className={PRIMARY} disabled={busy || locked} aria-busy={busy} onClick={onConnect}>
           {busy ? 'Checking…' : 'Connect your AI CLIs'}
         </button>
         {showList ? (
@@ -91,10 +85,7 @@ export function AiConnectConnector({
         </span>
       </div>
       {showList && rows.length > 0 ? (
-        <ul
-          className="m-0 flex list-none flex-col gap-2.5 p-0"
-          aria-label="AI tools on this device"
-        >
+        <ul className="m-0 flex list-none flex-col gap-2.5 p-0" aria-label="AI tools on this device">
           {rows.map((row) => {
             const version = cliVersionLabel(row.version ?? '')
             const selected = row.selected
@@ -137,9 +128,7 @@ export function AiConnectConnector({
                     <span
                       className={[
                         'text-[12px] leading-snug',
-                        selected
-                          ? 'text-[color:var(--cl-foreground)]'
-                          : 'text-[color:var(--cl-muted-foreground)]'
+                        selected ? 'text-[color:var(--cl-foreground)]' : 'text-[color:var(--cl-muted-foreground)]'
                       ].join(' ')}
                     >
                       {row.status}
@@ -158,7 +147,7 @@ export function AiConnectConnector({
                         'disabled:cursor-not-allowed disabled:opacity-50',
                         row.useFirst.pressed
                           ? 'bg-[var(--cl-primary)] text-white'
-                          : 'text-[color:var(--cl-primary)] hover:bg-[var(--cl-primary-soft)]'
+                          : 'text-[color:var(--color-accent-text)] hover:bg-[var(--cl-primary-soft)]'
                       ].join(' ')}
                     >
                       {'Use first'}
@@ -203,10 +192,7 @@ export function AiConnectConnector({
         </ul>
       ) : null}
       {showList && rows.length > 0 && fallback ? (
-        <p
-          data-cli-fallback=""
-          className="m-0 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]"
-        >
+        <p data-cli-fallback="" className="m-0 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
           {fallback}
         </p>
       ) : null}

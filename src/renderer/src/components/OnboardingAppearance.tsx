@@ -44,14 +44,13 @@ function AppearanceLivePreview({
   const showHint = !rightEdgePreview && appearancePreviewShowsHint(presentationLayout, phase)
   const edgeState = appearancePreviewEdgeState(presentationLayout, phase)
   const placementLabel = placement === 'right-edge' ? 'right edge' : 'top'
-  const hitLabel =
-    rightEdgePreview
-      ? `Hover the right edge ${presentationLayout === 'hide' ? 'zone' : 'rail'} to preview ${presentationLayout === 'hide' ? 'Hidden' : 'Island'}`
-      : presentationLayout === 'hide'
-        ? `Click the ${placementLabel} to open Hidden`
-        : presentationLayout === 'island'
-          ? 'Hover the pill to open'
-          : 'Bar stays on screen'
+  const hitLabel = rightEdgePreview
+    ? `Hover the right edge ${presentationLayout === 'hide' ? 'zone' : 'rail'} to preview ${presentationLayout === 'hide' ? 'Hidden' : 'Island'}`
+    : presentationLayout === 'hide'
+      ? `Click the ${placementLabel} to open Hidden`
+      : presentationLayout === 'island'
+        ? 'Hover the pill to open'
+        : 'Bar stays on screen'
 
   return (
     <div
@@ -173,6 +172,7 @@ export function OnboardingAppearance({
           value={value}
           placement={ONBOARDING_CHROME_PLACEMENT}
           locked={locked || saving}
+          managed={locked}
           copy={ONBOARDING_APPEARANCE_COPY}
           onChange={onChange}
         />
@@ -188,7 +188,12 @@ export function OnboardingAppearance({
         </p>
       ) : null}
       {onContinue ? (
-        <button type="button" onClick={onContinue} disabled={saving} className="onboard-cta no-drag focus-ring disabled:opacity-60">
+        <button
+          type="button"
+          onClick={onContinue}
+          disabled={saving}
+          className="onboard-cta no-drag focus-ring disabled:opacity-60"
+        >
           {saving ? 'Saving…' : 'Continue'}
         </button>
       ) : null}

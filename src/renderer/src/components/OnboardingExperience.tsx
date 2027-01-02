@@ -125,7 +125,8 @@ import {
   setupRowsForSpeechPackPolicy,
   summarizeSetupRows,
   type SetupRow,
-  type SetupRowState} from '../lib/onboarding-setup-rows'
+  type SetupRowState
+} from '../lib/onboarding-setup-rows'
 export {
   ASR_SETUP_FAIL_OPEN_MS,
   ASR_SETUP_RETRY_TIMEOUT_MS,
@@ -257,11 +258,9 @@ export function aiRowStatus(
   const own = answerSourceSentence(settings)
   if (own) return { state: 'ready', detail: `Ready: ${own.charAt(0).toLowerCase()}${own.slice(1)}` }
   if (settings.providerReady) {
-    return settings.provider === 'cloudflare'
-      ? { state: 'ready', detail: 'Ready: Cloudflare AI connected' }
-      : { state: 'ready', detail: `Ready: ${PROVIDERS[settings.provider].label} configured` }
+    return { state: 'ready', detail: `Ready: ${PROVIDERS[settings.provider].label} configured` }
   }
-  return { state: 'action', detail: 'not configured yet' }
+  return { state: 'action', detail: 'Connect an AI' }
 }
 export function setupAsrBlocksContinue(
   rows: SetupRow[],
@@ -288,6 +287,7 @@ export function ActReady({
   asrReady,
   aiReady,
   asrHint,
+  asrStopped,
   asrProgress,
   showAsrRetry,
   onRetryAsr,
@@ -301,6 +301,7 @@ export function ActReady({
   asrReady: boolean
   aiReady: boolean
   asrHint: string
+  asrStopped?: boolean
   asrProgress?: number
   showAsrRetry: boolean
   onRetryAsr: () => void
@@ -317,10 +318,9 @@ export function ActReady({
   const completionFlowRef = useRef<ReturnType<typeof createOnboardingCompletionFlow> | null>(null)
   if (!completionFlowRef.current) completionFlowRef.current = createOnboardingCompletionFlow(setCompletion)
   const persona = ONBOARDING_PERSONAS.find((p) => p.id === (mode as OnboardingPersonaId))
-  // P0 nuclear: ASR must never pin Get started forever — files can finish in Settings.
-  // Auth boot can still mute briefly; Ready screen shows Checking copy + Retry.
+  // ASR never blocks Get started (files can finish in Settings); only the auth boot mutes it, briefly.
   const blocked = completion.busy || recoveryBusy || !authReady || !operatorNameIsTyped(operatorName)
-  const readinessCopy = onboardingReadinessCopy(asrReady, aiReady)
+  const readinessCopy = onboardingReadinessCopy(asrReady, aiReady, asrStopped)
 
   useEffect(() => {
     if (!completion.busy) {
@@ -742,7 +742,7 @@ export function OnboardingExperience({
   const speechPackPolicy = settings?.localSpeechPack ?? 'offered'
   const autoAsrSetup = allowsAutomaticAsrSetup(productPackageMode, speechPackPolicy)
   const speechPackManaged = speechPackPolicy === 'required'
-  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean')
+  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean', settings?.asrEngine)
   const leanRow = () => leanSpeechRow(settings, cloudCapability, cloudCheckFailed, speechPackPolicy, onDeviceBackup)
   const cloudRow = leanRow()
   const asrReady =
@@ -1065,7 +1065,7 @@ export function OnboardingExperience({
   if (screenAfterLadyNext(signInRequired) === 'sign-in' && scene !== 'hero' && authStatus && onSignIn) {
     return (
       <div className="onboard-root relative z-10 flex h-full w-full items-center justify-center px-6">
-        <OnboardingWindowControls />
+        <OnboardingWindowControls signedOut={signInRequired} />
         <OnboardingSignInScene authStatus={authStatus} onSignIn={onSignIn} onOpenSettings={onOpenSettings} />
       </div>
     )
@@ -1083,7 +1083,7 @@ export function OnboardingExperience({
         onPointerDown={music.start}
       >
         {shouldMountKineticGrid(scene) && <KineticGrid />}
-        <OnboardingWindowControls />
+        <OnboardingWindowControls signedOut={signInRequired} />
         <button
           type="button"
           className="onboard-mute no-drag focus-ring"
@@ -1188,7 +1188,7 @@ export function OnboardingExperience({
 
           {scene === 'coach' && (
             <OnboardingCoachScene
-              patch={patch}
+              {...{ patch, liveCoach: settings?.liveCoach, managedKeys: settings?.managedKeys }}
               onContinue={() => {
                 playHero()
                 setScene(sceneAfterCoach())
@@ -1264,7 +1264,7 @@ export function OnboardingExperience({
                           <AiConnectCard settings={settings} patch={patch} variant="onboarding" />
                           {r.state === 'action' && (
                             <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                              Activate Métis Identity in Settings → Identity for automatic summaries and answers.
+                              Activate Métis Identity in Settings → Account for automatic summaries and answers.
                             </p>
                           )}
                         </div>
@@ -1409,7 +1409,7 @@ export function OnboardingExperience({
               onOpenAiSettings={onOpenAiSettings}
               asrReady={asrReady}
               aiReady={settings?.providerReady === true}
-              asrHint={asrRow.detail}
+              {...{ asrHint: asrRow.detail, asrStopped: asrRow.state === 'action' }}
               asrProgress={asrRow.progress}
               showAsrRetry={asrRowNeedsRetry(asrRow)}
               onRetryAsr={() => void retryAsr()}
@@ -1418,9 +1418,7 @@ export function OnboardingExperience({
               operatorName={operatorName}
             />
           )}
-          {scene === 'ready' && assistantsCreated > 0 && (
-            <p className="onboard-setup-note">Setting up your assistants doesn’t count toward your usage.</p>
-          )}
+          {scene === 'ready' && assistantsCreated > 0 && <p className="onboard-setup-note">Your answers are saved.</p>}
         </div>
       </div>
     </>
@@ -1477,8 +1475,7 @@ export function OnboardingV2({
         })
         // G56: the first finish or skip starts normal allowance; main sets it once and a replay never moves it.
         void window.toto.onboardingInterview?.setupEnded().catch(() => undefined)
-        // This is deliberately after the awaited invoke above. `onboardingExit` rebuilds the window,
-        // so issuing it before the response is received recreates the exact Act 6 Saving freeze.
+        // Only after the awaited save: `onboardingExit` rebuilds the window (the Act 6 Saving freeze).
         window.toto.onboardingExit(destination)
       }}
     />

@@ -28,7 +28,7 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
  *  2. verifyExtraction — post-parse, pre-merge demotion of fabricated numeric_facts/commitment quotes.
  *  3. mergeExtraction's deal amount/close_date/band merge, verification-gated.
  * Plus one true end-to-end proof (mocked createStream, real queue/pump/merge) that a fact stated only
- * in the FINAL window of a >24k transcript survives windowing all the way into the stored extraction.
+ * in the FINAL window of a >120k transcript survives windowing all the way into the stored extraction.
  */
 
 // S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
@@ -529,16 +529,16 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
         { length: n },
         (_, i) => `${label}-${i}: We discussed routine agenda item number ${i} in today's call.`
       ).join('\n')
-    const part1 = filler('P1', 420) // comfortably over 24000 chars on its own
-    const part2 = filler('P2', 420) // pushes well past a second window's worth
+    const part1 = filler('P1', 1000) // over half of the 120k large-context window on its own
+    const part2 = filler('P2', 1000) // pushes well past it, so this meeting still needs two windows
     const part3tail = filler('P3', 30)
     const body = [part1, part2, FINAL_COMMITMENT_QUOTE, part3tail].join('\n')
     return `---\ndate: 2026-04-01\n---\n${body}`
   }
 
-  it('a commitment stated only in the FINAL third of a >24k transcript survives windowing into the stored extraction', async () => {
+  it('a commitment stated only in the FINAL third of a >120k transcript survives windowing into the stored extraction', async () => {
     const transcript = buildOversizedTranscript()
-    expect(transcript.length).toBeGreaterThan(48000) // sanity: guarantees at least 2 windows at the 24k/1k defaults
+    expect(transcript.length).toBeGreaterThan(120_000) // sanity: guarantees at least 2 windows at any window size
 
     const { createStream } = await import('../llm')
     vi.mocked(createStream).mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
@@ -601,6 +601,53 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
     expect(seenPrompts).toHaveLength(1) // exactly one completion call — no windowing overhead below the threshold
     const expectedPrompt = `Meeting transcript (file: ${basename(file)}):\n\n"""\n${transcript}\n"""`
     expect(seenPrompts[0]).toBe(expectedPrompt) // byte-identical to today's (pre-MI-4) single-slice prompt format
+  })
+
+  type Reply = 'ok' | 'refused' | 'length' | 'max_tokens' | 'model_context_window_exceeded'
+
+  /** Ingests a meeting of about 60k characters. `large` decides the answer to a request beyond the small window. */
+  async function ingestLongMeeting(large: Reply): Promise<{ provider: string; chars: number }[]> {
+    const { createStream } = await import('../llm')
+    const calls: { provider: string; chars: number }[] = []
+    vi.mocked(createStream).mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      const chars = ((opts.req as { prompt?: string })?.prompt ?? '').length
+      calls.push({ provider: opts.providerId, chars })
+      const reply: Reply = chars > 30_000 ? large : 'ok'
+      queueMicrotask(() => {
+        if (reply === 'refused') return opts.handlers.onError('400 the request is too large for this model')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
+        opts.handlers.onDone({}, reply === 'ok' ? undefined : { status: 'incomplete', reason: reply })
+      })
+      return { abort: () => {} }
+    })
+
+    const lines = Array.from({ length: 900 }, (_, i) => `P-${i}: We discussed routine agenda item number ${i} today.`)
+    const file = join(meetingsFolder, 'long-meeting.md')
+    writeFileSync(file, `---\ndate: 2026-04-01\n---\n${lines.join('\n')}`, 'utf8')
+    enqueueIngest(file)
+    await waitForStoredExtraction(file)
+    return calls
+  }
+
+  it.each<Reply>([
+    'refused',
+    'length',
+    'max_tokens',
+    'model_context_window_exceeded'
+  ])('redoes a large read that ends in "%s" in small windows', async (large) => {
+    const calls = await ingestLongMeeting(large)
+    expect(calls[0].chars).toBeGreaterThan(30_000)
+    expect(calls.filter((c) => c.chars <= 30_000).length).toBeGreaterThan(1)
+  })
+
+  it('never fails a large text over to a provider with a small window', async () => {
+    setApiKey('groq', 'fake-test-key-not-real')
+    try {
+      const calls = await ingestLongMeeting('refused')
+      expect(calls.filter((c) => c.provider === 'groq' && c.chars > 30_000)).toEqual([])
+    } finally {
+      setApiKey('groq', '')
+    }
   })
 })
 

@@ -306,6 +306,26 @@ describe('lifecycle: lock, suspend, sign-out and quit stop the helper', () => {
     expect(t.watcher.status()).toBe('paused')
   })
 
+  it('a stopped session that needs no sign-in starts the helper again once the stop is over', () => {
+    const t = setup()
+    t.watcher.refresh()
+    t.watcher.lifecycle('sign-out')
+    expect(t.watcher.status()).toBe('paused')
+    t.advance(0)
+    expect(t.helpers).toHaveLength(2)
+    expect(t.watcher.status()).toBe('running')
+  })
+
+  it('a real sign-out stays stopped after the stop is over', () => {
+    const t = setup()
+    t.watcher.refresh()
+    t.watcher.lifecycle('sign-out')
+    t.world.signedIn = false
+    t.advance(0)
+    expect(t.helpers).toHaveLength(1)
+    expect(t.watcher.status()).toBe('paused')
+  })
+
   it('quit kills the child for good and clears pending timers', () => {
     const t = setup()
     arm(t)

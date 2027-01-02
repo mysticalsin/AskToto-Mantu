@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useWindowDrag } from '../lib/window-drag'
 import { BAR_PILL_VISIBLE_PX, shouldAnimateOrb, type OrbMood } from '../lib/bar-pill-orb'
 import { resolveJarvisOrbState } from '../lib/jarvis-orb-state'
+import { orbIsProducing } from '../lib/bar-pill-orb'
 import { prefersReducedMotion, subscribeReducedMotion } from '../lib/orb-motion'
 import type { JarvisOrbHandle } from '../lib/jarvis-orb'
 
@@ -45,6 +46,9 @@ export function ObsidianOrb({
   const orbState = resolveJarvisOrbState({ mood: orbMood, listening })
   const latestStateRef = useRef(orbState)
   latestStateRef.current = orbState
+  const producing = orbIsProducing(orbMood)
+  const latestProducingRef = useRef(producing)
+  latestProducingRef.current = producing
   // The drag hook owns the one click-versus-drag decision: it swallows the click that ends a real drag, so a
   // click that reaches onClick is always a click.
   const drag = useWindowDrag(undefined, { armOnControls: true, deadZonePx: 8 })
@@ -77,7 +81,7 @@ export function ObsidianOrb({
       })
       handleRef.current = handle
       held = still
-      handle?.setState(latestStateRef.current)
+      handle?.setState(latestStateRef.current, latestProducingRef.current)
     }
 
     // Dynamic import keeps three.js out of the exclusive-onboarding first-paint chunk.
@@ -98,8 +102,8 @@ export function ObsidianOrb({
   }, [animate])
 
   useEffect(() => {
-    handleRef.current?.setState(orbState)
-  }, [orbState])
+    handleRef.current?.setState(orbState, producing)
+  }, [orbState, producing])
 
   const orb = (
     <span className="obsidian-orb" aria-hidden="true">

@@ -10,6 +10,21 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { AnswerState } from '../lib/ask-types'
+import {
+  cloudTrackLostMessage,
+  cloudTrackReconnectingMessage,
+  DROPPED_MSG,
+  LOADING_DROPPED_MSG,
+  MEETING_AUDIO_OFF_NOTE,
+  MIC_LOST_MSG,
+  MIC_UNAVAILABLE_NOTE,
+  OFFLINE_MSG,
+  RECONNECTING_MSG,
+  THEM_LOST_MSG,
+  THEM_SILENT_MSG
+} from '../lib/listen-notes'
+import { PARAKEET_STALLED_MSG } from '../lib/listen-parakeet-window'
+import { publishSpeechProblem, readSpeechProblem } from '../lib/listen-stop-drain'
 import { NavigationGuardService } from '../lib/navigation-guard'
 import { Review } from './Review'
 
@@ -111,6 +126,15 @@ class MiniNode {
       text.parentNode = this
       this.childNodes.push(text)
     }
+  }
+
+  // React writes a changed text here, not into textContent.
+  get nodeValue(): string {
+    return this.text
+  }
+
+  set nodeValue(value: string) {
+    this.text = value
   }
 
   get disabled(): boolean {
@@ -414,8 +438,9 @@ afterEach(() => {
   root = null
 })
 
-async function mount(node: ReactElement): Promise<MiniNode> {
+async function mount(node: ReactElement, toto: Record<string, unknown> = {}): Promise<MiniNode> {
   const doc = installDocument()
+  Object.assign((doc.defaultView as { toto: Record<string, unknown> }).toto, toto)
   const host = doc.createElement('div')
   doc.body.appendChild(host)
   root = createRoot(host as unknown as Element)
@@ -884,6 +909,52 @@ describe('Review Generate and Save when the listen has speech', () => {
     expect(host.textContent).toContain('The full recap is on your clipboard')
   })
 
+  it('Open in Mail and Create Outlook draft take the subject line the AI wrote out of the body', async () => {
+    const outlookCreateDraft = vi.fn(() => Promise.resolve({ ok: true }))
+    const host = await mount(
+      review({
+        lines: [SPEECH],
+        recap: answer('Ship it.'),
+        onGenerateFollowup: () => undefined,
+        followupDraft: answer('Subject: Next steps\n\nHello team,')
+      }),
+      {
+        getSettings: () => Promise.resolve({}),
+        outlookWriteStatus: () => Promise.resolve({ signedIn: true, canDraft: true }),
+        outlookCreateDraft
+      }
+    )
+    await act(async () => {
+      enabledNamed(host, 'Open in Mail')?.click()
+    })
+    await act(async () => {
+      enabledNamed(host, 'Create Outlook draft')?.click()
+    })
+    expect(openMailDraft).toHaveBeenCalledWith({ subject: 'Next steps', body: 'Hello team,' })
+    expect(outlookCreateDraft).toHaveBeenCalledWith({ subject: 'Next steps', body: 'Hello team,' })
+  })
+
+  it('Copy on the AI follow-up leaves the subject line out', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    try {
+      const host = await mount(
+        review({
+          lines: [SPEECH],
+          recap: answer('Ship it.'),
+          onGenerateFollowup: () => undefined,
+          followupDraft: answer('Subject: Next steps\n\nHello team,')
+        })
+      )
+      await act(async () => {
+        enabledNamed(host, 'Copy')?.click()
+      })
+      expect(writeText).toHaveBeenCalledWith('Hello team,')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('disables Save with a reason while the summary is still streaming', async () => {
     const host = await mount(review({ lines: [SPEECH], onSave: () => undefined, recap: answer('', true) }))
     const save = named(host, 'Save')
@@ -970,5 +1041,87 @@ describe('Review Generate and Save when the listen has speech', () => {
     expect(shown(enabledNamed(host, 'Retry'))).toBe(false)
     expect(host.textContent).toContain('Coaching stopped.')
     expect(onRetry).not.toHaveBeenCalled()
+  })
+})
+
+// What Listen said while it ran is not why the finished meeting is empty: after Stop it is said in the past tense.
+describe('Review after Stop, when a live note was the last thing Listen said', () => {
+  afterEach(() => publishSpeechProblem(null, false))
+
+  it.each([
+    [THEM_SILENT_MSG, /^Nothing was heard\. Check the call volume/],
+    [
+      MEETING_AUDIO_OFF_NOTE,
+      /^Nothing was heard\. Meeting audio was off.*Screen Recording is on.*start Listen again\.$/
+    ],
+    [THEM_LOST_MSG, /^Nothing was heard\. Check the call volume/],
+    [MIC_LOST_MSG, /^Nothing was transcribed because microphone input stopped/],
+    [OFFLINE_MSG, /^Nothing was transcribed because the speech model had not loaded/],
+    [RECONNECTING_MSG, /^Nothing was transcribed because the speech model had not loaded/],
+    [cloudTrackReconnectingMessage('you'), /^Nothing was transcribed\. .*your microphone dropped/],
+    [cloudTrackReconnectingMessage('them'), /^Nothing was transcribed\. .*the other side dropped/],
+    [cloudTrackLostMessage('you'), /^Nothing was transcribed\. .*your microphone dropped/],
+    [cloudTrackLostMessage('them'), /^Nothing was transcribed\. .*the other side dropped/],
+    [LOADING_DROPPED_MSG, /^Nothing was transcribed because the speech model was still loading/],
+    [DROPPED_MSG, /^Nothing was transcribed because transcription fell behind/],
+    [PARAKEET_STALLED_MSG, /^Nothing was transcribed because speech recognition failed/]
+  ])('%s is not shown as the reason', async (note, past) => {
+    publishSpeechProblem(note, false)
+    const host = await mount(review({ lines: [], onSave: () => undefined, onDiscard: () => undefined }))
+    expect(host.textContent).not.toContain(note)
+    expect(readSpeechProblem()).toMatch(past)
+    expect(host.textContent).toContain(readSpeechProblem()!)
+    expect(named(host, 'Save')?.getAttribute('title')).toBe(readSpeechProblem())
+  })
+
+  it('says the microphone could not be opened and offers its settings', async () => {
+    publishSpeechProblem(MIC_UNAVAILABLE_NOTE, false)
+    const host = await mount(review({ lines: [] }))
+    const open = vi.fn(async () => undefined)
+    Object.assign((globalThis as unknown as { window: { toto: object } }).window.toto, { openPermissionSettings: open })
+    expect(host.textContent).toContain('Nothing was transcribed because the microphone could not be opened.')
+    // The same note covers a missing or busy microphone, so the next step names those too.
+    expect(host.textContent).toContain('Check that a microphone is connected, free and allowed for Métis')
+    expect(host.textContent).not.toContain('Listening to system audio only')
+    await act(async () => {
+      named(host, 'Open Microphone settings')?.click()
+    })
+    expect(open).toHaveBeenCalledWith('microphone')
+  })
+
+  it("does not give the last meeting's lost speech as the reason for this one", () => {
+    publishSpeechProblem('Last meeting: About 3 seconds of speech could not be transcribed.', false)
+    expect(readSpeechProblem()).toBeNull()
+  })
+
+  it('keeps a real failure that was added to a live note', async () => {
+    publishSpeechProblem(`${THEM_SILENT_MSG} About 3 seconds of speech could not be transcribed.`, false)
+    expect(readSpeechProblem()).toBe('About 3 seconds of speech could not be transcribed.')
+  })
+})
+
+describe('the entities of a meeting marked confidential', () => {
+  it('leave the page with the mark and come back when it is taken off', async () => {
+    const host = await mount(review({ lines: [SPEECH], savedPath: '/notes/synthetic.md', isPastMeeting: true }), {
+      brainStatus: () => Promise.resolve({ enabled: true }),
+      brainMeetingExtraction: () =>
+        Promise.resolve({ account: null, deal: null, people: [{ name: 'Ada Quill', confidence: 'EXTRACTED' }] }),
+      brainRead: () => Promise.resolve({ people: [], accounts: [], deals: [] })
+    })
+    const settle = (): Promise<void> => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    const mark = async (): Promise<void> => {
+      const toggle = buttons(host).find((button) => buttonText(button).startsWith('Confidential:'))
+      await act(async () => {
+        toggle?.click()
+      })
+      await settle()
+    }
+    await settle()
+    expect(host.textContent).toContain('In this meeting')
+    await mark()
+    expect(host.textContent).not.toContain('In this meeting')
+    expect(host.textContent).not.toContain('Ada Quill')
+    await mark()
+    expect(host.textContent).toContain('In this meeting')
   })
 })

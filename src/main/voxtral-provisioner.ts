@@ -12,19 +12,12 @@
  * - Live runtime memory floor (`5 GiB` available RAM) prevents paging if a 16 GB host is under pressure.
  */
 import { createHash } from 'node:crypto'
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  promises as fsp,
-  renameSync,
-  rmSync,
-  statSync
-} from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, promises as fsp, renameSync, rmSync, statSync } from 'node:fs'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { appFetch } from './net/app-request'
+import { isNetworkFailure } from '@shared/bundle-response'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   VOXTRAL_REALTIME_4B_SPEC,
@@ -40,8 +33,10 @@ import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
 import { resolveBinaryPath } from './llm/local-runtime'
 import { hostAllowed } from './net/egress-policy'
 import * as loggerMod from './logger'
+import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlockedNow } from './speech-downloads-blocked'
 import * as storeMod from './store'
 import { readFreeDiskBytes } from './whisper-device-provisioner'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 const GIB = 1024 ** 3
 const DISK_HEADROOM_BYTES = GIB
@@ -63,6 +58,8 @@ export interface VoxtralProvisionerDeps {
   readSpecs: (refreshMemory: boolean) => Promise<DeviceHardwareSpecs>
   llamaServerAvailable: () => boolean
   isCloudOnly: () => boolean
+  /** Why the company allows no download now, as for the other speech models. */
+  downloadsBlocked?: () => boolean | string | Promise<boolean | string>
   egressAllowed: (host: string) => boolean
   fetchImpl: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>
   log: { info: (...args: unknown[]) => void; warn: (...args: unknown[]) => void }
@@ -82,7 +79,7 @@ export function voxtralUserError(error: unknown): string {
   if (/sha256|did not verify|expected /i.test(text)) return VERIFY_ERROR
   const leaked = /\/Users|\\Users|Application Support|[A-Za-z]:\\/.test(text)
   if (leaked && /\b(ENOENT|EACCES|EPERM|ENOSPC|EIO)\b/.test(text)) return SAVE_ERROR
-  if (/\b(ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN)\b|network|offline|fetch failed/i.test(text)) {
+  if (isNetworkFailure(text) || /network|offline/i.test(text)) {
     return CONNECTION_ERROR
   }
   if (leaked || /[\\/]/.test(text)) return GENERIC_ERROR
@@ -124,8 +121,9 @@ function defaultDeps(): VoxtralProvisionerDeps {
     readSpecs: (refreshMemory) => defaultReadSpecs(rootDir(), refreshMemory),
     llamaServerAvailable: defaultLlamaAvailable,
     isCloudOnly: () => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})),
+    downloadsBlocked: speechDownloadsBlockedNow,
     egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
-    fetchImpl: (url, init) => net.fetch(url, init),
+    fetchImpl: (url, init) => appFetch(url, init),
     log: {
       info: (...args) => loggerMod.mainLog.info(...args),
       warn: (...args) => loggerMod.mainLog.warn(...args)
@@ -345,16 +343,6 @@ async function downloadAndVerifyFile(
   }
 }
 
-async function sha256File(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(filePath)
-    stream.on('data', (chunk: string | Buffer) => hash.update(chunk))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
-}
-
 export interface VoxtralProvisioner {
   getState(): Promise<VoxtralDeviceState>
   install(): Promise<InstalledVoxtralFiles | null>
@@ -388,7 +376,7 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
       if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size && cached.sha256 === expected.sha256) {
         return true
       }
-      const actual = await sha256File(filePath)
+      const actual = await sha256OfFile(filePath)
       if (actual !== expected.sha256) {
         verifiedHashCache.delete(filePath)
         return false
@@ -489,6 +477,9 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
           return existingVerified
         }
 
+        const blocked = await deps.downloadsBlocked?.()
+        if (abort.signal.aborted || removeDepth > 0) return null
+        if (blocked) throw new Error(typeof blocked === 'string' ? blocked : SPEECH_DOWNLOADS_BLOCKED)
         if (!deps.egressAllowed(HUGGINGFACE_HOST)) {
           throw new Error('Model downloads from huggingface.co are blocked by network policy.')
         }

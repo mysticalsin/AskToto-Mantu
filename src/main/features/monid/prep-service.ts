@@ -1,3 +1,4 @@
+import { isConsumerMailDomain } from '@shared/consumer-mail'
 import {
   MONID_CACHE_TTL_MS,
   MONID_MAX_ATTENDEES_PER_MEETING,
@@ -25,19 +26,6 @@ interface CacheEntry<T> {
   at: number
   value: T
 }
-
-const PUBLIC_DOMAINS = new Set([
-  'gmail.com',
-  'googlemail.com',
-  'outlook.com',
-  'hotmail.com',
-  'live.com',
-  'yahoo.com',
-  'icloud.com',
-  'me.com',
-  'proton.me',
-  'protonmail.com'
-])
 
 function cleanText(raw: unknown, max: number): string | null {
   if (typeof raw !== 'string') return null
@@ -128,13 +116,13 @@ function domainOfEmail(email?: string): string | null {
     .slice(idx + 1)
     .trim()
     .toLowerCase()
-  return d && d.includes('.') && !PUBLIC_DOMAINS.has(d) ? d : null
+  return d && d.includes('.') && !isConsumerMailDomain(d) ? d : null
 }
 
 const MULTI_PART_SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'])
 
 function slugFromDomainOrName(domain?: string | null, company?: string | null): string | null {
-  if (domain && !PUBLIC_DOMAINS.has(domain.toLowerCase())) {
+  if (domain && !isConsumerMailDomain(domain)) {
     const parts = domain.toLowerCase().split('.').filter(Boolean)
     const core =
       parts.length >= 3 && parts[parts.length - 1].length === 2 && MULTI_PART_SECOND_LEVEL.has(parts[parts.length - 2])
@@ -146,7 +134,7 @@ function slugFromDomainOrName(domain?: string | null, company?: string | null): 
   }
   if (company) {
     const lowerComp = company.trim().toLowerCase()
-    if (PUBLIC_DOMAINS.has(`${lowerComp}.com`) || lowerComp === 'external contact') return null
+    if (isConsumerMailDomain(`${lowerComp}.com`) || lowerComp === 'external contact') return null
     const s = lowerComp.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
     if (s.length >= 2 && s.length <= 60) return s
   }

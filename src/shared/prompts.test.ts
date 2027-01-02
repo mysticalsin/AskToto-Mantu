@@ -84,6 +84,10 @@ describe('email + pre-meeting-brief summary prompts', () => {
     expect(EMAIL_RECAP_PROMPT).toMatch(/sign-off/i)
   })
 
+  it('the email recap keeps the Subject label in English, which Métis reads as the mail subject', () => {
+    expect(EMAIL_RECAP_PROMPT).toContain('prefixed "Subject: " (that label stays in English')
+  })
+
   it('the pre-meeting brief is grounded — its own sections plus a "never invent" guard', () => {
     expect(MEETING_BRIEF_PROMPT).toMatch(/## Who/)
     expect(MEETING_BRIEF_PROMPT).toMatch(/## Open commitments/)
@@ -231,5 +235,16 @@ describe('typed asks get a written output format, not the spoken one', () => {
   it('leaves a custom prompt with no OUTPUT FORMAT section untouched', () => {
     const custom = 'You are my own assistant. Answer however I asked.'
     expect(retargetForTypedAsk(custom)).toBe(custom)
+  })
+})
+
+describe('GROUNDING_RAIL and missing history', () => {
+  it('never tells the model to state an absence it has not checked', () => {
+    expect(GROUNDING_RAIL).not.toContain('say plainly you have nothing on them')
+    expect(GROUNDING_RAIL).toContain('never say that nothing was agreed')
+  })
+
+  it('asks for a plain not-found answer about a past meeting that was not looked up', () => {
+    expect(GROUNDING_RAIL).toContain('a person, company, deal, or past meeting and that block is absent')
   })
 })

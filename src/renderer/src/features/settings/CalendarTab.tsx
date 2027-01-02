@@ -15,6 +15,7 @@ import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
 import { SIGN_IN_TO_ENABLE, accountSurfaceForMicrosoftAuth } from '@shared/sso-onboarding'
 import { microsoftAccountFromStatus } from '../../lib/microsoft-account'
 import { TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
+import { useAdminSettings } from './settings-visibility'
 
 // ---------------------------------------------------------------------------
 // Calendar tab
@@ -33,6 +34,8 @@ export function CalendarTab({
   /** The app's full log-out (flushes a live meeting, then refreshes the sign-in gate). Without it, the bare IPC. */
   onSignOut?: () => void | Promise<void>
 }): JSX.Element {
+  // The Microsoft app ids (Entra client, tenant, domains) are set once by IT (specs/006-settings-focus, D-5).
+  const admin = useAdminSettings()
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
   const [outlookBusy, setOutlookBusy] = useState(false)
   const [outlookErr, setOutlookErr] = useState<string | null>(null)
@@ -148,7 +151,7 @@ export function CalendarTab({
   }
 
   const connectedPill = (
-    <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--cl-primary)]">
+    <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--color-accent-text)]">
       <CircleCheck size={12} /> Connected
     </span>
   )
@@ -191,9 +194,10 @@ export function CalendarTab({
   const alerts = notificationsView(settings.meetingNotifications ?? false, osState?.notifications)
   const alertsHintId = useId()
   const teamsNotice =
-    'On by default. When you start Listen in a Teams meeting from your calendar, ' +
+    'On by default. When you start Listen and the call window shows a Teams meeting from your calendar, ' +
     `Métis posts the Mantu recording and consent notice ("${TEAMS_NOTICE_TEXT}") with your selected language in that meeting's chat, as you. ` +
-    'Once per meeting. Needs the ChatMessage.Send permission for the Métis app.'
+    'Once per meeting. Needs the ChatMessage.Send permission for the Métis app. ' +
+    'If the call cannot be matched, nothing is posted and Métis tells you.'
 
   return (
     <div className="flex flex-col gap-6">
@@ -224,14 +228,17 @@ export function CalendarTab({
           disabled={settings.managedKeys.includes('teamsChatNotice')}
           icon={Calendar}
         />
-        <ToggleRow
-          label="Join the call as Métis"
-          desc="Always on (legal minimum). Métis joins Teams, Zoom, Google Meet, and other meetings as a visible participant and asks for recording consent."
-          on={true}
-          onChange={() => {}}
-          disabled={true}
-          icon={Video}
-        />
+        {/* No presence service, no join: promise nothing that cannot happen. */}
+        {!!settings.teamsPresenceUrl?.trim() && !!settings.teamsPresenceScope?.trim() && (
+          <ToggleRow
+            label="Join the call as Métis"
+            desc="Always on (legal minimum) for Microsoft Teams. Métis joins as a visible participant and asks for recording consent. On other calls, tell the others yourself."
+            on={true}
+            onChange={() => {}}
+            disabled={true}
+            icon={Video}
+          />
+        )}
       </Section>
 
       {/* Microsoft / Outlook */}
@@ -272,29 +279,39 @@ export function CalendarTab({
                 <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
                   Restricted to @{authStatus.domain}.
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setShowOutlookSetup(true)}
-                  className="no-drag cl-focus text-[11px] text-[color:var(--cl-muted-foreground)] underline underline-offset-2 hover:text-[color:var(--cl-foreground)]"
-                >
-                  Change IDs
-                </button>
+                {admin && (
+                  <button
+                    type="button"
+                    onClick={() => setShowOutlookSetup(true)}
+                    className="no-drag cl-focus text-[11px] text-[color:var(--cl-muted-foreground)] underline underline-offset-2 hover:text-[color:var(--cl-foreground)]"
+                  >
+                    Change IDs
+                  </button>
+                )}
               </div>
             </div>
           ) : null}
 
+          {/* Without administrator settings, an unconfigured copy says who sets it up instead of asking for ids. */}
+          {!admin && authStatus !== null && !authStatus.configured && (
+            <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              Microsoft sign-in is not set up on this copy of Métis yet. Your IT team sets it up, or turn on Show
+              administrator settings in About to enter the app ids.
+            </p>
+          )}
+
           {/* Paste-in setup — shown when not configured, or when user clicks "Change IDs" */}
-          {authStatus !== null && (!authStatus.configured || showOutlookSetup) && (
+          {admin && authStatus !== null && (!authStatus.configured || showOutlookSetup) && (
             <div className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-3">
               <div className="flex items-start gap-2">
-                <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
+                <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--color-accent-text)]" />
                 <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
                   Register an app in{' '}
                   <a
                     href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-0.5 text-[color:var(--cl-primary)] underline underline-offset-2"
+                    className="inline-flex items-center gap-0.5 text-[color:var(--color-accent-text)] underline underline-offset-2"
                   >
                     Microsoft Entra <ExternalLink size={10} />
                   </a>{' '}

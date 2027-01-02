@@ -113,6 +113,9 @@ describe('Check screen capture', () => {
     expect(checkLine(m).props['data-check-state']).toBe('passed')
     expect(textOf(checkLine(m))).toContain('Screen capture works.')
     expect(textOf(checkLine(m))).toContain('a window')
+    // The second check is an on-device read: the card must not promise an AI or a sent frame.
+    expect(m.text()).toContain('nothing is sent')
+    expect(m.text()).not.toMatch(/with AI|active API|Dust/)
     await vi.advanceTimersByTimeAsync(3000)
     await m.settle()
     expect(checkLine(m).props['data-check-state']).toBe('passed')
@@ -128,8 +131,13 @@ describe('Check screen capture', () => {
     expect(checkLine(m).props.role).toBe('status')
     expect(m.text()).toContain('probe failed')
     let resolve: (value: { ok: boolean; pass: string; message: string }) => void = () => undefined
-    screenCaptureCheck.mockImplementation(() => new Promise((res) => { resolve = res }))
-    buttons(m, 'Check again with AI')[0]!.props.onClick()
+    screenCaptureCheck.mockImplementation(
+      () =>
+        new Promise((res) => {
+          resolve = res
+        })
+    )
+    buttons(m, 'Check again on this device')[0]!.props.onClick()
     await m.settle()
     expect(checkLine(m).props['data-check-state']).toBe('checking')
     m.unmount()

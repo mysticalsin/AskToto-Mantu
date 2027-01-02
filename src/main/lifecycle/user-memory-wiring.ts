@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import type { IpcMain } from 'electron'
 import { createMemoryKeyring, type DictationKeyCustody } from '../features/dictation'
 import { foldMemoryIntoBrain } from '../features/history-merge/memory-brain'
-import { syncUserMemoryNotes } from '../features/history-merge/memory-notes-io'
+import { pinnedToAccount, syncUserMemoryNotes } from '../features/history-merge/memory-notes-io'
 import { createUserMemory, createUserMemoryStore, installUserMemory, type UserMemory } from '../features/user-memory'
 import {
   generateContentKey,
@@ -55,7 +55,7 @@ export function bootstrapUserMemory(deps: UserMemoryWiringDeps): UserMemory {
       partition: deps.partition ?? activePartition,
       now: Date.now
     }),
-    { sync: syncUserMemoryNotes }
+    { sync: syncUserMemoryNotes, pinned: pinnedToAccount }
   )
   const memory = createUserMemory(store)
   registerUserMemoryIpc({

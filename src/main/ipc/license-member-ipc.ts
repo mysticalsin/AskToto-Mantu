@@ -6,6 +6,8 @@ import type {
   registeredOperatorMcpServers as registeredOperatorMcpServersFn
 } from '../operator-integrations'
 import type { checkLicenseGrace as checkLicenseGraceFn, memberLicenseStatus as memberLicenseStatusFn } from '../license'
+import { loadHardwareIdentity } from '../license/device'
+import { readLicenseCache } from '../license/secret-store'
 import { OPERATOR_STATUS_SIGNED_OUT } from './operator-reporting-ipc'
 
 export interface LicenseMemberIpcDeps {
@@ -45,6 +47,10 @@ export function registerLicenseMemberIpc(deps: LicenseMemberIpcDeps): void {
     importLicenseMetis
   } = deps
 
+  // Windows reads the serial number through PowerShell. Only a stored licence needs it without anyone asking, so
+  // only then is it read at launch; the handlers below wait for it themselves.
+  if (process.platform === 'win32' && readLicenseCache()) void loadHardwareIdentity()
+
   // Read-only Operator status snapshot for Settings (local settings + in-memory integrations state
   // only, never touches the network). Mirrors licenseStatus's "local settings only" contract.
   ipcMain.handle(IPC.operatorStatus, (e) => {
@@ -71,7 +77,8 @@ export function registerLicenseMemberIpc(deps: LicenseMemberIpcDeps): void {
         id: m.id,
         kind: m.kind,
         label: m.label,
-        tools: m.tools ?? []
+        tools: m.tools ?? [],
+        refused: m.refused
       }))
     }
   })
@@ -93,14 +100,16 @@ export function registerLicenseMemberIpc(deps: LicenseMemberIpcDeps): void {
   })
 
   // Member pass (Phase 5). DTOs only: no JWS, no raw serial, no raw key returned.
-  ipcMain.handle(IPC.identitySnapshot, (e) => {
+  ipcMain.handle(IPC.identitySnapshot, async (e) => {
     assertMainWindow(e)
+    await loadHardwareIdentity()
     return identitySnapshot()
   })
 
   ipcMain.handle(IPC.memberLicenseActivate, async (e, payload: unknown) => {
     assertMainWindow(e)
     const parsed = MemberActivatePayloadSchema.safeParse(payload)
+    await loadHardwareIdentity()
     if (!parsed.success) {
       const status = memberLicenseStatus()
       return { ok: false, error: 'invalid', status: { ...status, error: 'invalid' } }
@@ -108,18 +117,21 @@ export function registerLicenseMemberIpc(deps: LicenseMemberIpcDeps): void {
     return activateMemberLicense(parsed.data.licenseKey)
   })
 
-  ipcMain.handle(IPC.memberLicenseStatus, (e) => {
+  ipcMain.handle(IPC.memberLicenseStatus, async (e) => {
     assertMainWindow(e)
+    await loadHardwareIdentity()
     return memberLicenseStatus()
   })
 
-  ipcMain.handle(IPC.memberLicenseVerifyCached, (e) => {
+  ipcMain.handle(IPC.memberLicenseVerifyCached, async (e) => {
     assertMainWindow(e)
+    await loadHardwareIdentity()
     return verifyCachedMemberLicense()
   })
 
   ipcMain.handle(IPC.memberLicenseImportFile, async (e) => {
     assertMainWindow(e)
+    await loadHardwareIdentity()
     const win = BrowserWindow.fromWebContents(e.sender)
     const dialogOpts: Electron.OpenDialogOptions = {
       title: 'Choose a license.metis file',

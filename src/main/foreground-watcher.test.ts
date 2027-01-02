@@ -1,5 +1,7 @@
+import type { SpawnOptions } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // foreground-watcher.ts imports mac-helper.ts (electron + logger chain) for the darwin spawn spec — mock
 // it so these tests are hermetic AND deterministic: on a dev mac the real helper binary exists at
@@ -9,6 +11,21 @@ const macHelperMock = vi.hoisted(() => ({
 }))
 vi.mock('./mac-helper', () => macHelperMock)
 
+// On GitHub's Windows machine the program is really there: these tests say themselves whether there is one.
+const winHelperMock = vi.hoisted(() => ({ winHelperSpec: vi.fn(), refuseWinHelper: vi.fn() }))
+vi.mock('./infra/process/win-helper', () => ({ ...winHelperMock, WIN_HELPER_ANSWER_MS: 10_000 }))
+
+// A real process unless a test puts fake children in its place.
+const spawnMock = vi.hoisted(() => ({ fake: null as null | ((command: string) => unknown) }))
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  return {
+    ...actual,
+    spawn: (command: string, args: string[], options: SpawnOptions) =>
+      spawnMock.fake ? spawnMock.fake(command) : actual.spawn(command, args, options)
+  }
+})
+
 import { parseForegroundLine, startForegroundWatcher, winWatcherSpawnSpec } from './foreground-watcher'
 
 // Accepts either separator so the assertion holds when a non-Windows host resolves the pinned path.
@@ -17,6 +34,9 @@ const ABSOLUTE_SYSTEM32_POWERSHELL =
 
 beforeEach(() => {
   macHelperMock.macWatcherSpawnSpec.mockReturnValue(null)
+  winHelperMock.winHelperSpec.mockReset().mockReturnValue(null)
+  winHelperMock.refuseWinHelper.mockReset()
+  spawnMock.fake = null
 })
 
 describe('parseForegroundLine', () => {
@@ -177,5 +197,163 @@ describe('startForegroundWatcher — health reporting (MQA-181)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('startForegroundWatcher on Windows: the program first, PowerShell the moment it fails', () => {
+  const PROGRAM = 'metis-win-helper.exe'
+
+  type FakeChild = EventEmitter & { command: string; stdout: EventEmitter; stderr: EventEmitter; kill: () => void }
+  let children: FakeChild[]
+  const commands = (): string[] => children.map((c) => (c.command === PROGRAM ? 'program' : 'powershell'))
+  const say = (child: FakeChild, text: string): void => void child.stdout.emit('data', text)
+
+  function fakeChild(command: string): FakeChild {
+    const stdout = Object.assign(new EventEmitter(), { setEncoding: () => {} })
+    const child = Object.assign(new EventEmitter(), {
+      command,
+      stdout,
+      stderr: new EventEmitter(),
+      kill: vi.fn()
+    })
+    children.push(child)
+    return child
+  }
+
+  function watch(onError: (message: string) => void = () => {}) {
+    const events: string[] = []
+    const watcher = startForegroundWatcher((info) => events.push(info.windowId), { platform: 'win32', onError })
+    return { watcher, events }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    children = []
+    spawnMock.fake = fakeChild
+    // As the real module: a refused job has no program any more.
+    let refused = false
+    winHelperMock.winHelperSpec.mockImplementation((job: string, args: string[]) =>
+      refused ? null : { command: PROGRAM, args: [job, ...args] }
+    )
+    winHelperMock.refuseWinHelper.mockImplementation(() => {
+      refused = true
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('runs the program for this process id, and PowerShell when there is no program', () => {
+    watch().watcher.stop()
+    expect(winHelperMock.winHelperSpec).toHaveBeenCalledWith('watch-frontmost', [String(process.pid)])
+    winHelperMock.winHelperSpec.mockImplementation(() => null)
+    watch().watcher.stop()
+    expect(commands()).toEqual(['program', 'powershell'])
+  })
+
+  it.each([
+    ['ends before its first line', (c: FakeChild) => c.emit('exit', 3)],
+    ['errors without an exit', (c: FakeChild) => c.emit('error', new Error('spawn EACCES'))],
+    ['writes something else', (c: FakeChild) => say(c, 'thread panicked\n')]
+  ])('a program that %s is refused and PowerShell starts at once', (_label, fail) => {
+    const onError = vi.fn()
+    const { watcher, events } = watch(onError)
+    fail(children[0])
+    expect(commands()).toEqual(['program', 'powershell'])
+    expect(winHelperMock.refuseWinHelper).toHaveBeenCalledTimes(1)
+    expect(winHelperMock.refuseWinHelper.mock.calls[0][0]).toBe('watch-frontmost')
+    expect(children[0].kill).toHaveBeenCalled()
+    say(children[0], '1\t1\tlate\n')
+    say(children[1], '2\t2\tNotepad\n')
+    expect(events).toEqual(['2'])
+    expect(watcher.healthy()).toBe(true)
+    expect(onError).not.toHaveBeenCalled()
+    watcher.stop()
+  })
+
+  it('a program that ends after its first line is followed by PowerShell at once', () => {
+    const { watcher, events } = watch()
+    say(children[0], '1\t1\tWord\n')
+    children[0].emit('exit', 101)
+    say(children[1], '2\t2\tNotepad\n')
+    expect(events).toEqual(['1', '2'])
+    watcher.stop()
+  })
+
+  it('a program that cannot be started at all is followed by PowerShell at once', () => {
+    spawnMock.fake = (command) => {
+      if (command === PROGRAM) throw new Error('spawn UNKNOWN')
+      return fakeChild(command)
+    }
+    const { watcher } = watch()
+    expect(commands()).toEqual(['powershell'])
+    expect(winHelperMock.refuseWinHelper).toHaveBeenCalledTimes(1)
+    watcher.stop()
+  })
+
+  it('a program that stays silent is refused; one that spoke may stay silent for hours', () => {
+    const silent = watch()
+    vi.advanceTimersByTime(10_000)
+    expect(commands()).toEqual(['program', 'powershell'])
+    expect(children[0].kill).toHaveBeenCalled()
+    silent.watcher.stop()
+
+    children = []
+    winHelperMock.refuseWinHelper.mockReset()
+    winHelperMock.winHelperSpec.mockImplementation(() => ({ command: PROGRAM, args: [] }))
+    const spoke = watch()
+    say(children[0], '1\t1\tWord\n')
+    vi.advanceTimersByTime(3_600_000)
+    expect(commands()).toEqual(['program'])
+    expect(winHelperMock.refuseWinHelper).not.toHaveBeenCalled()
+    spoke.watcher.stop()
+  })
+
+  it('the failed program uses none of the five restarts', () => {
+    const errors: string[] = []
+    const { watcher } = watch((message) => errors.push(message))
+    children[0].emit('exit', 3)
+    for (let attempt = 1; attempt <= 6; attempt++) {
+      expect(watcher.healthy()).toBe(true)
+      children[attempt].emit('exit', 1)
+      vi.advanceTimersByTime(2_000)
+    }
+    expect(commands()).toEqual(['program', ...Array(6).fill('powershell')])
+    expect(watcher.healthy()).toBe(false)
+    expect(errors.at(-1)).toContain('giving up')
+    watcher.stop()
+  })
+
+  it('stop() is not a failure of the program, before or after its first line', () => {
+    const { watcher } = watch()
+    watcher.stop()
+    children[0].emit('exit', null)
+    vi.advanceTimersByTime(60_000)
+    expect(commands()).toEqual(['program'])
+    expect(winHelperMock.refuseWinHelper).not.toHaveBeenCalled()
+  })
+
+  it('stop() in the moment of the changeover leaves no PowerShell behind', () => {
+    const { watcher } = watch()
+    winHelperMock.refuseWinHelper.mockImplementation(() => watcher.stop())
+    children[0].emit('exit', 3)
+    vi.advanceTimersByTime(60_000)
+    expect(commands()).toEqual(['program'])
+  })
+
+  it('of two watchers, the one whose program still runs keeps it and changes over when it ends itself', () => {
+    const first = watch()
+    const second = watch()
+    say(children[1], '1\t1\tWord\n')
+    children[0].emit('exit', 3)
+    expect(children[1].kill).not.toHaveBeenCalled()
+    say(children[1], '2\t2\tExcel\n')
+    children[1].emit('exit', 101)
+    say(children[3], '3\t3\tNotepad\n')
+    expect(commands()).toEqual(['program', 'program', 'powershell', 'powershell'])
+    expect(second.events).toEqual(['1', '2', '3'])
+    first.watcher.stop()
+    second.watcher.stop()
   })
 })

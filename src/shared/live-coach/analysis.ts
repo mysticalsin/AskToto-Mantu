@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { TranscriptLine } from '../transcript-line'
+import { saysWhen } from './grounded'
 import { speechLines } from './pace'
 import { CHECKLIST_ITEMS, COACH_INTENSITIES, type CaptureItem, MIN_GAP_FLOOR_MS } from './types'
 
@@ -36,7 +37,14 @@ const MIN_QUOTE_WORDS = 4
 
 const ItemSchema = z.enum(CHECKLIST_ITEMS)
 const SideSchema = z.enum(['you', 'them'])
-const SentLineSchema = z.object({ speaker: SideSchema, text: z.string().max(LINE_MAX_CHARS), t: z.number() }).strict()
+const SentLineSchema = z
+  .object({
+    speaker: SideSchema,
+    text: z.string().max(LINE_MAX_CHARS),
+    t: z.number(),
+    name: z.string().max(60).optional()
+  })
+  .strict()
 
 export const CoachAnalyzeRequestSchema = z
   .object({
@@ -46,7 +54,13 @@ export const CoachAnalyzeRequestSchema = z
     /** The pre-call notes as plain lines. Main treats them as quoted data, never as instructions. */
     brief: z.string().max(COACH_DIGEST_MAX_CHARS).optional(),
     /** How picky the local insight check is. Omitted means standard. */
-    intensity: z.enum(COACH_INTENSITIES).optional()
+    intensity: z.enum(COACH_INTENSITIES).optional(),
+    /** The meeting type, so a one-to-one is not coached like a sale. */
+    mode: z.string().max(60).optional(),
+    /** What the person typed on the consent card. Quoted data, held for this meeting only. */
+    goal: z.string().max(160).optional(),
+    /** The lines already shown in this meeting, so the same tip does not come back. */
+    shown: z.array(z.string().max(160)).max(3).optional()
   })
   .strict()
 export type CoachAnalyzeRequest = z.infer<typeof CoachAnalyzeRequestSchema>
@@ -61,7 +75,7 @@ const InsightSchema = z.object({
     .string()
     .regex(/^[BIC][1-6]$/)
     .optional(),
-  confidence: z.number().min(0).max(1)
+  confidence: z.number().min(0).max(1).optional()
 })
 
 const SourceFactSchema = z
@@ -154,7 +168,8 @@ export function verifyAnalysis(output: CoachModelOutput, sent: readonly CoachSen
       text,
       t: line.t,
       by: found.kind === 'commitment' ? line.speaker : found.by,
-      source: 'model'
+      source: 'model',
+      ...(saysWhen(line.text) ? { due: true } : {})
     })
   }
   return { checklist, captures }

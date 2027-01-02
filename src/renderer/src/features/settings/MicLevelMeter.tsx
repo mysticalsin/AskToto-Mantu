@@ -27,7 +27,7 @@ const MIC_METER_FULL_SCALE = 0.2
 const MIC_METER_RETRY_MS = 800
 // Same link style as the Settings permission rows (PermissionsSection), so the new controls add no new look.
 const LINK_BUTTON =
-  'no-drag cl-focus shrink-0 text-[11px] font-medium text-[color:var(--cl-primary)] hover:underline disabled:opacity-60'
+  'no-drag cl-focus shrink-0 text-[11px] font-medium text-[color:var(--color-accent-text)] hover:underline disabled:opacity-60'
 
 /** Live input-level meter for MicPicker: opens its own getUserMedia + AnalyserNode against whichever
  *  device is selected (or the system default) so a user can confirm a mic — especially a newly paired
@@ -64,7 +64,7 @@ export function MicLevelMeter({
    *  change when permission is granted in the same panel, so the meter would otherwise stay stuck on
    *  "No signal" until some unrelated device switch re-ran this effect. */
   permissionNonce?: number
-  /** Called once Test Microphone has obtained access, so the picker can show real device names. */
+  /** Called while the meter holds the microphone: only then does the device list carry names. */
   onPermissionGranted?: () => void
 }): JSX.Element {
   const { permissions, refresh } = usePermissions()
@@ -79,13 +79,9 @@ export function MicLevelMeter({
   const [restarts, setRestarts] = useState(0)
   const barRef = useRef<HTMLDivElement>(null)
 
-  // Only the grant edge matters; a new callback identity must not report the same grant twice.
+  // A ref, so a new callback identity does not reopen the microphone.
   const onGrantedRef = useRef(onPermissionGranted)
   onGrantedRef.current = onPermissionGranted
-  useEffect(() => {
-    if (tested && permissions?.microphone === 'granted') onGrantedRef.current?.()
-  }, [tested, permissions?.microphone])
-
   useEffect(() => {
     if (!metering) return
     let cancelled = false
@@ -185,6 +181,7 @@ export function MicLevelMeter({
           raf = requestAnimationFrame(tick)
         }
         raf = requestAnimationFrame(tick)
+        onGrantedRef.current?.()
       } catch (e) {
         // Never throw, just show the hint below instead of the bar — but branch the copy on the actual
         // cause: permission denied vs. a device that vanished (OverconstrainedError from the

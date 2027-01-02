@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { apiKeyStorageCopy } from '@shared/encryption-at-rest-copy'
 import { apiKeyAreaCopy } from './credential-store'
 
-const SHORT = 'Stored encrypted on this device and sent only to that provider.'
+const SHORT =
+  'Stored encrypted on this device and sent only to its provider. ' +
+  'If a key does not show whose it is, Métis tries it with OpenAI, DeepSeek and Mistral.'
 
 describe('API key area copy', () => {
   it('uses one short line and parks the other-software detail for Learn more', () => {

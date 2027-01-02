@@ -16,16 +16,22 @@ export const speakerLabel = (speaker: TranscriptLine['speaker']): 'Them' | 'You'
 export const CLUSTER_LABEL_RE = /^Speaker \d+$/
 const isClusterLabel = (name: string): boolean => CLUSTER_LABEL_RE.test(name)
 
+/** At most `max` UTF-16 units, never ending on half of an emoji or other surrogate pair. */
+export function cutText(text: string, max: number): string {
+  const last = text.charCodeAt(max - 1)
+  return text.slice(0, text.length > max && last >= 0xd800 && last <= 0xdbff ? max - 1 : max)
+}
+
 // Names can come from a third-party Teams VTT transcript. Keep the display-line delimiter intact,
 // strip controls/newlines and cap length before rendering saved Markdown.
 export function sanitizeSpeakerName(name: string | undefined): string {
   if (!name) return ''
-  return name
-    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ')
+  const oneLine = name
+    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f\u0085\u2028\u2029]/g, ' ')
     .replace(/[()]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 80)
+  return cutText(oneLine, 80)
 }
 
 /**
@@ -49,7 +55,11 @@ export function participantsFromLines(lines: readonly Pick<TranscriptLine, 'spea
   const out: string[] = []
   const seen = new Set<string>()
   for (const line of lines) {
-    const label = transcriptSpeakerLabel(line).replace(/[,[\]]/g, ' ').replace(/\s+/g, ' ').trim()
+    if (line.speaker === 'unknown' && line.name === 'Note') continue // the app's own note, not a person
+    const label = transcriptSpeakerLabel(line)
+      .replace(/[,[\]]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
     if (!label || seen.has(label)) continue
     seen.add(label)
     out.push(label)
@@ -71,26 +81,38 @@ export function extractSavedTranscriptClocks(text: string): string[] {
 }
 
 /**
- * Derive unambiguous cluster-to-real-name renames (`Speaker 1` -> `Sarah Chen`) when an existing saved
- * transcript is upgraded by post-stop neural diarization or Teams backfill.
- * Only emits a rename when an anonymous `Speaker N` maps cleanly to a single non-cluster name.
+ * Derive unambiguous renames (`Speaker 1` -> `Sarah Chen`, or `Speaker 2` -> `Speaker 1` when two live voices were
+ * one) when an existing saved transcript is upgraded by post-stop neural diarization or Teams backfill.
+ * Only emits a rename when a `Speaker N` is on no line any more and all its lines went to a single name.
  */
 export function deriveClusterRenames(
-  oldLines: readonly Pick<TranscriptLine, 'name' | 't'>[],
-  newLines: readonly Pick<TranscriptLine, 'name' | 't'>[]
+  oldLines: readonly (Pick<TranscriptLine, 'name' | 't'> & { speaker?: TranscriptLine['speaker'] })[],
+  newLines: readonly (Pick<TranscriptLine, 'name' | 't'> & { speaker?: TranscriptLine['speaker'] })[]
 ): Map<string, string> {
+  // Lines are paired by channel and clock time: a rewrite can add or merge lines, so positions do not line up. A
+  // saved file keeps only the clock, so lines read back without the meeting's date carry another day and no ms.
+  const key = (line: { speaker?: string; t: number }): string => `${line.speaker ?? ''}|${transcriptClock(line.t)}`
+  const namesAt = (lines: typeof oldLines): Map<string, Set<string>> => {
+    const map = new Map<string, Set<string>>()
+    for (const line of lines) {
+      const names = map.get(key(line)) ?? new Set<string>()
+      names.add(sanitizeSpeakerName(line.name))
+      map.set(key(line), names)
+    }
+    return map
+  }
+  const after = namesAt(newLines)
+  const stillUsed = new Set(newLines.map((line) => sanitizeSpeakerName(line.name)))
   const votes = new Map<string, Set<string>>()
-  const pairCount = Math.min(oldLines.length, newLines.length)
-  for (let i = 0; i < pairCount; i++) {
-    const oldName = sanitizeSpeakerName(oldLines[i]?.name)
-    const newName = sanitizeSpeakerName(newLines[i]?.name)
-    if (!isClusterLabel(oldName) || !newName || isClusterLabel(newName) || oldName === newName) continue
-    let targets = votes.get(oldName)
-    if (!targets) {
-      targets = new Set()
+  for (const [at, names] of namesAt(oldLines)) {
+    const [oldName] = names
+    if (names.size !== 1 || !oldName || !isClusterLabel(oldName) || stillUsed.has(oldName)) continue
+    for (const newName of after.get(at) ?? []) {
+      if (!newName) continue
+      const targets = votes.get(oldName) ?? new Set<string>()
+      targets.add(newName)
       votes.set(oldName, targets)
     }
-    targets.add(newName)
   }
   const renames = new Map<string, string>()
   for (const [cluster, targets] of votes) {
@@ -122,33 +144,42 @@ export function syncRenamedClustersInRecap(text: string, renames: ReadonlyMap<st
     .sort((a, b) => b[0].length - a[0].length)
   if (ordered.length === 0) return text
 
-  const replaceClusters = (chunk: string): string => {
-    let next = chunk
-    for (const [from, rawTo] of ordered) {
-      const to = sanitizeSpeakerName(rawTo)
-      const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      // Replace wrapped forms ("Them (Speaker 1)", "Speaker (Speaker 1)") and bare whole-token "Speaker 1"
-      next = next.replace(new RegExp(`\\b(?:Them|Speaker) \\(${escaped}\\)`, 'g'), to)
-      next = next.replace(new RegExp(`\\b${escaped}(?!\\d)`, 'g'), to)
-    }
-    return next
-  }
+  const byLabel = new Map(ordered.map(([from, to]) => [from, sanitizeSpeakerName(to)]))
+  const labels = [...byLabel.keys()].map((from) => from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  // All labels in one pass, so a number that moved onto another is not renamed twice. Wrapped forms
+  // ("Them (Speaker 1)") come first, then the bare whole token.
+  const pattern = new RegExp(`\\b(?:Them|Speaker) \\((${labels})\\)|\\b(${labels})(?!\\d)`, 'g')
+  const replaceClusters = (chunk: string): string =>
+    chunk.replace(
+      pattern,
+      (_match, wrapped: string | undefined, bare: string) => byLabel.get(wrapped ?? bare) as string
+    )
 
   // Split by markdown level-2 subheadings inside Notes & follow-ups so `## Notable quotes` stays verbatim.
   const sections = notesBody.split(/(?=^## )/m)
-  const rewritten = sections
-    .map((sec) => (/^## Notable quotes\b/i.test(sec) ? sec : replaceClusters(sec)))
-    .join('')
+  const rewritten = sections.map((sec) => (/^## Notable quotes\b/i.test(sec) ? sec : replaceClusters(sec))).join('')
 
   if (rewritten === notesBody) return text
   return `${text.slice(0, notesStart)}${rewritten}${text.slice(notesEnd)}`
 }
 
+const LINE_BREAKS = /[\n\r\u2028\u2029]+/
+
+/** A saved line is one paragraph: the reader stops at a line break, so each one becomes a space. */
+export function oneLineText(text: string): string {
+  if (!LINE_BREAKS.test(text)) return text
+  return text
+    .split(LINE_BREAKS)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(' ')
+}
+
 /** The display-line shape recall.ts reads back, with an optional resolved speaker name. */
-function formatTranscriptLine(l: TranscriptLine, clock?: string): string {
+function formatTranscriptLine(l: TranscriptLine, clock?: string, asStored = false): string {
   const t = clock ?? transcriptClock(l.t)
   const label = transcriptSpeakerLabel(l)
-  return `**[${t}] ${label}:** ${l.text}`
+  return `**[${t}] ${label}:** ${asStored ? l.text : oneLineText(l.text)}`
 }
 
 /** Shared display projection for final saves, autosaves and speaker-name rewrites. Language-switch
@@ -157,14 +188,19 @@ export function formatTranscript(lines: TranscriptLine[]): string {
   return formatTranscriptWithClocks(lines)
 }
 
-/** Explicit saved clocks reproduce the original display across timezone and DST changes. */
-export function formatTranscriptWithClocks(lines: TranscriptLine[], clocks?: readonly string[]): string {
+/** Explicit saved clocks reproduce the original display across timezone and DST changes. `asStored` keeps line
+ * breaks, only to check a speech frame written before they were removed. */
+export function formatTranscriptWithClocks(
+  lines: TranscriptLine[],
+  clocks?: readonly string[],
+  asStored?: boolean
+): string {
   const parts: string[] = []
   let prevLang: string | undefined
   for (const [index, l] of lines.entries()) {
     if (l.lang && prevLang && l.lang !== prevLang) parts.push(`_[conversation switches to ${l.lang}]_`)
     if (l.lang) prevLang = l.lang
-    parts.push(formatTranscriptLine(l, clocks?.[index]))
+    parts.push(formatTranscriptLine(l, clocks?.[index], asStored))
   }
   return parts.join('\n\n')
 }

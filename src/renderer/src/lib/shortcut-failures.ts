@@ -2,8 +2,8 @@ import type { ShortcutFailure } from '@shared/ipc'
 import { displayAccelerator } from './keys'
 import { SHORTCUT_LABELS } from './shortcut-labels'
 
-/** General tab, Keyboard shortcuts section. There is no Shortcuts tab. */
-export const SHORTCUT_FAILURE_DESTINATION = 'General → Keyboard shortcuts'
+/** Shortcuts tab, Keyboard shortcuts section: where the toast's button opens Settings (openSettings('shortcuts')). */
+export const SHORTCUT_FAILURE_DESTINATION = 'Shortcuts → Keyboard shortcuts'
 
 type FailureList = readonly ShortcutFailure[] | null | undefined
 

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { appWindow } from './lib/app-window.mjs'
 import { assertPackagedAsrEvidence, installAsrObserver } from './lib/packaged-asr-evidence.mjs'
 import {
   describeFixture,
@@ -18,8 +19,12 @@ import {
 const source = readFileSync(join(__dirname, 'check-packaged-asr.mjs'), 'utf8')
 
 describe('MQA-306 packaged Windows transcription gate', () => {
-  it('requests separate real Whisper and Parakeet imports before reporting success', () => {
-    expect(source).toMatch(/const ENGINES = \['whisper', 'parakeet'\]/)
+  it('requests separate real Whisper, Parakeet and TinyASR imports before reporting success', () => {
+    expect(source).toMatch(/const ENGINES = \['whisper', 'parakeet', 'tinyasr'\]/)
+    expect(source.indexOf("action: 'download', id: 'tinyasr-v1'")).toBeGreaterThan(0)
+    expect(source.indexOf("action: 'download', id: 'tinyasr-v1'")).toBeLessThan(
+      source.indexOf('importAudioStart(token)')
+    )
     expect(source).toMatch(/for \(const engine of ENGINES\)/)
     expect(source).toMatch(/asrEngine: args\.engine/)
     expect(source).toMatch(/window\.toto\.importAudioStart\(token\)/)
@@ -27,12 +32,42 @@ describe('MQA-306 packaged Windows transcription gate', () => {
   })
 
   it('installs passive observation before import and keeps native-dialog coverage explicit', () => {
-    expect(source.indexOf('await app.evaluate(installAsrObserver)')).toBeLessThan(source.indexOf('app.firstWindow()'))
+    expect(source.indexOf('await app.evaluate(installAsrObserver)')).toBeLessThan(
+      source.indexOf('await appWindow(app)')
+    )
     expect(source).toMatch(/MQA-233/)
     expect(source).toMatch(/const timeoutSeconds = timeoutIndex === -1 \? 180/)
     expect(source).toMatch(/const SAPI_SYNTH_TIMEOUT_MS = 180_000/)
     expect(source).toMatch(/timeout: SAPI_SYNTH_TIMEOUT_MS/)
     expect(source).toMatch(/readFileSync\(mainLogPath, 'utf8'\)/)
+  })
+})
+
+describe('the window the gate drives', () => {
+  const page = (answer: () => Promise<unknown>) => ({ waitForFunction: vi.fn(answer) })
+  const running = () => ({ exitCode: null })
+
+  it("passes over the bare page the app opens and closes at its start, and waits for the app's own", async () => {
+    const bare = page(() => Promise.reject(new Error('Target page, context or browser has been closed')))
+    const own = page(() => Promise.resolve({}))
+    const seen = [[], [bare], [bare], [bare, own]]
+    const app = { windows: () => (seen.length > 1 ? seen.shift() : seen[0]), process: running }
+    await expect(appWindow(app as never)).resolves.toBe(own)
+    expect(bare.waitForFunction).toHaveBeenCalled()
+  })
+
+  it('gives up when no window of the app comes', async () => {
+    const app = { windows: () => [], process: running }
+    await expect(appWindow(app as never, { timeoutMs: 60 })).rejects.toThrow('no window of its own')
+  })
+
+  it('says at once when the app has ended', async () => {
+    const app = { windows: () => [], process: () => ({ exitCode: 3 }) }
+    await expect(appWindow(app as never)).rejects.toThrow('ended with code 3')
+  })
+
+  it('is not simply the first one', () => {
+    expect(source).not.toContain('firstWindow(')
   })
 })
 
@@ -516,6 +551,46 @@ describe('MQA-306 Whisper decoded as sherpa-onnx inside the Parakeet utility pro
     const h = parakeetHost()
     h.decode(1, parakeetFiles)
     expect(() => assertPackagedAsrEvidence('whisper', h.evidence())).toThrow(/successful.*Whisper/i)
+  })
+
+  const tinyAsrRoot = `${userData}/tinyasr`
+  const tinyAsrFiles = (dir = `${tinyAsrRoot}/tinyasr-v1`) => ({
+    kind: 'tinyasr',
+    packs: [{ path: `${dir}/en-es-it-pt.tzf.gz`, languages: ['en'] }],
+    detector: null,
+    voiceDetector: `${dir}/silero_vad.onnx.gz`
+  })
+
+  it('names a request after its model, not after the file name of the helper', () => {
+    const h = parakeetHost()
+    h.decode(1, tinyAsrFiles() as never)
+    expect(() => assertPackagedAsrEvidence('parakeet', h.evidence())).toThrow(/successful.*Parakeet/i)
+    expect(assertPackagedAsrEvidence('tinyasr', { ...h.evidence(), tinyAsrRoot })).toMatchObject({
+      engine: 'tinyasr',
+      model: 'TinyASR en-es-it-pt.tzf.gz',
+      resultCount: 1
+    })
+    const report = importReport({
+      engine: 'tinyasr',
+      job: undefined,
+      meeting: undefined,
+      fixture: fixtureFacts(Buffer.from('not a wave file')),
+      observed: gateGlobal.__metisPackagedAsrGate,
+      afterSequence: 0,
+      mainLog: ''
+    })
+    expect(report.asrRequests.map((r: { model?: string }) => r.model)).toEqual(['tinyasr'])
+  })
+
+  it('rejects TinyASR files outside the folder the app downloads into, and a Parakeet stand-in', () => {
+    const h = parakeetHost()
+    h.decode(1, tinyAsrFiles('C:/elsewhere') as never)
+    expect(() => assertPackagedAsrEvidence('tinyasr', { ...h.evidence(), tinyAsrRoot })).toThrow(/downloaded/)
+    const other = parakeetHost()
+    other.decode(1, parakeetFiles)
+    expect(() => assertPackagedAsrEvidence('tinyasr', { ...other.evidence(), tinyAsrRoot })).toThrow(
+      /successful.*TinyASR/i
+    )
   })
 
   it('does not count a Whisper decode as the Parakeet import', () => {

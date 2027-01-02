@@ -17,6 +17,7 @@ import type { AuthorizeSender } from '../ipc/sender-auth'
 import { ensureDefaultAsrVocabularyProvider } from '../asr-vocabulary'
 import { authSessionGeneration, authStatus, requireAuth } from '../auth'
 import { cancelSignIn } from '../auth-sign-in-attempt'
+import { answerFromMemory } from '../infra/storage/known-files'
 import { auditLog, mainLog } from '../logger'
 import { getResponsivenessRecorder } from '../infra/observability/responsiveness-recorder'
 import { bindMeetingMicRendererReset } from '../meeting-mic-capture-authority'
@@ -31,6 +32,8 @@ import type { RendererResetSource } from '../features/meetings/session-closure'
 import { subscribeWillQuit } from './will-quit-hub'
 import { bootstrapAssistants } from './assistants-wiring'
 import { bootstrapConversations } from './conversations-wiring'
+
+export { lastSavedAskAt } from './conversations-wiring'
 import { dustConversationState } from '../llm/dust-conversation-state'
 import { bootstrapDataRights } from './data-rights-wiring'
 import { createProductionDataRights } from './data-rights-host'
@@ -52,6 +55,7 @@ import { bindMeetingSpeechInvalidation, bootstrapMeetingSpeech } from './meeting
 import { bootMainMemoryPartitions } from './memory-partition-wiring'
 import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './owner-session-authority'
 import { bootstrapConnectorAccounts } from '../features/connectors'
+import { onLocalProgramExit } from '../features/brain-connections/local-program'
 import { bootstrapCustomMcp } from '../features/custom-mcp'
 import { openConnectorConfirmWindow } from './connector-confirm-window-wiring'
 
@@ -82,6 +86,8 @@ export interface OwnerSessionWiring {
   readonly artifacts: ReturnType<typeof composeArtifacts>
   /** CAP-30: the Ask research source (owner-opted custom MCP read tools); Ask's brain-context dispatch calls it. */
   readonly research: ReturnType<typeof bootstrapCustomMcp>['research']
+  /** The company's rule against servers of a person's own, or null: Settings, Connections asks it before it connects. */
+  readonly ownServersRule: () => Promise<string | null>
 }
 
 /** The `meetingSpeechWorker` kill switch from the last published settings (managed policy is already merged in). */
@@ -97,6 +103,7 @@ function meetingSpeechWorkerEnabled(): boolean {
  */
 export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSessionWiring {
   const { ipcMain, assertMainWindow, currentInputSessionContext, privateView } = deps
+  answerFromMemory() // before the first window: from here on settings and sign-in are asked for many times a second
   // The trusted speech budget must exist before any handler can save, autosave or read a meeting: without it a
   // broker-speech line is refused (fail closed). registerIpc runs before the first window shows and before any
   // boot-work job (draft recovery, retention, brain reads), so this is the earliest main seam that covers them all.
@@ -133,7 +140,8 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     assertMainWindow,
     requireAuth: () => requireAuth(),
     ownerSession,
-    userDataPath: () => app.getPath('userData')
+    userDataPath: () => app.getPath('userData'),
+    stopOwnServers: onLocalProgramExit
   })
   const transcriptRevision = createMainTranscriptRevision(
     (frame) => ownerSession.current(frame),
@@ -271,7 +279,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     seal: encryptSecret,
     open: decryptSecret,
     assistants,
-    meetings: async () => (await listMeetingFileNames()).map((file) => ({ file })),
+    meetings: async () => (await listMeetingFileNames())?.map((file) => ({ file })) ?? null,
     remote: dustConversationState,
     audit: (record) => auditLog('conversation.store', { ...record }),
     workspaceAudit: (record) => auditLog('conversation.workspace', { ...record })
@@ -299,7 +307,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     authorizeSender,
     requireAuth: () => requireAuth(),
     providerDeps: deps.translationProviderDeps,
-    customMcp: { registry: customMcp.registry, service: customMcp.service },
+    customMcp,
     host: { app, ownerSession },
     coachingAllowed: () => {
       const published = getPublishedSettingsObservation()
@@ -343,6 +351,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     authorizeSender,
     artifacts,
     research: customMcp.research,
+    ownServersRule: customMcp.ownServersRule,
     inputCapture: { ownerSession, authorizeSender },
     meetingSpeech,
     meetingContexts: meetingContexts.registry,

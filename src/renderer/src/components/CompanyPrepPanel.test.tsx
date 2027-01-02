@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IntelBrief, IntelTestReply } from '@shared/live-coach/company-intel'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { deferred, mountComponent, textOf, type Mounted } from '../test-helpers/hook-runtime'
 import {
   CompanyPrepPanel,
@@ -339,6 +340,8 @@ describe('CompanyPrepPanel', () => {
       }
     }
 
+    dossierBrief.dossier!.memoryContext.push({ title: 'Agent thread', summary: 'Plant news.', source: 'research' })
+
     const lookupCompany = vi.fn(async (): Promise<IntelTestReply> => ({ kind: 'ready', brief: dossierBrief }))
     const onPinToScratchpad = vi.fn()
     const writeText = vi.fn(async () => undefined)
@@ -354,7 +357,8 @@ describe('CompanyPrepPanel', () => {
 
     const text = mounted.text()
     expect(text).toContain('News recap')
-    expect(text).toContain('Mantu Intelligence & past conversations')
+    expect(text).toContain('Mantu Intelligence & past conversations, and research')
+    expect(text).toContain('Research')
     expect(text).toContain('How we can work with them')
     expect(text).toContain('How to tackle the call')
     expect(text).toContain('Airbus Q4 Architecture Review')
@@ -376,7 +380,8 @@ describe('CompanyPrepPanel', () => {
     expect(writeText).toHaveBeenCalledTimes(1)
     const copiedText = (writeText.mock.calls as unknown as string[][])[0]![0]!
     expect(copiedText).toContain('News recap:')
-    expect(copiedText).toContain('Mantu Intelligence & past conversations:')
+    expect(copiedText).toContain('Mantu Intelligence & past conversations, and research:')
+    expect(copiedText).toContain('- Research, Agent thread: Plant news.')
     expect(copiedText).toContain('How we can work with them:')
     expect(copiedText).toContain('How to tackle the call:')
     expect(copiedText).not.toContain('\u2014')
@@ -485,6 +490,96 @@ describe('CompanyPrepPanel', () => {
       expect(mounted.text()).toContain('Pin to scratchpad')
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('says the news sources are off, not that nothing was found, when none was searched', async () => {
+    const brief: IntelBrief = {
+      company: 'Contoso',
+      generatedAtMs: 1,
+      bullets: [],
+      news: 'off',
+      dossier: {
+        newsRecap: [],
+        memoryContext: [{ title: 'Contoso Review', summary: 'Asked for a plan.', source: 'meeting' }],
+        howToWorkWithThem: [],
+        callGamePlan: []
+      }
+    }
+    mounted = mountComponent<CompanyPrepPanelProps>(CompanyPrepPanel, {
+      initialCompany: 'Contoso',
+      lookupCompany: async () => ({ kind: 'ready', brief })
+    })
+    await mounted.settle()
+    for (const text of [mounted.text(), formatBriefForClipboard('Contoso', brief, [])]) {
+      expect(text).toContain('Major media sources are currently off for Company Prep.')
+      expect(text).not.toContain('No recent major-media headlines')
+    }
+  })
+
+  it('says that no source could be asked, not that nothing was found', async () => {
+    mounted = mountComponent<CompanyPrepPanelProps>(CompanyPrepPanel, {
+      initialCompany: 'Contoso',
+      lookupCompany: async () => ({ kind: 'empty', brief: null, unasked: true })
+    })
+    await mounted.settle()
+    expect(mounted.text()).toContain(LIVE_COACH_COPY.intel.testUnasked)
+    expect(mounted.text()).not.toContain('No recent verified coverage')
+
+    const brief: IntelBrief = {
+      company: 'Contoso',
+      generatedAtMs: 1,
+      bullets: [],
+      news: 'unasked',
+      dossier: {
+        newsRecap: [],
+        memoryContext: [{ title: 'Contoso Review', summary: 'Asked for a plan.', source: 'meeting' }],
+        howToWorkWithThem: [],
+        callGamePlan: []
+      }
+    }
+    mounted.unmount()
+    mounted = mountComponent<CompanyPrepPanelProps>(CompanyPrepPanel, {
+      initialCompany: 'Contoso',
+      lookupCompany: async () => ({ kind: 'ready', brief })
+    })
+    await mounted.settle()
+    for (const text of [mounted.text(), formatBriefForClipboard('Contoso', brief, [])]) {
+      expect(text).toContain(LIVE_COACH_COPY.intel.testUnasked)
+      expect(text).not.toContain('No recent major-media headlines')
+    }
+  })
+
+  it('says which sources could not be reached, not that nothing was found', async () => {
+    mounted = mountComponent<CompanyPrepPanelProps>(CompanyPrepPanel, {
+      initialCompany: 'Contoso',
+      lookupCompany: async () => ({ kind: 'empty', brief: null, failed: ['Wikipedia', 'Job boards'] })
+    })
+    await mounted.settle()
+    expect(mounted.text()).toContain('Could not reach: Wikipedia, Job boards.')
+    expect(mounted.text()).not.toContain('No recent verified coverage')
+
+    const brief: IntelBrief = {
+      company: 'Contoso',
+      generatedAtMs: 1,
+      bullets: [],
+      unreached: ['Wikipedia'],
+      dossier: {
+        newsRecap: [],
+        memoryContext: [{ title: 'Contoso Review', summary: 'Asked for a plan.', source: 'meeting' }],
+        howToWorkWithThem: [],
+        callGamePlan: []
+      }
+    }
+    mounted.unmount()
+    mounted = mountComponent<CompanyPrepPanelProps>(CompanyPrepPanel, {
+      initialCompany: 'Contoso',
+      lookupCompany: async () => ({ kind: 'ready', brief })
+    })
+    await mounted.settle()
+    for (const text of [mounted.text(), formatBriefForClipboard('Contoso', brief, [])]) {
+      expect(text).toContain('Could not reach: Wikipedia.')
+      expect(text).not.toContain('No recent major-media headlines')
     }
   })
 })

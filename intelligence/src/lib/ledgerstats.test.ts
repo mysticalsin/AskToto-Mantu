@@ -46,7 +46,7 @@ describe('agingBuckets', () => {
   // now = Mon 2026-06-01. Boundaries: exactly 7 days old falls into '7-30d' (not '<7d'); exactly 30
   // falls into '30-90d'; exactly 90 falls into '>90d' — the upper edge of each band belongs to the
   // NEXT band, matching the `<` comparisons in the implementation.
-  const now = Date.UTC(2026, 5, 1, 0, 0, 0)
+  const now = new Date(2026, 5, 1, 12).getTime()
 
   it('buckets open commitments by age since their date, respecting the exact day boundaries', () => {
     const items: Array<CommitmentLike & { id: string }> = [
@@ -89,6 +89,21 @@ describe('agingBuckets', () => {
   it('defaults a missing status to open when bucketing', () => {
     const result = agingBuckets([{ date: '2026-05-31' }], now)
     expect(result.buckets.find((b) => b.label === '<7d')!.items).toHaveLength(1)
+  })
+})
+
+describe('agingBuckets west of UTC', () => {
+  it('counts calendar days from the own day, also late in the evening', () => {
+    const realTz = process.env.TZ
+    process.env.TZ = 'America/Sao_Paulo'
+    try {
+      // Said 23 Dec at 22:00, read 29 Dec at 22:30: six days old.
+      const result = agingBuckets([{ date: '2026-12-24T01:00:00Z' }], Date.parse('2026-12-30T01:30:00Z'))
+      expect(result.buckets.find((b) => b.label === '<7d')!.items).toHaveLength(1)
+    } finally {
+      if (realTz === undefined) delete process.env.TZ
+      else process.env.TZ = realTz
+    }
   })
 })
 

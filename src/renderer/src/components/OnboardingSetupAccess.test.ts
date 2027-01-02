@@ -9,7 +9,11 @@ import { MicSetupActions } from './OnboardingMicSetup'
 import { aiRowStatus } from './OnboardingExperience'
 
 const buttons = (html: string): string[] => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1])
-const decode = (html: string): string => html.replace(/&amp;/g, '&').replace(/&#x27;/g, "'").replace(/&gt;/g, '>')
+const decode = (html: string): string =>
+  html
+    .replace(/&amp;/g, '&')
+    .replace(/&#x27;/g, "'")
+    .replace(/&gt;/g, '>')
 
 describe('P1 #5: onboarding permissions step', () => {
   it('lists an Accessibility row right after the microphone on macOS, the equivalent on Windows, order otherwise unchanged', () => {
@@ -69,7 +73,9 @@ describe('P1 #5: onboarding permissions step', () => {
         createElement(MicSetupActions, { state: micRowStatus('denied').state, onContinue: () => {}, windows })
       )
       expect(buttons(denied)).toEqual([openSettingsTitle(windows)])
-      expect(buttons(renderToStaticMarkup(createElement(MicSetupActions, { state: 'ready', onContinue: () => {}, windows })))).toEqual([])
+      expect(
+        buttons(renderToStaticMarkup(createElement(MicSetupActions, { state: 'ready', onContinue: () => {}, windows })))
+      ).toEqual([])
     }
   })
 })
@@ -86,9 +92,9 @@ describe('P0 #2: "Your setup" shows the detected CLI as ready', () => {
   })
 
   it('without a CLI the old company row is unchanged', () => {
-    expect(aiRowStatus({ providerReady: true, provider: 'cloudflare', cliConnected: {} })).toEqual({
+    expect(aiRowStatus({ providerReady: true, provider: 'anthropic', cliConnected: {} })).toEqual({
       state: 'ready',
-      detail: 'Ready: Cloudflare AI connected'
+      detail: 'Ready: Claude · Anthropic configured'
     })
     expect(PROVIDERS['claude-cli'].kind).toBe('cli')
   })

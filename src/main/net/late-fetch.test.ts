@@ -24,7 +24,7 @@ describe('QA-2121 late-bound fetch', () => {
     let generation = 0
     const deps: TrustRetryDeps = {
       isSettled: () => generation > 0,
-      install: () => {
+      install: async () => {
         generation += 1
         return { status: 'installed' }
       },

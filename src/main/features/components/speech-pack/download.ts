@@ -12,14 +12,15 @@
  *     exponential backoff and jitter.
  */
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
 import { constants as fsConstants } from 'node:fs'
-import { lstat, mkdir, open, readFile, rename, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isHtmlContentType, looksLikeAccessRedirect, looksLikeHtmlBytes } from '../../../../shared/bundle-response'
 import { createPacer } from './download-pacing'
 import { SpeechPackError } from './errors'
 import { isImmutableUrl } from './manifest'
+import { renameWhenFree } from '../../../infra/storage/durable-write'
+import { sha256OfFile } from '../../../infra/storage/file-digest'
 
 export interface DownloadTiming {
   requestTimeoutMs: number
@@ -385,16 +386,6 @@ class OversizedResponse extends SpeechPackError {
   }
 }
 
-export function sha256File(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(path)
-    stream.on('data', (chunk: string | Buffer) => hash.update(chunk))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
-}
-
 /** Size of the file at `path`, or 0 when it does not exist. */
 export async function sizeOf(path: string): Promise<number> {
   try {
@@ -655,7 +646,7 @@ async function transferOnce(req: DownloadRequest, deps: DownloadDeps): Promise<v
     if (isDiskFullError(err)) throw new SpeechPackError('disk', 'disk is full')
     // Timeouts and network errors alike are transient; the caller's own abort is not.
     if (req.signal.aborted) throw req.signal.reason
-    const code = (err as { cause?: { code?: unknown }; code?: unknown } | null)
+    const code = err as { cause?: { code?: unknown }; code?: unknown } | null
     const errno = [code?.cause?.code, code?.code].find((value) => typeof value === 'string')
     throw new Transient('offline', 0, false, timedOut ?? `network ${errno ?? 'error'}`)
   } finally {
@@ -675,7 +666,7 @@ export async function downloadVerified(req: DownloadRequest, deps: DownloadDeps)
   await assertSafeDownloadPaths(req.dest, req.trustedRoot)
   if ((await sizeOf(req.dest)) === req.bytes) {
     try {
-      if ((await sha256File(req.dest)) === req.sha256) {
+      if ((await sha256OfFile(req.dest)) === req.sha256) {
         req.onProgress(req.bytes)
         return
       }
@@ -701,9 +692,9 @@ export async function downloadVerified(req: DownloadRequest, deps: DownloadDeps)
     req.onProgress(before)
     try {
       await transferOnce(req, deps)
-      if ((await sha256File(partial)) === req.sha256) {
+      if ((await sha256OfFile(partial)) === req.sha256) {
         await removeFile(`${partial}.json`, { force: true })
-        await rename(partial, req.dest)
+        await renameWhenFree(partial, req.dest)
         req.onProgress(req.bytes)
         return
       }

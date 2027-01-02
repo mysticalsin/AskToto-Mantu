@@ -4,6 +4,7 @@ import { runCredentialCleanup } from '../credential-cleanup'
 import { productionClearers } from '../credential-clearers'
 import { authSessionGeneration } from '../auth'
 import { createCredentialLifecycle, type CredentialCleanupContext } from '../credential-lifecycle'
+import { forgetMeetingPeople } from '../features/speaker-attribution/active-meeting-state'
 import { currentOwnerSession } from './owner-session-wiring'
 
 export { disconnectProvider } from '../credential-clearers'
@@ -17,6 +18,8 @@ const cleanup = async (
   trigger: Parameters<typeof runCredentialCleanup>[0],
   context?: CredentialCleanupContext
 ): Promise<{ failed: number }> => {
+  // Sign-out, account change and reset all pass here: the last owner's invitee names leave memory too.
+  forgetMeetingPeople()
   const authGeneration = context && { atTrigger: context.generation, current: authSessionGeneration }
   const receipt = await runCredentialCleanup(trigger, productionClearers({ authGeneration }))
   return { failed: receipt.failed }

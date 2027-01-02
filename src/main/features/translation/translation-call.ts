@@ -86,8 +86,8 @@ function readNumberedLines(
   lowConfidence: boolean
 ): Array<{ text: string; lowConfidence: boolean }> | null {
   let body = reply.trim()
-  const fenced = body.match(/^```[A-Za-z]*\s*([\s\S]*?)\s*```$/)
-  if (fenced?.[1]) body = fenced[1].trim()
+  const fenced = body.match(/^```[A-Za-z]*([\s\S]*)```$/)?.[1].trim()
+  if (fenced) body = fenced
   const found = new Map<number, string>()
   for (const raw of body.split(/\r?\n/)) {
     const line = raw.trim()

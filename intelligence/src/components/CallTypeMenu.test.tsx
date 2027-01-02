@@ -12,7 +12,7 @@ afterEach(() => {
 describe('Intelligence call type chip', () => {
   it('words: source on a classified meeting, a call to action on an unclassified one', () => {
     expect(chipText({ category: 'sales', subtype: 'negotiation', source: 'calendar' }).name).toBe(
-      'Call type: Sales · Negotiation (from the calendar). Change call type'
+      'Call type: Sales · Negotiation (from the title or invite). Change call type'
     )
     expect(chipText({ category: 'unknown', source: 'model', needsClassification: true }).label).toBe('Needs a call type')
     expect(chipText({ category: 'sales', source: 'user' }, 'oops').label).toBe('Not saved')
@@ -26,6 +26,16 @@ describe('Intelligence call type chip', () => {
     expect(html).toContain('aria-haspopup="menu"')
     expect(html).toContain('Recruiting')
     expect(html).toContain('from the mode')
+  })
+})
+
+describe('Intelligence call type chip width', () => {
+  it('has no width cap, so the word is never cut to make room for where it came from', () => {
+    ;(globalThis as { window?: unknown }).window = { intelligence: { setCallType: vi.fn() } }
+    const html = renderToStaticMarkup(<CallTypeMenu file="a.md" item={{ category: 'internal', source: 'calendar' }} />)
+    expect(html).toContain('>Internal<')
+    expect(html).toContain('from the title or invite')
+    expect(html).not.toContain('max-w-')
   })
 })
 

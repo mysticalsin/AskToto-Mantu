@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { brainToDashboard, type BrainRead } from './brainAdapter.ts'
 import { slug } from './slug.ts'
+import { daysSince, shortDate } from './dates.ts'
+import { accountCadence } from './momentum.ts'
+import { lastMet } from './today.ts'
 
 /**
  * Synthetic BrainRead fixture exercising every corner brainAdapter.ts touches: 2 accounts, 3 people,
@@ -162,6 +165,7 @@ const FIXTURE: BrainRead = {
       outcome: 'open',
       win_likelihood_band: 'mixed',
       band_evidence: 'Early stage, budget not yet confirmed',
+      win_likelihood_band_provenance: { state: 'verified' },
       velocity: { signal: 'no-hard-date-found', evidence: '' },
       meetings: [{ file: 'm3.md', date: '2026-01-20', title: 'Acme Expansion Chat' }],
       signals: [{ kind: 'neutral', statement: 'Discussing phase 2 scope', quote: '', confidence: 'INFERRED', meeting: 'm3.md' }],
@@ -178,6 +182,7 @@ const FIXTURE: BrainRead = {
       outcome: 'open',
       win_likelihood_band: 'concerning',
       band_evidence: 'Client flagged budget pressure from procurement',
+      win_likelihood_band_provenance: { state: 'verified' },
       velocity: { signal: 'soft-organizational-gate', evidence: 'renewal expected before year end' },
       meetings: [{ file: 'm4.md', date: '2026-01-25', title: 'Globex Renewal Sync' }],
       signals: [{ kind: 'objection', statement: 'Price increase is a sticking point', quote: 'the price increase is too steep for us', confidence: 'EXTRACTED', meeting: 'm4.md' }],
@@ -193,7 +198,12 @@ const FIXTURE: BrainRead = {
     { source_file: 'm2.md', date: '2026-02-01', title24: 'Acme SOW Review', sentiment: 'good', topics: ['contract', 'pricing'], account: { name: 'Acme Corp' } },
     { source_file: 'm3.md', date: '2026-01-20', title24: 'Acme Expansion Chat', sentiment: 'mixed', topics: ['expansion', 'roadmap'], account: { name: 'Acme Corp' } },
     { source_file: 'm4.md', date: '2026-01-25', title24: 'Globex Renewal Sync', sentiment: 'concerning', topics: ['price', 'renewal'], account: { name: 'Globex Inc' } }
-  ]
+  ],
+  // Somebody from outside was invited to each of these meetings.
+  agendaHistory: ['m1.md', 'm2.md', 'm3.md', 'm4.md'].map((file) => ({
+    linkedMeetingFile: file,
+    attendees: [{ name: 'Lee Grant', email: 'lee@client.example' }]
+  }))
 }
 
 const dashboard = brainToDashboard(FIXTURE)
@@ -222,7 +232,11 @@ describe('brainToDashboard — deals: band_evidence, velocity, commitments', () 
   const renewal = dashboard.deals.find((d) => d.display_name === 'Globex Renewal')!
 
   it('carries band_evidence and velocity through untouched', () => {
-    expect(won.band_evidence).toBe('Legal signed off and budget is confirmed')
+    // The won deal's band was never reviewed: neither it nor its evidence is shown as settled.
+    expect(won.win_likelihood_band).toBeNull()
+    expect(won.win_likelihood_band_pending).toBe('good')
+    expect(won.band_evidence).toBe('')
+    expect(expansion.band_evidence).toBe('Early stage, budget not yet confirmed')
     expect(won.velocity).toEqual({ signal: 'hard-calendar-gate', evidence: 'must sign before Q1 close (March 31)' })
     expect(expansion.velocity.signal).toBe('no-hard-date-found')
   })
@@ -276,7 +290,7 @@ describe('brainToDashboard — scope summaries', () => {
     const acme = dashboard.account_summaries.find((s) => s.label === 'Acme Corp')!
     const globex = dashboard.account_summaries.find((s) => s.label === 'Globex Inc')!
     expect(acme.deal_count).toBe(2)
-    expect(acme.band_counts).toEqual({ good: 1, mixed: 1, concerning: 0 })
+    expect(acme.band_counts).toEqual({ good: 0, mixed: 1, concerning: 0 })
     expect(acme.insight_ids.length).toBeGreaterThan(0)
     expect(globex.deal_count).toBe(1)
     expect(globex.band_counts).toEqual({ good: 0, mixed: 0, concerning: 1 })
@@ -397,7 +411,7 @@ describe('brainToDashboard — entity carry-through (accounts/people)', () => {
     expect(globex.field_state).toBeUndefined()
 
     const renewal = dashboard.deals.find((d) => d.display_name === 'Globex Renewal')!
-    expect(renewal.field_state).toBeUndefined()
+    expect(renewal.field_state).toEqual({ win_likelihood_band: 'verified' })
   })
 })
 
@@ -614,6 +628,25 @@ describe('MQA-224 — a call with no extracted account is unattributed, not "int
   })
 })
 
+describe('a meeting is client-facing only when somebody from outside was invited', () => {
+  const flags = (agendaHistory: BrainRead['agendaHistory']): Array<boolean | undefined> => {
+    const adapted = brainToDashboard({ ...FIXTURE, agendaHistory })
+    return [
+      ...adapted.deals.flatMap((d) => d.call_grades.map((g) => g.is_client_facing)),
+      ...adapted.account_graph.nodes.map((n) => n.is_client_facing)
+    ]
+  }
+
+  it('says nothing for a meeting about a client with no invite', () => {
+    expect(flags(undefined).every((f) => f === undefined)).toBe(true)
+  })
+
+  it('says nothing for an internal meeting about a client', () => {
+    const inside = (FIXTURE.agendaHistory ?? []).map((r) => ({ ...r, attendees: [{ email: 'sam@mantu.com' }] }))
+    expect(flags(inside).every((f) => f === undefined)).toBe(true)
+  })
+})
+
 describe('brainToDashboard: deal decisions', () => {
   const decision = {
     result: 'killed' as const,
@@ -642,6 +675,23 @@ describe('brainToDashboard: deal decisions', () => {
   it('has no decision and an available flag when the brain sends none', () => {
     expect(dashboard.decisionsUnavailable).toBe(false)
     for (const d of dashboard.deals) expect(d.decision).toBeUndefined()
+  })
+
+  it('shows a timestamped meeting on the local day, the one due dates count from', () => {
+    const evening = new Date(2026, 1, 1, 23, 30).toISOString()
+    const morning = new Date(2026, 0, 10, 0, 30).toISOString()
+    const d = brainToDashboard({
+      ...decidedFixture,
+      deals: decidedFixture.deals.map((x) =>
+        x.name === 'Acme Platform Deal'
+          ? {
+              ...x,
+              meetings: x.meetings?.map((ref, i) => ({ ...ref, date: i === 0 ? morning : evening }))
+            }
+          : x
+      )
+    })
+    expect(byName(d, 'Acme Platform Deal').meetingDays).toEqual(['2026-01-10', '2026-02-01'])
   })
 
   it('exposes meeting days sorted ascending', () => {
@@ -785,5 +835,61 @@ describe('brainToDashboard — per-meeting transcript and note signal', () => {
     expect(empty.wordCount).toBeUndefined()
     expect(empty.note).toBeUndefined()
     expect(empty.hasTranscript).toBeUndefined()
+  })
+})
+
+describe('brainToDashboard — an evening meeting keeps its own day', () => {
+  it('shows the local day everywhere for a meeting saved after midnight UTC', () => {
+    const before = process.env.TZ
+    process.env.TZ = 'America/Sao_Paulo'
+    try {
+      // 29 Dec 01:00 UTC is 28 Dec 22:00 where this person is.
+      const meetings = [{ file: 'late.md', date: '2026-12-29T01:00:00.000Z', title: 'Late call' }]
+      const data = brainToDashboard({
+        index: { warnings: [], ingested: { 'late.md': { at: 1, ok: true } } },
+        graph: { nodes: [{ id: 'account:northwind', type: 'account', label: 'Northwind' }], edges: [] },
+        accounts: [{ name: 'Northwind', sector: 'technology', meetings }],
+        people: [{ name: 'Nadia Haddad', account: 'Northwind', meetings }],
+        deals: [{ name: 'Northwind deal', account: 'Northwind', meetings }],
+        meetings: [{ source_file: 'late.md', date: meetings[0].date, title24: 'Late call' }]
+      } as unknown as BrainRead)
+      expect(shortDate(data.meetings_feed[0].date, '2026-12-28')).toBe('28 Dec')
+      expect(shortDate(data.account_graph.nodes[0].last_touch, '2026-12-28')).toBe('28 Dec')
+      expect(shortDate(data.accounts[0].meetings?.[0]?.date, '2026-12-28')).toBe('28 Dec')
+      expect(shortDate(lastMet(data.deals[0]), '2026-12-28')).toBe('28 Dec')
+      expect(daysSince(data.people[0].meetings?.[0]?.date, '2026-12-28')).toBe(0)
+      // The evening it was held, it is today: nothing is a day old or a day ahead.
+      const evening = Date.parse('2026-12-29T02:00:00.000Z')
+      const cadence = accountCadence([{ account: 'Northwind', date: meetings[0].date }], evening)
+      expect([cadence[0].lastDate, cadence[0].daysSinceLast]).toEqual(['2026-12-28', 0])
+    } finally {
+      if (before === undefined) delete process.env.TZ
+      else process.env.TZ = before
+    }
+  })
+})
+
+describe('brainToDashboard — group names', () => {
+  it('names each group by its account, so two groups of one sector can be told apart', () => {
+    const data = brainToDashboard({
+      index: { warnings: [], ingested: {} },
+      graph: {
+        nodes: [
+          { id: 'account:northwind', type: 'account', label: 'Northwind' },
+          { id: 'person:nadia', type: 'person', label: 'Nadia Haddad' },
+          { id: 'account:fabrikam', type: 'account', label: 'Fabrikam' },
+          { id: 'person:lena', type: 'person', label: 'Lena Fischer' }
+        ],
+        edges: [
+          { from: 'person:nadia', to: 'account:northwind', rel: 'works-at', confidence: 'EXTRACTED' },
+          { from: 'person:lena', to: 'account:fabrikam', rel: 'works-at', confidence: 'EXTRACTED' }
+        ]
+      },
+      accounts: [
+        { name: 'Northwind', sector: 'technology' },
+        { name: 'Fabrikam', sector: 'technology' }
+      ]
+    } as unknown as BrainRead)
+    expect(data.account_graph.nodes.map((n) => n.community_label)).toEqual(['Northwind', 'Northwind', 'Fabrikam', 'Fabrikam'])
   })
 })

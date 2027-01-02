@@ -27,6 +27,8 @@ const input = (over: Partial<CoachInput> = {}): CoachInput => ({
   userPaused: false,
   health: 'ok',
   farSideHeard: true,
+  // Ready-made checklist questions belong to sales and cold calls only.
+  ...{ mode: 'sales' },
   ...over
 })
 const monologue = [line('you', T0), line('you', T0 + 30_000), line('you', T0 + 60_000), line('you', T0 + 95_000)]
@@ -107,7 +109,7 @@ describe('coachStep', () => {
     })
 
     it('still reads commitments and clarity while the far side is not heard', () => {
-      const lines = [line('you', T0 + 1_000, "I'll send you the deck tomorrow")]
+      const lines = [line('you', T0 + 1_000, "I'll send you the deck")]
       const s = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 2_000, farSideHeard: false }))
       expect(s.captures).toHaveLength(1)
       expect(s.arbiter.visible?.type).toBe('commitment')
@@ -115,16 +117,16 @@ describe('coachStep', () => {
   })
 
   it('(d) captures a commitment once, even when the same lines are stepped again', () => {
-    const lines = [line('you', T0 + 1_000, "I'll send you the deck tomorrow")]
+    const lines = [line('you', T0 + 1_000, "I'll send you the deck")]
     const once = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 2_000 }))
     const twice = coachStep(once, input({ lines, nowMs: T0 + 3_000 }))
     expect(twice.captures).toEqual([
-      { kind: 'commitment', text: "I'll send you the deck tomorrow", t: T0 + 1_000, by: 'you', source: 'local' }
+      { kind: 'commitment', text: "I'll send you the deck", t: T0 + 1_000, by: 'you', source: 'local' }
     ])
     expect(once.arbiter.visible?.type).toBe('commitment')
     expect(once.arbiter.visible?.chip).toBe('Pin a date')
     expect(once.arbiter.visible?.say).toBe('When do you need that from me?')
-    expect(once.arbiter.visible?.why).toBe("You promised: I'll send you the deck tomorrow")
+    expect(once.arbiter.visible?.why).toBe("You promised: I'll send you the deck")
   })
 
   it('reads a line again when its provisional placeholder is replaced by the final line', () => {
@@ -165,45 +167,47 @@ describe('coachStep', () => {
     expect(later.arbiter.visible?.why).toBe('No number yet.')
   })
 
-  it('never cues an item the coach cannot detect, and gentle shows the next line, not discovery', () => {
+  it('never cues an item the coach cannot detect, and gentle shows nothing, not discovery', () => {
     const lines = [line('them', T0 + 1_000, 'it takes 6 hours a week by Friday')]
     const s = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 20 * MIN }))
     expect(s.arbiter.visible?.key).toBe('discovery:nextStep')
     const calm = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 20 * MIN, intensity: 'calm' }))
-    expect(calm.arbiter.visible?.type).toBe('next')
+    expect(calm.arbiter.visible).toBeNull()
   })
 
-  describe('slowest silence', () => {
+  it.each(['calm', 'standard', 'hard'] as const)('%s never fills silence with a ready-made line', (intensity) => {
     const hello = [line('them', T0 + 500, 'hello there')]
-    it.each([
-      ['calm', 60_000],
-      ['standard', 30_000],
-      ['hard', 10_000]
-    ] as const)('%s offers a next-line tip once %i ms pass with no tip', (intensity, slowest) => {
-      const before = coachStep(initialCoachState(), input({ lines: hello, nowMs: T0 + slowest - 1, intensity }))
-      expect(before.arbiter.visible).toBeNull()
-      const at = coachStep(initialCoachState(), input({ lines: hello, nowMs: T0 + slowest, intensity }))
-      expect(at.arbiter.visible?.type).toBe('next')
-      expect(at.arbiter.visible?.say).not.toBe('')
-      expect(at.arbiter.visible?.why).not.toBe('')
-    })
+    const s = coachStep(initialCoachState(), input({ lines: hello, nowMs: T0 + 5 * MIN, intensity }))
+    expect(s.arbiter.visible).toBeNull()
+  })
 
-    it('counts the silence from the last tip and waits while a tip is on screen', () => {
-      const first = coachStep(initialCoachState(), input({ lines: hello, nowMs: T0 + 30_000 }))
-      const used = coachFeedback(first, 'done', T0 + 31_000, 'standard')
-      const early = coachStep(used, input({ lines: hello, nowMs: T0 + 59_999 }))
-      expect(early.arbiter.visible).toBeNull()
-      const due = coachStep(used, input({ lines: hello, nowMs: T0 + 60_000 }))
-      expect(due.arbiter.visible).not.toBeNull()
-      expect(due.arbiter.visible?.key).not.toBe(first.arbiter.visible?.key)
-      const shown = coachStep(first, input({ lines: hello, nowMs: T0 + 45_000 }))
-      expect(shown.arbiter.visible?.key).toBe(first.arbiter.visible?.key)
-    })
+  it('offers no checklist question outside sales and cold calls', () => {
+    const hello = [line('them', T0 + 500, 'hello there')]
+    const meeting = { ...input({ lines: hello, nowMs: T0 + 20 * MIN }), ...{ mode: 'meeting' } }
+    expect(coachStep(initialCoachState(), meeting).arbiter.visible).toBeNull()
+  })
 
-    it('stays silent while paused', () => {
-      const s = coachStep(initialCoachState(), input({ lines: hello, nowMs: T0 + 90_000, quiet: true }))
-      expect(s.arbiter.visible).toBeNull()
-    })
+  it.each([
+    "I'll send the kickoff invite this afternoon",
+    "I'll send the figures tomorrow morning",
+    "I'll send the deck on Friday",
+    'Je vous envoie le compte rendu demain'
+  ])('asks for no date when one was said: %s', (text) => {
+    const s = coachStep(initialCoachState(), input({ lines: [line('you', T0 + 1_000, text)], nowMs: T0 + 2_000 }))
+    expect(s.arbiter.visible?.type).not.toBe('commitment')
+    expect(s.arbiter.queue.some((c) => c.type === 'commitment')).toBe(false)
+  })
+
+  it('writes its own cues in French on a French call', () => {
+    const texts = [
+      'Alors voici la première partie de notre projet',
+      'et ensuite la deuxième partie pour vous',
+      'puis la troisième partie avec les équipes',
+      'et enfin la quatrième partie dans le détail'
+    ]
+    const lines = [0, 30_000, 60_000, 95_000].map((at, i) => line('you', T0 + at, texts[i]))
+    const s = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 100_000 }))
+    expect(s.arbiter.visible?.say).toMatch(/vous|votre/i)
   })
 
   it('(g) cues the close with the timed copy five minutes before the planned end, unless a next step exists', () => {
@@ -387,12 +391,7 @@ describe('model results', () => {
     )
     expect(dup.captures).toEqual([local])
     expect(dup.arbiter.visible?.type).not.toBe('commitment')
-    const unnamed = applyAnalysis(
-      initialCoachState(),
-      analysis({ captures: [{ ...commit, by: null }] }),
-      T0,
-      offer
-    )
+    const unnamed = applyAnalysis(initialCoachState(), analysis({ captures: [{ ...commit, by: null }] }), T0, offer)
     const theirs = { ...commit, by: 'them' as const, t: T0 + 3_000 }
     const fromThem = applyAnalysis(initialCoachState(), analysis({ captures: [theirs] }), T0, offer)
     expect(fromThem.arbiter.visible?.key).toBe(`commit:${theirs.t}`)
@@ -423,10 +422,7 @@ describe('model results', () => {
     const blocked = coachStep(modelKey, input({ lines: undated, plannedEndMs, nowMs: T0 + 26 * MIN }))
     expect(blocked.arbiter.visible?.type).not.toBe('recap')
     expect(blocked.arbiter.queue.some((c) => c.type === 'recap')).toBe(false)
-    const two = [
-      line('you', T0 + 1_000, "I'll send the deck"),
-      line('them', T0 + 2_000, "I'll share the notes")
-    ]
+    const two = [line('you', T0 + 1_000, "I'll send the deck"), line('them', T0 + 2_000, "I'll share the notes")]
     const pair = coachStep(initialCoachState(), input({ lines: two, plannedEndMs, nowMs: T0 + 26 * MIN }))
     expect(pair.arbiter.visible?.say).toBe('2 open promises still have no date.')
     expect(pair.arbiter.visible?.say.length ?? 99).toBeLessThanOrEqual(90)
@@ -450,4 +446,3 @@ describe('coachHold', () => {
     expect(coachHold(off, true, T0 + 103_000, 'standard').arbiter.pausedAtMs).toBeNull()
   })
 })
-

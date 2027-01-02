@@ -63,6 +63,23 @@ export interface AskTurn {
   send(channel: string, payload: unknown): boolean
 }
 
+/**
+ * Whether this answer is built from the screen: asked from it, or screen text is in the request. Reads the live
+ * request, because main attaches screen text after the ask has taken its place in the queue.
+ */
+function usesScreenOf(request: AskTurnRequest): () => boolean {
+  const ask: object = request.ask ?? {}
+  const has = (key: string): boolean => !!(ask as Record<string, unknown>)[key]
+  // Main turns a vision ask into a text one and drops its image, so what it was asked from is read now.
+  const asked = request.mode === 'vision' || has('image') || has('wantsScreenContext')
+  return () =>
+    asked ||
+    has('screenContext') ||
+    has('visionImage') ||
+    // A screen snapshot the owner attached or granted rides inside the prompt.
+    !!request.ask?.prompt?.includes('<context-data origin="screen"')
+}
+
 /** What a main-owned ask observer sees after a stream event reaches its renderer. */
 export type AskTurnObservation =
   | { readonly type: 'begin'; readonly id: string; readonly mode: string }
@@ -334,7 +351,10 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
                 if (job.check().state === 'stale') return stop(entry, 'stale')
                 settleBegin(turnFor(entry, job, handle))
               }),
-            { timeoutMs: mode === 'suggest' ? SUGGEST_JOB_TIMEOUT_MS : ANSWER_JOB_TIMEOUT_MS }
+            {
+              timeoutMs: mode === 'suggest' ? SUGGEST_JOB_TIMEOUT_MS : ANSWER_JOB_TIMEOUT_MS,
+              usesScreen: usesScreenOf(request)
+            }
           )
           .catch((error: unknown) => stop(entry, stopReasonOf(error)))
       })

@@ -28,6 +28,13 @@ describe('ConnectorConfirmCard (G64)', () => {
     expect(html).toContain('This can be undone.')
   })
 
+  it('names an account labelled by its masked hint once', () => {
+    const masked = { ...card, accountLabel: 'w***@example.test', maskedHint: 'w***@example.test' }
+    const out = renderToStaticMarkup(<ConnectorConfirmCard card={masked} onConfirm={vi.fn()} onCancel={vi.fn()} />)
+    expect(out.split('w***@example.test')).toHaveLength(2)
+    expect(html).toContain('(w***@example.test)')
+  })
+
   it('shows the verified recipients and the subject preview, never an opaque id', () => {
     expect(html).toContain('ana@example.test')
     expect(html).toContain('Quarterly numbers')

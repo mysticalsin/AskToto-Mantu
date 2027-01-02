@@ -110,6 +110,8 @@ export function buildMeetingRecord(
   }
 
   for (const a of edits.added) {
+    live.add(a.id)
+    if (edits.edits[a.id]?.op === 'delete') continue // a delete an earlier version kept beside the item
     items.push({
       id: a.id,
       kind: a.kind,

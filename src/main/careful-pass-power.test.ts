@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
+
+// On GitHub's Windows machine the program is really there: every test here has none unless it says otherwise.
+const winHelperMock = vi.hoisted(() => ({ winHelperSpec: vi.fn(), refuseWinHelper: vi.fn() }))
+vi.mock('./infra/process/win-helper', () => winHelperMock)
 import { childEnv } from './child-env'
 import { createPowerReader, parsePmsetBatt, parsePmsetLowPower } from './careful-pass-power'
 import { WINDOWS_POWERSHELL } from './win-security'
@@ -370,7 +374,12 @@ describe('careful pass power probe launch', () => {
 
   it('on darwin pins /usr/bin/pmset when the monitor has no thermal method', async () => {
     const calls: ProbeCall[] = []
-    const read = createPowerReader('darwin', {}, () => 0, (file, args, env) => recordProbe(calls, file, args, env))
+    const read = createPowerReader(
+      'darwin',
+      {},
+      () => 0,
+      (file, args, env) => recordProbe(calls, file, args, env)
+    )
     const snapshot = await read()
     expect(snapshot.thermalPressure).toBeUndefined()
     expect(snapshot.onBattery).toBe(true)
@@ -396,5 +405,47 @@ describe('careful pass power probe launch', () => {
     expect(calls[0].args).toEqual(WIN_CHARGE_ARGS)
     expectCleanProbeEnv(calls[0].env)
     expect(calls).toHaveLength(1)
+  })
+})
+
+describe('careful pass battery charge from the program', () => {
+  const PROGRAM = { command: 'metis-win-helper.exe', args: ['battery'] }
+
+  beforeEach(() => {
+    winHelperMock.winHelperSpec.mockReset().mockReturnValue(PROGRAM)
+    winHelperMock.refuseWinHelper.mockReset()
+  })
+
+  afterEach(() => {
+    winHelperMock.winHelperSpec.mockReset()
+  })
+
+  const read = async (programAnswer: string) => {
+    const files: string[] = []
+    const reader = createPowerReader(
+      'win32',
+      { isOnBatteryPower: () => true },
+      () => 0,
+      async (file, _args, env) => {
+        files.push(file)
+        expect(env).toEqual(childEnv())
+        return file === PROGRAM.command ? programAnswer : '40\r\n'
+      }
+    )
+    return { snapshot: await reader(), files }
+  }
+
+  it('takes the charge from the program and does not start PowerShell', async () => {
+    const { snapshot, files } = await read('63\n')
+    expect(snapshot.batteryPercent).toBe(63)
+    expect(files).toEqual([PROGRAM.command])
+    expect(winHelperMock.refuseWinHelper).not.toHaveBeenCalled()
+  })
+
+  it.each(['', 'thread panicked', '150'])('asks PowerShell when the program answers %j', async (answer) => {
+    const { snapshot, files } = await read(answer)
+    expect(snapshot.batteryPercent).toBe(40)
+    expect(files).toEqual([PROGRAM.command, WINDOWS_POWERSHELL])
+    expect(winHelperMock.refuseWinHelper).toHaveBeenCalledWith('battery', expect.any(String))
   })
 })

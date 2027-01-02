@@ -10,7 +10,9 @@ import { withoutVerbatimPrefix } from '../../lifecycle/profile-path'
 import { mainLog } from '../../logger'
 import { TranscriptSaveReceiptStore, type ReceiptLocator } from '../../transcript-save-receipts'
 import { clearDraftTranscript, decodeSavedMeetingAsync, resolveMeetingsFolder } from '../../transcripts'
-import { bindLaunchResume } from './draft-recovery'
+import { bindLaunchResume, bindMeetingSaveCheck } from './draft-recovery'
+import { isOpenAccountName } from '../../memory-partition/item-owner'
+import { resolveMemoryAccess } from '../../memory-partition/memory-access'
 import { getMeetingSpeechReadLimitBytes } from './meeting-speech'
 import { savedRevisionNumber } from './transcript-checkpoint-binding'
 import { matchesSavedReceiptIdentity } from './saved-receipt-identity'
@@ -52,6 +54,9 @@ export function resumeMainJournaledSaves(journal: ReceiptJournalPort, settings: 
       idSha256: folderId(ioFolder),
       verifySavedIdentity: async (name, meetingStartedAt, revision): Promise<SavedReceiptIdentityCheck> => {
         try {
+          // A save of another account waits for that account: nothing of it is finished or indexed from here.
+          await resolveMemoryAccess()
+          if (!isOpenAccountName(name)) return 'unavailable'
           const fileClass = (await gateway.classify([name])).get(name)
           if (!fileClass) return 'unavailable'
           if (fileClass.status === 'missing') return 'missing'
@@ -94,10 +99,12 @@ export function createMainTranscriptSaveReceipts(): TranscriptSaveReceiptStore {
       mainLog.info('transcript receipts resumed', outcome)
     }
   })
-  return new TranscriptSaveReceiptStore(256, {
+  const store = new TranscriptSaveReceiptStore(256, {
     journal,
     locate,
     newId: randomUUID,
     onError: (error) => mainLog.warn('transcript receipt journal write failed', String(error))
   })
+  bindMeetingSaveCheck((startedAt) => store.meetingSaveSettled(startedAt))
+  return store
 }

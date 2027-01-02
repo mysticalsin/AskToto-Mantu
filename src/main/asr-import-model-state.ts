@@ -1,3 +1,8 @@
+import { totalmem } from 'node:os'
+import {
+  HIGH_MEMORY_WHISPER_IMPORT_MIN_FREE_MEMORY_BYTES,
+  hasHighMemoryWhisperImportHeadroom
+} from '@shared/asr-hardware-preference'
 import { asrModelDownloadState, isHighTierAsrModelReady } from './asr-model-download'
 import { asrModelBytes } from './asr-model-manifest'
 import { getPackageRuntimeContract } from './features/components/speech-pack/package-runtime-state'
@@ -14,6 +19,8 @@ export async function asrImportModelState() {
     ...asrModelDownloadState(),
     ready: available && (await isHighTierAsrModelReady()),
     bytes: asrModelBytes(),
-    available
+    available,
+    // The total only: free memory changes, and is checked again when an import starts.
+    enoughMemory: hasHighMemoryWhisperImportHeadroom(totalmem(), HIGH_MEMORY_WHISPER_IMPORT_MIN_FREE_MEMORY_BYTES)
   }
 }

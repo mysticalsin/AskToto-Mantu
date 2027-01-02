@@ -42,7 +42,7 @@ describe('backup copy (exact)', () => {
   it('has the exact copy for every other state', () => {
     expect(backupMessage(backup('verifying'))).toBe('On-device backup: checking the downloaded files.')
     expect(backupMessage(backup('ready'))).toBe(
-      "On-device speech: ready. Meetings are transcribed on this computer, offline too."
+      'On-device speech: ready. Meetings are transcribed on this computer, offline too.'
     )
     expect(backupMessage(backup('retrying', { nextAttemptAt: 5 }), at)).toBe(
       'On-device backup: download paused, retrying at T5.'
@@ -72,9 +72,9 @@ describe('backup copy (exact)', () => {
   })
 
   it('says how much space is free when a disk block reports it', () => {
-    expect(
-      backupMessage(backup('needs-space', { requiredBytes: 1.2 * 1024 ** 3, freeBytes: 0.4 * 1024 ** 3 }))
-    ).toBe('On-device backup: needs 1.2 GB of free space. 0.4 GB is free.')
+    expect(backupMessage(backup('needs-space', { requiredBytes: 1.2 * 1024 ** 3, freeBytes: 0.4 * 1024 ** 3 }))).toBe(
+      'On-device backup: needs 1.2 GB of free space. 0.4 GB is free.'
+    )
   })
 
   it('HARD RULE: no state but ready says on-device speech is ready or available', () => {
@@ -135,10 +135,10 @@ describe('backup controls', () => {
 describe('engine selector label', () => {
   it('says the backup is not ready yet on lean until it is ready, and is unchanged elsewhere', () => {
     for (const state of STATES.filter((s) => s !== 'ready'))
-      expect(parakeetOptionLabel(true, backup(state))).toBe('Parakeet Ultra · on-device backup (not ready yet)')
-    expect(parakeetOptionLabel(true, undefined)).toBe('Parakeet Ultra · on-device backup (not ready yet)')
-    expect(parakeetOptionLabel(true, backup('ready'))).toBe('Parakeet Ultra · European languages')
-    expect(parakeetOptionLabel(false, undefined)).toBe('Parakeet Ultra · European languages')
+      expect(parakeetOptionLabel(true, backup(state))).toBe('Parakeet v3 · on-device backup (not ready yet)')
+    expect(parakeetOptionLabel(true, undefined)).toBe('Parakeet v3 · on-device backup (not ready yet)')
+    expect(parakeetOptionLabel(true, backup('ready'))).toBe('Parakeet v3 · European languages')
+    expect(parakeetOptionLabel(false, undefined)).toBe('Parakeet v3 · European languages')
   })
 })
 

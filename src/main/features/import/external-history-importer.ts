@@ -22,6 +22,8 @@ export interface ImportedZoomMeeting {
   chatPath: string | null
   transcriptPath: string | null
   transcriptText: string
+  /** When each transcript line starts in the recording. */
+  cueMs?: number[]
   chatText: string
   source: 'zoom-local'
 }
@@ -33,6 +35,7 @@ export interface ImportedTranscriptItem {
   format: 'md' | 'txt' | 'vtt' | 'srt'
   filePath: string
   text: string
+  cueMs?: number[]
   createdAt: string
   source: 'transcript-folder'
 }
@@ -42,7 +45,8 @@ export interface ImportedDictationEntry {
   contentHash: string
   text: string
   rawText?: string
-  createdAt: string
+  /** When it was dictated; absent for a row whose time is missing or unreadable. */
+  createdAt?: string
   appName?: string
   language?: string
   durationMs?: number
@@ -52,21 +56,41 @@ export interface ImportedDictationEntry {
 export interface ImportBatchResult<T> {
   items: T[]
   skipped: number
+  /** Files or archive rows with no words in them: neither imported nor already imported. */
+  empty?: number
+  /** Recordings with audio and no transcript or chat: not imported, and tried again next time. */
+  untranscribed?: number
   scanned: number
   errors: string[]
 }
 
-export type DictationSqliteReader = (filePath: string) => Promise<readonly Record<string, unknown>[]>
+/** The dictation rows of a database, or null when it has no table of them. */
+export type DictationSqliteReader = (filePath: string) => Promise<readonly Record<string, unknown>[] | null>
+
+/** The names a row or a database column may carry each value under, the preferred one first. */
+export const DICTATION_FIELDS = {
+  text: ['formattedText', 'formatted_text', 'text', 'transcript', 'content', 'body', 'asrText', 'asr_text'],
+  rawText: ['asrText', 'asr_text', 'rawText', 'raw_text'],
+  createdAt: ['timestamp', 'createdAt', 'created_at', 'date', 'recorded_at'],
+  appName: ['appName', 'app_name', 'app', 'target_app', 'bundleId', 'bundle_id'],
+  language: ['language', 'lang'],
+  durationMs: ['durationMs', 'duration_ms'],
+  durationSec: ['duration', 'duration_seconds']
+} as const
 
 const TRANSCRIPT_EXTS = new Set(['.md', '.txt', '.vtt', '.srt'])
 const ZOOM_DATE_RE = /^(\d{4}-\d{2}-\d{2})[ T_](\d{2})\.(\d{2})\.(\d{2})(?:\s+(.+))?$/
-const TIMECODE_RE = /^\d{2}:\d{2}(?::\d{2})?[.,]\d{3}\s*-->\s*\d{2}:\d{2}(?::\d{2})?[.,]\d{3}/
+const TIMECODE_RE = /^(?:\d+:)?\d{1,2}:\d{2}[.,]\d{3}\s*-->\s*(?:\d+:)?\d{1,2}:\d{2}[.,]\d{3}/
 const VTT_VOICE_RE = /^<v(?:\.[^>\s]+)?\s+([^>]+)>(.*)$/i
-const VTT_META_RE = /^(?:WEBVTT|NOTE\b|Kind:|Language:)/
+const VTT_META_RE = /^(?:WEBVTT|Kind:|Language:)/
+const VTT_BLOCK_RE = /^(?:NOTE|STYLE|REGION)(?:\s|$)/
 
 const errMsg = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-const readTextSafe = (filePath: string | null): Promise<string> =>
-  filePath ? readFile(filePath, 'utf8').catch(() => '') : Promise.resolve('')
+const readText = (filePath: string | null): Promise<string> =>
+  filePath ? readFile(filePath, 'utf8') : Promise.resolve('')
+/** A title with fewer than three letters is not kept by History, so a file called only by its date gets a word. */
+const titled = (title: string, kind: string): string =>
+  (title.match(/\p{L}/gu) ?? []).length >= 3 ? title : `${kind} ${title}`.trim()
 
 function sha256(parts: readonly string[]): string {
   const hash = createHash('sha256')
@@ -74,11 +98,41 @@ function sha256(parts: readonly string[]): string {
   return hash.digest('hex')
 }
 
-function parseSubtitles(raw: string, isVtt: boolean): string {
+const cueStartMs = (timecode: string): number => {
+  const clock = timecode.split('-->')[0]!.trim().replace(',', '.')
+  return Math.round(1000 * clock.split(':').reduce((sum, part) => sum * 60 + Number(part), 0))
+}
+
+/** The spoken lines of a subtitle file, and for each one when its cue starts. */
+function parseSubtitles(raw: string, isVtt: boolean): { text: string; cueMs: number[] } {
   const out: string[] = []
-  for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
+  const cueMs: number[] = []
+  const lines = raw.replace(/\r\n/g, '\n').split('\n')
+  let at = 0
+  let blockStart = true
+  let skipping = false
+  const keep = (line: string): void => {
+    out.push(line)
+    cueMs.push(at)
+  }
+  for (const [index, line] of lines.entries()) {
     const trimmed = line.trim()
-    if (!trimmed || /^\d+$/.test(trimmed) || TIMECODE_RE.test(trimmed)) continue
+    if (!trimmed) {
+      blockStart = true
+      skipping = false
+      continue
+    }
+    const first = blockStart
+    blockStart = false
+    // A note or style block runs to the next blank line.
+    if (isVtt && first && VTT_BLOCK_RE.test(trimmed)) skipping = true
+    if (skipping) continue
+    if (TIMECODE_RE.test(trimmed)) {
+      at = cueStartMs(trimmed)
+      continue
+    }
+    // A cue's own name, a number or any text, sits between a blank line and its timecode.
+    if (/^\d+$/.test(trimmed) || (first && TIMECODE_RE.test(lines[index + 1]?.trim() ?? ''))) continue
     if (isVtt && VTT_META_RE.test(trimmed)) continue
     if (isVtt) {
       const voice = VTT_VOICE_RE.exec(trimmed)
@@ -87,18 +141,18 @@ function parseSubtitles(raw: string, isVtt: boolean): string {
           .replace(/<\/v>/gi, '')
           .replace(/<[^>]+>/g, '')
           .trim()
-        if (spoken) out.push(`${voice[1].trim()}: ${spoken}`)
+        if (spoken) keep(`${voice[1].trim()}: ${spoken}`)
         continue
       }
     }
     const clean = trimmed.replace(/<[^>]+>/g, '').trim()
-    if (clean) out.push(clean)
+    if (clean) keep(clean)
   }
-  return out.join('\n')
+  return { text: out.join('\n'), cueMs }
 }
 
-export const parseWebVtt = (raw: string): string => parseSubtitles(raw, true)
-export const parseSrt = (raw: string): string => parseSubtitles(raw, false)
+export const parseWebVtt = (raw: string): string => parseSubtitles(raw, true).text
+export const parseSrt = (raw: string): string => parseSubtitles(raw, false).text
 
 function stripLeadingFrontmatter(raw: string): string {
   const norm = raw.replace(/\r\n/g, '\n')
@@ -117,6 +171,8 @@ export async function scanZoomRecordings(
   const seen = new Set<string>(options.existingHashes ?? [])
   const maxDepth = options.maxDepth ?? 2
   let skipped = 0
+  let empty = 0
+  let untranscribed = 0
   let scanned = 0
 
   async function walk(dirPath: string, depth: number): Promise<void> {
@@ -149,26 +205,30 @@ export async function scanZoomRecordings(
     const resolvedAudio = audioPath ?? fallbackAudio
     if (resolvedAudio || chatPath || transcriptPath) {
       scanned += 1
-      const [rawVtt, rawChat, audioSize] = await Promise.all([
-        readTextSafe(transcriptPath),
-        readTextSafe(chatPath),
-        resolvedAudio
-          ? stat(resolvedAudio)
-              .then((s) => String(s.size))
-              .catch(() => '0')
-          : Promise.resolve('0')
-      ])
-      const transcriptText = rawVtt ? parseWebVtt(rawVtt) : ''
+      // A part that gives no answer is not a missing one: the whole folder waits for the next import.
+      const read = await Promise.all([
+        readText(transcriptPath),
+        readText(chatPath),
+        resolvedAudio ? stat(resolvedAudio).then((s) => String(s.size)) : Promise.resolve('0')
+      ]).catch((error: unknown) => {
+        errors.push(`Could not read ${dirPath}: ${errMsg(error)}`)
+        return null
+      })
+      if (!read) return
+      const [rawVtt, rawChat, audioSize] = read
+      const { text: transcriptText, cueMs } = parseSubtitles(rawVtt, true)
       const chatText = rawChat.trim()
       const folderName = basename(dirPath)
       const match = ZOOM_DATE_RE.exec(folderName.trim())
       const recordedAt = match ? `${match[1]}T${match[2]}:${match[3]}:${match[4]}Z` : null
-      const title = match
-        ? (match[5] ?? '').trim() || `Zoom Recording ${match[1]}`
-        : folderName.trim() || 'Zoom Recording'
-      const contentHash = sha256(['zoom-local', folderName, audioSize, transcriptText, chatText])
+      const title = titled(match ? (match[5] ?? '').trim() || match[1]! : folderName.trim(), 'Zoom Recording')
+      const contentHash = sha256(['zoom-meeting', folderName, audioSize, transcriptText, chatText])
       if (seen.has(contentHash)) skipped += 1
-      else {
+      else if (!transcriptText && !chatText) {
+        // No words to save. The hash is not kept, so a transcript added later is imported.
+        if (resolvedAudio) untranscribed += 1
+        else empty += 1
+      } else {
         seen.add(contentHash)
         items.push({
           id: `zoom-${contentHash.slice(0, 16)}`,
@@ -180,6 +240,7 @@ export async function scanZoomRecordings(
           chatPath,
           transcriptPath,
           transcriptText,
+          cueMs,
           chatText,
           source: 'zoom-local'
         })
@@ -192,7 +253,7 @@ export async function scanZoomRecordings(
   }
 
   await walk(rootDir, 0)
-  return { items, skipped, scanned, errors }
+  return { items, skipped, empty, untranscribed, scanned, errors }
 }
 
 function extractTitleFromText(text: string, fallbackStem: string): string {
@@ -200,10 +261,10 @@ function extractTitleFromText(text: string, fallbackStem: string): string {
     const trimmed = line.trim()
     if (!trimmed) continue
     const heading = /^#{1,3}\s+(.+)$/.exec(trimmed)
-    if (heading?.[1]) return heading[1].trim()
+    if (heading?.[1]) return titled(heading[1].trim(), 'Imported Transcript')
     break
   }
-  return fallbackStem.replace(/[_-]+/g, ' ').trim() || 'Imported Transcript'
+  return titled(fallbackStem.replace(/[_-]+/g, ' ').trim(), 'Imported Transcript')
 }
 
 /** Imports .md, .txt, .vtt, and .srt files read-only into normalized transcript items. */
@@ -216,6 +277,7 @@ export async function importTranscriptFolder(
   const seen = new Set<string>(options.existingHashes ?? [])
   const recursive = options.recursive ?? true
   let skipped = 0
+  let empty = 0
   let scanned = 0
 
   async function walk(currentDir: string): Promise<void> {
@@ -237,13 +299,13 @@ export async function importTranscriptFolder(
       try {
         const [raw, info] = await Promise.all([readFile(fullPath, 'utf8'), stat(fullPath)])
         const format = ext.slice(1) as ImportedTranscriptItem['format']
-        const text =
-          format === 'vtt' ? parseWebVtt(raw) : format === 'srt' ? parseSrt(raw) : stripLeadingFrontmatter(raw)
+        const subtitles = format === 'vtt' || format === 'srt' ? parseSubtitles(raw, format === 'vtt') : null
+        const text = subtitles?.text ?? stripLeadingFrontmatter(raw)
         if (!text.trim()) {
-          skipped += 1
+          empty += 1
           continue
         }
-        const contentHash = sha256(['transcript-folder', format, text])
+        const contentHash = sha256(['transcript-meeting', format, text])
         if (seen.has(contentHash)) {
           skipped += 1
           continue
@@ -256,6 +318,7 @@ export async function importTranscriptFolder(
           format,
           filePath: fullPath,
           text,
+          ...(subtitles ? { cueMs: subtitles.cueMs } : {}),
           createdAt: new Date(info.mtimeMs).toISOString(),
           source: 'transcript-folder'
         })
@@ -266,7 +329,7 @@ export async function importTranscriptFolder(
   }
 
   await walk(dirPath)
-  return { items, skipped, scanned, errors }
+  return { items, skipped, empty, scanned, errors }
 }
 
 function pickString(row: Record<string, unknown>, keys: readonly string[]): string | undefined {
@@ -277,7 +340,7 @@ function pickString(row: Record<string, unknown>, keys: readonly string[]): stri
   return undefined
 }
 
-function parseTimestampIso(value: unknown): string {
+function parseTimestampIso(value: unknown): string | undefined {
   const num =
     typeof value === 'number'
       ? value
@@ -292,13 +355,26 @@ function parseTimestampIso(value: unknown): string {
     const parsed = Date.parse(value.trim())
     if (!Number.isNaN(parsed)) return new Date(parsed).toISOString()
   }
-  return new Date(0).toISOString()
+  return undefined
 }
 
+// No dictation program is older than this: a smaller number (0 for "no time", 20261105 read as seconds) is no time.
+const EARLIEST_DICTATION_MS = Date.UTC(2000, 0, 1)
+
+/** The time to show for a row. A date with no time of day is that day where the person is, not midnight in UTC. */
+function dictatedAt(value: unknown, iso: string | undefined): string | undefined {
+  if (!iso || Date.parse(iso) < EARLIEST_DICTATION_MS) return undefined
+  const day = typeof value === 'string' ? value.trim() : ''
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00`).toISOString() : iso
+}
+
+const firstValue = (row: Record<string, unknown>, keys: readonly string[]): unknown =>
+  keys.map((key) => row[key]).find((value) => value !== undefined && value !== null)
+
 function parseDurationMs(row: Record<string, unknown>): number | undefined {
-  const msVal = Number(row.durationMs ?? row.duration_ms)
+  const msVal = Number(firstValue(row, DICTATION_FIELDS.durationMs))
   if (Number.isFinite(msVal) && msVal >= 0) return Math.round(msVal)
-  const secVal = Number(row.duration ?? row.duration_seconds)
+  const secVal = Number(firstValue(row, DICTATION_FIELDS.durationSec))
   return Number.isFinite(secVal) && secVal >= 0 ? Math.round(secVal * 1000) : undefined
 }
 
@@ -310,28 +386,23 @@ export function parseDictationSqliteArchive(
   const items: ImportedDictationEntry[] = []
   const seen = new Set<string>(options.existingHashes ?? [])
   let skipped = 0
+  let empty = 0
 
   for (const row of rows) {
-    const text = pickString(row, [
-      'formattedText',
-      'formatted_text',
-      'text',
-      'transcript',
-      'content',
-      'body',
-      'asrText',
-      'asr_text'
-    ])
+    const text = pickString(row, DICTATION_FIELDS.text)
     if (!text) {
-      skipped += 1
+      empty += 1
       continue
     }
-    const rawText = pickString(row, ['asrText', 'asr_text', 'rawText', 'raw_text'])
-    const createdAt = parseTimestampIso(row.timestamp ?? row.createdAt ?? row.created_at ?? row.date ?? row.recorded_at)
-    const appName = pickString(row, ['appName', 'app_name', 'app', 'target_app', 'bundleId', 'bundle_id'])
-    const language = pickString(row, ['language', 'lang'])
+    const rawText = pickString(row, DICTATION_FIELDS.rawText)
+    const time = firstValue(row, DICTATION_FIELDS.createdAt)
+    const readIso = parseTimestampIso(time)
+    const createdAt = dictatedAt(time, readIso)
+    const appName = pickString(row, DICTATION_FIELDS.appName)
+    const language = pickString(row, DICTATION_FIELDS.language)
     const durationMs = parseDurationMs(row)
-    const contentHash = sha256(['external-dictation-archive', createdAt, text])
+    // Hashed on the time as it was always read, the epoch for none, so a row imported before is still known.
+    const contentHash = sha256(['external-dictation-archive', readIso ?? new Date(0).toISOString(), text])
     if (seen.has(contentHash)) {
       skipped += 1
       continue
@@ -342,14 +413,14 @@ export function parseDictationSqliteArchive(
       contentHash,
       text,
       ...(rawText && rawText !== text ? { rawText } : {}),
-      createdAt,
+      ...(createdAt ? { createdAt } : {}),
       ...(appName ? { appName } : {}),
       ...(language ? { language } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
       source: 'external-dictation-archive'
     })
   }
-  return { items, skipped, scanned: rows.length, errors: [] }
+  return { items, skipped, empty, scanned: rows.length, errors: [] }
 }
 
 function parseCsvRows(raw: string): Record<string, unknown>[] {
@@ -400,7 +471,16 @@ export async function importDictationArchive(
           scanned: 0,
           errors: ['No SQLite reader is configured for external dictation database (flow.sqlite) imports.']
         }
-      return parseDictationSqliteArchive(await sqliteReader(filePath), options)
+      const refused = (why: string): ImportBatchResult<ImportedDictationEntry> => ({
+        items: [],
+        skipped: 0,
+        scanned: 0,
+        errors: [`${basename(filePath)} ${why}`]
+      })
+      const rows = await sqliteReader(filePath).catch(() => undefined)
+      if (rows === undefined) return refused('could not be read. It may be damaged, locked or not a database.')
+      if (rows === null) return refused('holds no table of dictations.')
+      return parseDictationSqliteArchive(rows, options)
     }
     const raw = await readFile(filePath, 'utf8')
     if (ext === '.json') {
@@ -427,6 +507,8 @@ export async function importDictationArchive(
       errors: [`Unsupported external dictation archive format: ${ext || 'unknown'}`]
     }
   } catch (error) {
-    return { items: [], skipped: 0, scanned: 0, errors: [`Could not import ${filePath}: ${errMsg(error)}`] }
+    // The card shows this as it stands: the file's name, and none of the parser's words or folders.
+    const why = error instanceof SyntaxError ? ' It is not a complete JSON file.' : ''
+    return { items: [], skipped: 0, scanned: 0, errors: [`${basename(filePath)} could not be read.${why}`] }
   }
 }

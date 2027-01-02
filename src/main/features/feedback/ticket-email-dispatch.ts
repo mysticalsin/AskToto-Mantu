@@ -351,7 +351,9 @@ export async function dispatchFeedbackTicketAndEmail(
   report: FeedbackReport,
   rawReportJson: string,
   deps: TicketEmailDispatchDeps,
-  zipBytes?: Buffer | null
+  zipBytes?: Buffer | null,
+  /** False when the service has the report: the bundle is kept, and no mail is opened. */
+  openDraft = true
 ): Promise<TicketEmailDispatchResult> {
   const ticketId = ticketIdFromReportId(report.reportId)
   const recipients = resolveRecipients(deps.recipients)
@@ -433,10 +435,11 @@ export async function dispatchFeedbackTicketAndEmail(
   const copyText = buildFeedbackCopyText(ticket, report, zipOnDisk ? zip?.name : undefined)
 
   let delivery: 'outlook-desktop-eml' | 'outlook-web' = 'outlook-web'
-  const openedEml = deps.openEmlDraft ? await Promise.resolve(deps.openEmlDraft(emlPath)).catch(() => false) : false
+  const openedEml =
+    openDraft && deps.openEmlDraft ? await Promise.resolve(deps.openEmlDraft(emlPath)).catch(() => false) : false
   if (openedEml) {
     delivery = 'outlook-desktop-eml'
-  } else {
+  } else if (openDraft) {
     await Promise.resolve(deps.openExternal(outlookWebUrl)).catch(() => undefined)
     try {
       deps.revealLogFile?.(zipOnDisk ?? diagnosticsLogPath)

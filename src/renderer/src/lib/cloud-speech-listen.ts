@@ -13,6 +13,13 @@ import type { FallbackEligibleCode } from '@shared/speech-route-fallback'
 import type { CloudSpeechController, CloudSpeechControllerBridge } from './cloud-speech-controller'
 import { createCloudSpeechController } from './cloud-speech-controller'
 
+/** Starts a meeting. Kept in a ref too: a yes can come after the drain settled, and only the newest start then rescues it. */
+export type StartMeeting = (
+  rescueExisting?: boolean,
+  consent?: CloudSpeechConsentAcknowledgement,
+  afterStart?: () => void
+) => void
+
 export interface CloudSpeechConsentAcknowledgement {
   engine: CloudSpeechEngine
   requestedTracks: Track[]

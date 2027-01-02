@@ -1,7 +1,7 @@
 import type { RecallStatus } from '@shared/contracts/memory-partition'
 import type { Settings } from '@shared/ipc'
 import { resolveMemoryAccess } from '../memory-partition/memory-access'
-import { indexUnavailable, readIndex } from './store'
+import { indexUnavailableAsync, readIndexAsync } from './store'
 
 /**
  * What a read of the verified owner's knowledge store found (Métis 2.12 G19), as one typed answer.
@@ -14,7 +14,7 @@ import { indexUnavailable, readIndex } from './store'
 export async function brainRecallStatus(s: Settings): Promise<RecallStatus> {
   const access = await resolveMemoryAccess()
   if (access.status !== 'ok') return access.status
-  const cause = indexUnavailable(s)
+  const cause = await indexUnavailableAsync(s)
   if (cause) return cause === 'undecryptable' ? 'locked' : 'unavailable'
-  return Object.keys(readIndex(s).ingested).length === 0 ? 'partition-empty' : 'ok'
+  return Object.keys((await readIndexAsync(s)).ingested).length === 0 ? 'partition-empty' : 'ok'
 }

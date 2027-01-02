@@ -15,5 +15,13 @@ export const REPLACE_EDITED_NOTES_CONFIRMATION: ConfirmActionInput = {
   destructive: true
 }
 
+/** A rename to a name another voice already has makes one voice of the two, with no way back. */
+export const mergeSpeakersConfirmation = (from: string, to: string): ConfirmActionInput => ({
+  title: `Merge ${from} into ${to}?`,
+  message: `Every line shown as ${from} will be shown as ${to}. This can't be undone.`,
+  confirmLabel: 'Merge Speakers',
+  destructive: true
+})
+
 /** The one copy a failed or rejected push shows; every push card can retry from it. */
 export const PUSH_FAILED_COPY = 'Push failed. Try again.'

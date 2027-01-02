@@ -1,9 +1,14 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC } from '@shared/ipc'
-import { MeetingPhaseTransitionRequestSchema, type MeetingPhaseSnapshot } from '@shared/meeting-phase'
+import {
+  isMeetingActivePhase,
+  MeetingPhaseTransitionRequestSchema,
+  type MeetingPhaseSnapshot
+} from '@shared/meeting-phase'
 import type { InputSessionAuthority } from '../input-session-authority'
 import { createListeningStateHandler } from '../listening-state-ipc'
 import { applyMeetingPhaseAction } from '../lifecycle/meeting-phase-wiring'
+import { holdParakeetWhile } from '../parakeet-hold'
 
 export interface MeetingPhaseIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -51,6 +56,7 @@ export function registerMeetingPhaseIpc(deps: MeetingPhaseIpcDependencies): void
     warmListenPath,
     noteListeningStopped
   } = deps
+  holdParakeetWhile(() => isMeetingActivePhase(authority.meetingPhase))
   ipcMain.handle(IPC.listeningState, async (event, raw: unknown) => {
     const accepted = await createListeningStateHandler({
       assertMainWindow,

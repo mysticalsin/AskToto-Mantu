@@ -61,6 +61,8 @@ export function MeetingRecordPrompt({
         <button
           type="button"
           data-meeting-record-accept=""
+          // Listening may start only from a marked click (preload).
+          data-metis-meeting-start=""
           onClick={onRecord}
           className="cl-focus inline-flex items-center gap-1.5 rounded-full bg-[var(--color-accent)] px-3 py-1.5 text-[12px] font-semibold text-[color:var(--color-ink)] transition-opacity hover:opacity-90"
         >

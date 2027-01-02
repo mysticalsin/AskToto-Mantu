@@ -7,10 +7,12 @@
  * `cacheRead: savedTokens`, `cacheStatus: 'hit'`).
  */
 import {
+  canonicalizeGeneralPrompt,
   estimateTokensForText,
   evaluateGeneralCacheEligibility,
   isCacheableGeneralAnswer,
-  type GeneralCacheKey
+  type GeneralCacheKey,
+  type CachedGeneralAnswer
 } from '@shared/general-answer-cache'
 import { DEFAULT_SETTINGS, IPC, type AskStart, type Settings } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
@@ -20,13 +22,7 @@ export interface AnswerCacheAskDeps {
   cache: GeneralAnswerCachePort
   audit(event: 'ask.cache.hit' | 'ask.cache.store', detail: Record<string, unknown>): void
   firstVisible(id: string): void
-  recordOperatorHit(detail: {
-    id: string
-    ttftMs: number
-    totalMs: number
-    savedTokens: number
-    prompt: string
-  }): void
+  recordOperatorHit(detail: { id: string; ttftMs: number; totalMs: number; savedTokens: number; prompt: string }): void
   now?(): number
 }
 
@@ -35,6 +31,19 @@ export interface AnswerCacheContextFlags {
   hasBrainContext: boolean
   hasResearchContext: boolean
   hasScreenContext: boolean
+}
+
+/**
+ * Turns that can change what this question means. A conversation that holds only this same question changes nothing,
+ * so a repeat is served instead of paid for again (follow-up memory is on by default).
+ */
+function priorTurns(req: AskStart): number {
+  const history = req.history ?? []
+  const asked = canonicalizeGeneralPrompt(req.prompt)
+  const questions = history.filter((t) => t.role === 'user')
+  // With no question left in the history, what the answer in it was about is unknown.
+  const onlyRepeats = questions.length > 0 && questions.every((t) => canonicalizeGeneralPrompt(t.content) === asked)
+  return onlyRepeats ? 0 : history.length
 }
 
 /** Build a reusable eligibility decision for BOTH lookup (before LLM) and store (after LLM). */
@@ -51,9 +60,11 @@ export function resolveGeneralCacheCandidate(
     | 'askFollowUpMemory'
     | 'outputLanguage'
     | 'askCaveman'
+    | 'profile'
+    | 'codingLevel'
   >,
   flags: AnswerCacheContextFlags,
-  opts: { ignoreBypass?: boolean } = {}
+  opts: { ignoreBypass?: boolean; fromMeetings?: boolean } = {}
 ): GeneralCacheKey | null {
   const modePrompt = (s.modePrompts?.[s.mode] ?? '').trim()
   const generalDocs = s.contextDocs?.general ?? []
@@ -67,7 +78,7 @@ export function resolveGeneralCacheCandidate(
     agentOverride: req.agentOverride,
     providerOverride: req.providerOverride,
     listeningActive: flags.listeningActive,
-    historyLength: req.history?.length ?? 0,
+    historyLength: priorTurns(req),
     hasAttachments: (req.attachmentIds?.length ?? 0) > 0,
     hasImage: Boolean(req.image || req.visionImage),
     hasVisionEvidence: Boolean(req.visionEvidence),
@@ -79,14 +90,15 @@ export function resolveGeneralCacheCandidate(
     hasResearchContext: flags.hasResearchContext || Boolean(req.researchContext),
     conversationMode: s.mode,
     hasCustomSystemPrompt:
-      Boolean(s.systemPrompt?.trim()) &&
-      s.systemPrompt.trim() !== DEFAULT_SETTINGS.systemPrompt.trim(),
+      Boolean(s.systemPrompt?.trim()) && s.systemPrompt.trim() !== DEFAULT_SETTINGS.systemPrompt.trim(),
     hasCustomModePrompt: modePrompt.length > 0,
     hasGeneralContextDocs: generalDocs.length > 0,
     provider: s.provider,
     askFollowUpMemory: s.askFollowUpMemory,
     outputLanguage: s.outputLanguage,
-    askCaveman: s.askCaveman
+    askCaveman: s.askCaveman,
+    persona: JSON.stringify([s.profile, s.codingLevel]),
+    fromMeetings: opts.fromMeetings
   })
   return verdict.eligible ? verdict.key : null
 }
@@ -100,14 +112,15 @@ export async function tryAnswerFromGeneralCache(
   turn: { send(channel: string, payload: unknown): boolean },
   settings: { provider: ProviderId },
   key: GeneralCacheKey | null,
-  deps: AnswerCacheAskDeps
+  deps: AnswerCacheAskDeps,
+  accept?: (entry: CachedGeneralAnswer) => Promise<boolean>
 ): Promise<boolean> {
   if (!key) return false
   const now = deps.now ?? Date.now
   const startedAt = now()
   let hit
   try {
-    hit = await deps.cache.lookup(key)
+    hit = await deps.cache.lookup(key, undefined, accept)
   } catch {
     return false
   }
@@ -120,6 +133,7 @@ export async function tryAnswerFromGeneralCache(
     provider: settings.provider,
     tier: 'base',
     cached: true,
+    cachedAt: hit.entry.createdAt,
     savedTokens
   })
   deps.firstVisible(req.id)
@@ -153,7 +167,7 @@ export async function recordGeneralAnswerToCache(
   prompt: string,
   answer: string,
   usage: { inputTokens?: number; outputTokens?: number },
-  deps: Pick<AnswerCacheAskDeps, 'cache' | 'audit'>
+  deps: Pick<AnswerCacheAskDeps, 'cache' | 'audit'> & { answeredBy?: CachedGeneralAnswer['answeredBy'] }
 ): Promise<boolean> {
   if (!key) return false
   if (!isCacheableGeneralAnswer(answer)) return false
@@ -166,7 +180,7 @@ export async function recordGeneralAnswerToCache(
       ? usage.outputTokens
       : estimateTokensForText(answer)
   try {
-    const stored = await deps.cache.put(key, answer.trim(), { inputTokens, outputTokens })
+    const stored = await deps.cache.put(key, answer.trim(), { inputTokens, outputTokens, answeredBy: deps.answeredBy })
     if (stored) {
       deps.audit('ask.cache.store', { inputTokens, outputTokens })
     }

@@ -74,6 +74,8 @@ export interface Claim {
   source: {
     file: string
     quote_or_paraphrase: string
+    /** False when the text is a paraphrase: it must not be shown in quote marks. */
+    quoted?: boolean
     grounding: Grounding
   }
   confidence: number
@@ -87,11 +89,10 @@ export interface CoachingInsight {
   deals: string[]
   what_happened: string
   why_it_matters: string
-  coaching_move: string
   category: Category
   confidence: number
   grounding: Grounding
-  sources: Array<{ file: string; quote_or_paraphrase: string }>
+  sources: Array<{ file: string; quote_or_paraphrase: string; quoted?: boolean }>
 }
 
 // Matches the real extraction pipeline's vocabulary exactly (good/mixed/concerning) — the same
@@ -145,6 +146,10 @@ export interface Deal {
   // band (previously '?? mixed') fabricates a qualitative sales signal and inflates the mixed count in
   // every chart/summary. Views render null as an explicit "ungraded" state.
   win_likelihood_band: WinLikelihoodBand | null
+  /** A band nobody reviewed yet: a suggestion, never a fact. */
+  /** What the suggestion rests on, shown beside Accept. */
+  win_likelihood_band_pending_evidence?: string
+  win_likelihood_band_pending?: WinLikelihoodBand | null
   // MI-4 render-gate invariant (src/shared/brain.ts's RENDERABLE_PROVENANCE_STATES): a bare LLM
   // extraction must NEVER render as a real figure, no matter how confident. `amount`/`close_date` are
   // populated ONLY once a human has verified/pinned/edited the value (field_state.amount/close_date would
@@ -153,6 +158,12 @@ export interface Deal {
   // At most one of the pair (amount, amount_pending) is non-null at a time — same for close_date.
   amount: DealAmount | null
   amount_pending: DealAmount | null
+  /** The meeting each value above or below was taken from ('' or absent when a person typed it). */
+  amount_meeting?: string
+  stage_meeting?: string
+  band_meeting?: string
+  close_date_meeting?: string
+  close_date_quote?: string
   close_date: string | null
   close_date_pending: { value: string; quote: string } | null
   stage: string
@@ -164,6 +175,7 @@ export interface Deal {
   }
   claims: Claim[]
   call_grades: Array<{
+    file?: string
     date: string
     label: string
     // 'not-applicable' is a real, expected value — internal-only calls (prep, dry-runs, debriefs) are
@@ -172,10 +184,9 @@ export interface Deal {
     // real extraction pipeline actually produces.
     grade: 'good' | 'mixed' | 'concerning' | 'not-applicable'
     note: string
-    // true when the meeting's extraction named an account. ABSENT, not false, when it did not: the
-    // bundled model often returns a null account name (MQA-112) and the whole sidecar is nulled, so a
-    // missing account is missing attribution — never evidence the call was internal. Same contract as
-    // GraphNode.is_client_facing below, which callers already gate with `!== undefined`.
+    // true when the extraction named an account and somebody from outside was invited. ABSENT, not false,
+    // otherwise: an unnamed account or a missing invite is never evidence that the call was internal. Same
+    // contract as GraphNode.is_client_facing below, which callers already gate with `!== undefined`.
     is_client_facing?: boolean
   }>
   commitments: Commitment[]
@@ -279,6 +290,8 @@ export interface Reason {
 export interface Account {
   slug: string
   name: string
+  /** Older or other spellings of the same company. */
+  aliases?: string[]
   sector: string
   strategic: boolean
   win_reasons: Reason[]
@@ -320,6 +333,21 @@ export interface MeetingFeedRow {
   account: string | null
   sentiment: WinLikelihoodBand
   topics: string[]
+}
+
+/** A meeting no model has read: only what is certain about it. */
+export interface UnreadMeeting {
+  file: string
+  title: string
+  date: string
+  attendees: string[]
+  state: 'waiting' | 'failed'
+}
+
+/** Two account records whose names differ only by legal form. */
+export interface CompanySuggestion {
+  a: { id: string; name: string }
+  b: { id: string; name: string }
 }
 
 /** A transcript that failed extraction — surfaced honestly instead of silently vanishing from counts. */
@@ -364,6 +392,12 @@ export interface DashboardData {
   // Brain-wide health, surfaced honestly instead of dropped on the floor.
   warnings: string[]
   ingest_errors: IngestError[]
+  /** Absent only in older fixtures. */
+  unread_meetings?: UnreadMeeting[]
+  /** Every unread meeting; the list above stops at the newest ones. */
+  unread_total?: Record<UnreadMeeting['state'], number>
+  ai_ready?: boolean
+  company_suggestions?: CompanySuggestion[]
   status: StatusCounts
   /** True when the decisions sidecar could not be read on this device, so no deal carries a decision
    *  (different from "none recorded"). Absent in a standalone data.json. */

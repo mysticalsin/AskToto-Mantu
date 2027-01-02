@@ -1,9 +1,21 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' } }))
 vi.mock('../../logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn() }, auditLog: vi.fn() }))
 
-import { createDescendantTracker, descendantsOf, parseLinks } from './descendant-tracker'
+// On GitHub's Windows machine the program is really there: these tests say themselves whether there is one.
+const winHelperMock = vi.hoisted(() => ({ winHelperSpec: vi.fn(), refuseWinHelper: vi.fn() }))
+vi.mock('./win-helper', () => winHelperMock)
+const execMock = vi.hoisted(() => vi.fn())
+vi.mock('./registry', () => ({ execFileAsync: execMock, getProcessIdentity: vi.fn() }))
+
+import {
+  createDescendantTracker,
+  descendantsOf,
+  listProductionLinks,
+  parseLinks,
+  WINDOWS_LINKS_SCRIPT
+} from './descendant-tracker'
 import type { ProcessIdentity } from './registry'
 
 const ident = (pid: number, ppid = 1, osStartTime = '2026-01-01T00:00:00.000Z'): ProcessIdentity => ({
@@ -135,5 +147,54 @@ describe('createDescendantTracker', () => {
     release()
     await polled
     expect(observed).toEqual([])
+  })
+})
+
+describe('listProductionLinks on Windows', () => {
+  const PROGRAM = { command: 'metis-win-helper.exe', args: ['process-links'] }
+  const realPlatform = process.platform
+  const setPlatform = (value: string): void =>
+    void Object.defineProperty(process, 'platform', { value, configurable: true })
+  const answer = (program: () => Promise<{ stdout: string }>): void =>
+    void execMock.mockImplementation((command: string) =>
+      command === PROGRAM.command ? program() : Promise.resolve({ stdout: '7 1\n' })
+    )
+
+  beforeEach(() => {
+    setPlatform('win32')
+    execMock.mockReset()
+    winHelperMock.winHelperSpec.mockReset().mockReturnValue(PROGRAM)
+    winHelperMock.refuseWinHelper.mockReset()
+  })
+
+  afterEach(() => {
+    setPlatform(realPlatform)
+  })
+
+  it('takes the listing of the program', async () => {
+    answer(async () => ({ stdout: '2 1\n3 2\n' }))
+    expect(await listProductionLinks()).toEqual([
+      { pid: 2, ppid: 1 },
+      { pid: 3, ppid: 2 }
+    ])
+    expect(execMock).toHaveBeenCalledTimes(1)
+    expect(winHelperMock.refuseWinHelper).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['fails', () => Promise.reject(Object.assign(new Error('boom'), { code: 3 }))],
+    ['answers no process', () => Promise.resolve({ stdout: '' })]
+  ])('refuses a program that %s and asks PowerShell', async (_label, program) => {
+    answer(program)
+    expect(await listProductionLinks()).toEqual([{ pid: 7, ppid: 1 }])
+    expect(winHelperMock.refuseWinHelper).toHaveBeenCalledWith('process-links', expect.any(String))
+    expect(execMock.mock.calls[1][1]).toContain(WINDOWS_LINKS_SCRIPT)
+  })
+
+  it('asks PowerShell alone when there is no program', async () => {
+    winHelperMock.winHelperSpec.mockReturnValue(null)
+    answer(async () => ({ stdout: '' }))
+    expect(await listProductionLinks()).toEqual([{ pid: 7, ppid: 1 }])
+    expect(execMock).toHaveBeenCalledTimes(1)
   })
 })

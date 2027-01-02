@@ -68,7 +68,7 @@ const SUBTYPE_LABEL: Record<string, string> = {
 export const CALL_SOURCE_LABEL: Record<CatalogSource, string> = {
   user: 'set by you',
   mode: 'from the mode',
-  calendar: 'from the calendar',
+  calendar: 'from the title or invite',
   model: 'model guess'
 }
 
@@ -83,7 +83,7 @@ export function callTypeName(ct: Pick<CallTypeView, 'category' | 'subtype'>): st
   return ct.subtype ? `${base} · ${subtypeLabel(ct.subtype)}` : base
 }
 
-/** "Sales · Negotiation (from the calendar)". An unclassified meeting reads "Needs a call type". */
+/** "Sales · Negotiation (from the title or invite)". An unclassified meeting reads "Needs a call type". */
 export function callTypeText(ct: CallTypeView): string {
   if (ct.needsClassification || ct.category === 'unknown') return 'Needs a call type'
   return `${callTypeName(ct)} (${CALL_SOURCE_LABEL[ct.source]})`

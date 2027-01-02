@@ -30,6 +30,7 @@ vi.mock('../logger', () => ({ mainLog: { warn: vi.fn(), info: vi.fn(), error: vi
 
 import { RETENTION_SWEEP_FIRST_RUN_MS } from '../infra/scheduler/retention-sweep-schedule'
 import { startBrainGovernance, stopBrainGovernance } from './brain-governance'
+import { configureMeetingQuiet, QUIET_FLOOR_MS, resetMeetingQuietForTests } from '../infra/scheduler/meeting-quiet'
 
 const s = { id: 'settings' } as unknown as Settings
 const port = {} as never
@@ -41,6 +42,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   stopBrainGovernance()
+  resetMeetingQuietForTests()
   vi.useRealTimers()
 })
 
@@ -55,6 +57,15 @@ describe('brain governance runtime', () => {
     expect(m.sweep).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(RETENTION_SWEEP_FIRST_RUN_MS)
     expect(m.sweep).toHaveBeenCalledWith(s, port)
+  })
+
+  it('the sweep waits for a meeting on a weak PC, and at most one hour', async () => {
+    configureMeetingQuiet({ listening: () => true, strong: false })
+    start()
+    await vi.advanceTimersByTimeAsync(RETENTION_SWEEP_FIRST_RUN_MS)
+    expect(m.sweep).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(QUIET_FLOOR_MS + 10_000)
+    expect(m.sweep).toHaveBeenCalledTimes(1)
   })
 
   it('the provider is live and fail-closed: an unverified managed seat gets the safest body, an unmanaged one gets nothing', () => {

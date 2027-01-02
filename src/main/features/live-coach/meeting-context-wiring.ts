@@ -1,9 +1,13 @@
+import { loadMembers } from '../../brain/account-members'
+import { shownClaim } from '../../brain/shown-claim'
 import type { AccountEntity, DealEntity, PersonEntity } from '@shared/brain'
+import { localDay } from '@shared/brain-decision-labels'
 import { coachMeetingFileOk, type CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import { authSessionGeneration, authStatus } from '../../auth'
-import { queryAgendaMemory } from '../../brain/agenda-memory'
+import { queryAgendaMemory, seeAgendaMemory } from '../../brain/agenda-memory'
 import { deriveOwnDomains } from '../../brain/own-domains'
-import { readAliasMap } from '../../brain/corrections'
+import { loadAliasMap } from '../../brain/alias-map-load'
+import type { AliasMap } from '../../brain/corrections'
 import { readConfidentialMeetingsMemo } from '../../brain/confidential-memo'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson, writeAccount } from '../../brain/store'
 import { calendarUpcomingForCoach, type CalendarEventWithSensitivity } from '../../calendar'
@@ -18,6 +22,7 @@ import {
   type CoachContextNews,
   type CoachContextQuery
 } from './meeting-context'
+import { endedInvites, INVITE_SEARCH, isOwnPerson } from './past-invites'
 
 const MAX_ACCOUNTS = 200
 const MAX_PEOPLE = 8
@@ -46,14 +51,10 @@ const readableSettings = (): Settings | null => {
   return published?.readable === true ? published.settings : null
 }
 
-const aliasMap = (settings: Settings): Map<string, string> => {
+const accountAliases = (names: AliasMap): Map<string, string> => {
   const out = new Map<string, string>()
-  try {
-    for (const [key, entry] of readAliasMap(settings)) {
-      if (entry.kind === 'account' && entry.id) out.set(key, entry.id)
-    }
-  } catch {
-    return out
+  for (const [key, entry] of names) {
+    if (entry.kind === 'account' && entry.id) out.set(key, entry.id)
   }
   return out
 }
@@ -87,14 +88,12 @@ async function pickMeeting(
   }
 }
 
-async function peopleOf(settings: Settings, account: AccountEntity): Promise<PersonEntity[]> {
-  const loaded = await Promise.all(account.people.slice(0, MAX_PEOPLE).map((slug) => loadPerson(settings, slug)))
-  return loaded.filter((person): person is PersonEntity => person !== null)
+function peopleOf(settings: Settings, account: AccountEntity, names: AliasMap): Promise<PersonEntity[]> {
+  return loadMembers(account.people.slice(0, MAX_PEOPLE), 'person', names, (slug) => loadPerson(settings, slug))
 }
 
-async function dealsOf(settings: Settings, account: AccountEntity): Promise<DealEntity[]> {
-  const loaded = await Promise.all(account.deals.slice(0, MAX_DEALS).map((slug) => loadDeal(settings, slug)))
-  return loaded.filter((deal): deal is DealEntity => deal !== null)
+function dealsOf(settings: Settings, account: AccountEntity, names: AliasMap): Promise<DealEntity[]> {
+  return loadMembers(account.deals.slice(0, MAX_DEALS), 'deal', names, (slug) => loadDeal(settings, slug))
 }
 
 /**
@@ -189,7 +188,12 @@ export function createProductionCoachContext(host: {
       domains: meeting.domains,
       ownDomains: deriveOwnDomains({ email: authStatus().email ?? undefined, domain: authStatus().domain })
     }
-    const hidden = await readConfidentialMeetingsMemo(settings).catch(() => new Set<string>())
+    // Not knowing which meetings are confidential must not pass for none being so.
+    const hidden = await readConfidentialMeetingsMemo(settings).catch(() => null)
+    if (!hidden) return { library: blank, query: empty, news: null, unreadable: true }
+    // The match decides which account a meeting file is linked to, so no answer is "unreadable", not "no aliases".
+    const names = await loadAliasMap(settings).catch(() => null)
+    if (!names) return { library: blank, query: empty, news: null, unreadable: true }
     const library: CoachContextLibrary = {
       accounts: loaded.map((account) => ({
         id: account.id,
@@ -212,39 +216,45 @@ export function createProductionCoachContext(host: {
           }))
       ),
       hiddenFiles: hidden,
-      aliasToAccount: aliasMap(settings)
+      aliasToAccount: accountAliases(names)
     }
     const matched = resolveCoachAccount(library.accounts, query, library.aliasToAccount)
     const account = matched ? loaded.find((item) => item.id === matched.id) : undefined
     if (account) {
-      const [people, deals] = await Promise.all([peopleOf(settings, account), dealsOf(settings, account)])
-      // Also merge any external attendees from past calendar meetings with this company so the coach always
-      // knows who else we met from their organisation, even before deep entity extraction runs.
-      const combinedPeople: Array<{ name: string; role: string | null }> = people.map((person) => ({
-        name: person.name,
-        role: person.role
-      }))
+      const [people, deals] = await Promise.all([peopleOf(settings, account, names), dealsOf(settings, account, names)])
+      // Who else from their organisation was invited before, even before deep entity extraction runs.
+      const me = {
+        email: authStatus().email,
+        names: [settings.profile?.name, authStatus().name],
+        company: account.name
+      }
+      const combinedPeople: Array<{ name: string; role: string | null }> = people
+        .filter((person) => !isOwnPerson(person, me))
+        .map((person) => ({ name: person.name, role: shownClaim(person.role, person.role_provenance, 80) }))
       try {
         const ownDomainsLower = query.ownDomains.map((d) => d.toLowerCase())
-        const ownEmail = authStatus().email?.toLowerCase()
         const seenNames = new Set(combinedPeople.map((p) => p.name.toLowerCase().trim()))
         const agendaQuery = [account.name, ...query.orgs, ...query.domains].filter(Boolean).join(' ')
+        const ownEmail = me.email?.toLowerCase()
+        await seeAgendaMemory(settings)
         const agendaHits = queryAgendaMemory(settings, agendaQuery, {
           confidential: hidden,
-          maxResults: 6,
+          maxResults: INVITE_SEARCH,
           ownEmails: ownEmail ? new Set([ownEmail]) : undefined
         })
-        for (const hit of agendaHits) {
-          for (const att of hit.record.attendees) {
-            const email = att.email?.toLowerCase()
-            const dom = email?.split('@')[1] ?? ''
+        for (const record of endedInvites(
+          agendaHits.map((hit) => hit.record),
+          Date.now()
+        )) {
+          for (const att of record.attendees) {
+            const dom = att.email?.toLowerCase().split('@')[1] ?? ''
             if (dom && ownDomainsLower.some((od) => dom === od || dom.endsWith(`.${od}`))) continue
             const display = (att.name || att.email || '').trim()
-            if (!display) continue
+            if (!display || isOwnPerson({ name: display, email: att.email }, me)) continue
             const normKey = display.toLowerCase()
             if (seenNames.has(normKey)) continue
             seenNames.add(normKey)
-            combinedPeople.push({ name: display, role: `met ${hit.record.date}` })
+            combinedPeople.push({ name: display, role: `invited ${record.date}` })
           }
         }
       } catch {
@@ -273,7 +283,7 @@ export function createProductionCoachContext(host: {
     if (snap.generation !== generationOf()) return false
     if (!account) return false
     if (account.meetings.some((meeting) => meeting.file === file)) return true
-    const date = new Date().toISOString().slice(0, 10)
+    const date = localDay(new Date())
     await writeAccount(settings, account.id, {
       ...account,
       meetings: [...account.meetings, { file, date, title: snap.title }]

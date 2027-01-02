@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState, startTransition, type Dispatch, type SetStateAction } from 'react'
+import { typedScreenUse } from '@shared/general-answer-cache'
 import { type AuthStatus, type ChatTurn, type ConversationMode, type PublicSettings } from '@shared/ipc'
 import type { InterventionSnapshot } from '@shared/intervention-contract'
 import type { RendererView } from '@shared/renderer-view'
 import type { OpenTab } from '../../lib/app-launch'
 import { applyCaveman, DEFAULT_ASK_CAVEMAN } from '@shared/caveman-ask'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
+import { LAST_THEM_SLOT } from '@shared/session-context-request'
+import { CONNECT_AI_NOTICE, orgBlockedNotice } from '@shared/ask-routing'
 import { isScreenCapturePermissionError, withCaptureTimeout } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
 import { transcriptStateKey } from '@shared/hash'
@@ -18,6 +21,7 @@ import { captureGate, noticeIfBlocked } from '../../lib/action-outcome'
 import {
   CAPTURE_DISPLAY_MISMATCH_NOTICE,
   SCREEN_CONTEXT_LOST_NOTICE,
+  screenMissedNotice,
   assistAsk,
   fieldContext,
   hasDisplayMismatch,
@@ -26,6 +30,7 @@ import {
   screenRunContext,
   typedCallAsk
 } from '../../lib/ask-context'
+import { isScreenOffNotice, screenOffNotice } from '@shared/screen-observation'
 
 const IPC_INVOKE_WRAPPER = /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/
 
@@ -35,6 +40,8 @@ type OnQuestion = NonNullable<Parameters<typeof import('../../lib/listen').useLi
 
 export interface AskControllerDeps {
   ask: AskHandle
+  /** The summary of the meeting that just ended. */
+  recap: Pick<AskHandle, 'answer' | 'cancel'>
   suggest: AskHandle
   speculative: AskHandle
   listen: ListenHandle
@@ -69,6 +76,7 @@ export interface AskControllerDeps {
 export function useAskController(deps: AskControllerDeps) {
   const {
     ask,
+    recap,
     suggest,
     speculative,
     listen,
@@ -141,8 +149,26 @@ export function useAskController(deps: AskControllerDeps) {
     })
   })
   useEffect(() => {
-    if (ask.answer?.screenMissed) setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
-    else setCaptureError((prev) => (prev === SCREEN_CONTEXT_LOST_NOTICE ? null : prev))
+    // With screen access off, Capture screen cannot include it either.
+    if (ask.answer?.screenMissed && settings?.screenAsk === false) {
+      setCaptureError(screenOffNotice(settings.managedKeys))
+    } else if (ask.answer?.screenMissed) {
+      setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
+      void window.toto
+        ?.getPermissions?.()
+        .then((p) =>
+          setCaptureError((prev) =>
+            prev === SCREEN_CONTEXT_LOST_NOTICE ? screenMissedNotice(p.screenRecording) : prev
+          )
+        )
+        .catch(() => undefined)
+    } else {
+      setCaptureError((prev) =>
+        prev === SCREEN_CONTEXT_LOST_NOTICE || prev === screenMissedNotice('denied') || isScreenOffNotice(prev)
+          ? null
+          : prev
+      )
+    }
   }, [ask.answer?.screenMissed, ask.answer?.id])
   const memory = useConversationMemory(
     ask.answer,
@@ -154,7 +180,7 @@ export function useAskController(deps: AskControllerDeps) {
       copilotHistory: copilotHistoryRef,
       lastTurnAt: lastTurnAtRef,
       pendingUser: pendingUserRef,
-      persist: { mode, input, setInput, owner: ownerKey }
+      persist: { mode, input, setInput, owner: ownerKey, listening: listen.listening }
     }
   )
 
@@ -168,13 +194,18 @@ export function useAskController(deps: AskControllerDeps) {
   // No-Decision Honk (innovation #5): once per meeting, when the conversation sounds like it's wrapping
   const honkedRef = useRef(false)
   const manualSuggestIdRef = useRef<string | null>(null)
+  const manualSuggestTextRef = useRef('') // as typed: the run's own prompt carries the transcript slot
+  const typedSuggestion = useCallback(
+    () => ({ id: manualSuggestIdRef.current, text: manualSuggestTextRef.current }),
+    []
+  )
   const hasManualSuggest = (): boolean =>
     manualSuggestIdRef.current !== null &&
     (suggest.answer?.id === manualSuggestIdRef.current || suggest.currentId?.() === manualSuggestIdRef.current)
   useEffect(() => {
-    if (listen.listening)
-      honkedRef.current = false // new session re-arms the honk
-    else manualSuggestIdRef.current = null
+    if (!listen.listening) return
+    honkedRef.current = false // new session re-arms the honk
+    manualSuggestIdRef.current = null // not at the end of one: after a crash the review page still asks for it
   }, [listen.listening])
   useEffect(() => {
     if (!listen.listening || honkedRef.current || coach.state.status !== 'off') return
@@ -210,10 +241,10 @@ export function useAskController(deps: AskControllerDeps) {
       openSettings(
         'ai',
         blockedByOrg
-          ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
+          ? orgBlockedNotice(settings!.allowedProviders!)
           : needsEndpoint
-            ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → Advanced and add it.`
-            : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
+            ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → AI Models and add it.`
+            : CONNECT_AI_NOTICE
       )
       return false
     },
@@ -224,14 +255,13 @@ export function useAskController(deps: AskControllerDeps) {
       settings?.localVisionReady,
       settings?.localFallbackReady, // read in the body (803/805/807); without it the gate acts on a stale flag
       settings?.allowedProviders,
-      settings?.customBaseUrl,
-      settings?.cloudflareBaseUrl, // both read by providerBaseUrl for the needsEndpoint branch
+      settings?.customBaseUrl, // read by providerBaseUrl for the needsEndpoint branch
       settings?.provider,
       openSettings
     ]
   )
-  const screenAskRef = useRef(settings?.screenAsk ?? true)
-  screenAskRef.current = settings?.screenAsk ?? true
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
   const askScreen = useCallback(
     async (
       prompt: string,
@@ -245,7 +275,13 @@ export function useAskController(deps: AskControllerDeps) {
         routeOn?: string
       }
     ): Promise<string | null> => {
-      if (!screenAskRef.current && !requireProvider('vision')) return null
+      // Off means off on every way here: no frame and no cached screen text, whichever AI is ready.
+      if (settingsRef.current?.screenAsk === false) {
+        setView('answer')
+        setCollapsed(false)
+        setCaptureError(screenOffNotice(settingsRef.current.managedKeys))
+        return null
+      }
       if (capturingRef.current) return null
       const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture drops it
       const stale = (): boolean => meetingSessionRef.current.epoch !== epoch
@@ -329,7 +365,7 @@ export function useAskController(deps: AskControllerDeps) {
         setCapturing(false)
       }
     },
-    [ask.run, requireProvider, settings?.backgroundScreenContext, listen]
+    [ask.run, settings?.backgroundScreenContext, listen]
   )
 
   const assist = useCallback(async (): Promise<void> => {
@@ -407,6 +443,10 @@ export function useAskController(deps: AskControllerDeps) {
       setInput('')
       return
     }
+    // A second Enter on the box it just emptied must not replace the answer still on its way. A card Métis
+    // started by itself is no such answer.
+    if (!q && (ask.answer?.streaming || (suggest.answer?.streaming && suggest.answer.outputIntent !== 'ambient')))
+      return
     setCaptureError(null)
     const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
     if (listen.listening) {
@@ -418,6 +458,7 @@ export function useAskController(deps: AskControllerDeps) {
       setView('copilot')
       setCollapsed(false)
       setPinned(true)
+      manualSuggestTextRef.current = q
       manualSuggestIdRef.current = suggest.run({
         mode: 'answer',
         inputOrigin: 'user-typed',
@@ -439,11 +480,15 @@ export function useAskController(deps: AskControllerDeps) {
         prompt: q,
         inputOrigin: 'user-typed',
         history: historyRef.current,
-        ...(settings?.backgroundScreenContext ? { wantsScreenContext: true } : {})
+        // A question that stands on its own goes without the screen, so its answer can be saved and reused.
+        ...(settings?.backgroundScreenContext && typedScreenUse(q) !== 'no' ? { wantsScreenContext: true } : {})
       })
       pendingUserRef.current = { id, q }
     } else {
-      if (!q) return
+      if (!q) {
+        if (settings?.screenAsk === false) void askScreen('') // says why the screen was not looked at
+        return
+      }
       setView('answer')
       setCollapsed(false)
       const id = ask.run({ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef.current })
@@ -454,6 +499,7 @@ export function useAskController(deps: AskControllerDeps) {
     input,
     ask.answer,
     ask.run,
+    suggest.answer,
     suggest.run,
     listen.listening,
     settings?.screenAsk,
@@ -552,6 +598,7 @@ export function useAskController(deps: AskControllerDeps) {
     if (!input.trim() || listen.listening) return
     if (!settings?.localFallbackReady) return
     if (ask.answer?.streaming || suggest.answer?.streaming || speculative.answer?.streaming) return
+    if (recap.answer?.streaming) return // the same model may be writing the summary
     if (Date.now() - typedPrewarmAtRef.current < 30_000) return
     typedPrewarmAtRef.current = Date.now()
     void window.toto.localPrewarm(input.trim().slice(0, 2000))
@@ -560,6 +607,7 @@ export function useAskController(deps: AskControllerDeps) {
     listen.listening,
     settings?.localFallbackReady,
     ask.answer?.streaming,
+    recap.answer?.streaming,
     suggest.answer?.streaming,
     speculative.answer?.streaming
   ])
@@ -575,27 +623,29 @@ export function useAskController(deps: AskControllerDeps) {
     const qScreen = input.trim() || 'Help me with what is on my screen.' // carries memory + records the turn
     if (await askScreen(qScreen, { history: historyRef.current, record: qScreen })) setInput('')
   }, [askScreen, input, auth.status])
+  // A running question first, then the summary: the bar offers that Stop only on the page that shows the summary.
   const onStop = useCallback(() => {
-    if (view === 'copilot') {
-      if (suggest.answer?.streaming) suggest.cancel('user')
-      else if (ask.answer?.streaming) ask.cancel('user')
-    } else {
-      if (ask.answer?.streaming) ask.cancel('user')
-      else if (suggest.answer?.streaming) suggest.cancel('user')
-    }
-  }, [view, ask.answer, ask.cancel, suggest.answer, suggest.cancel])
+    const [first, second] = view === 'copilot' ? [suggest, ask] : [ask, suggest]
+    const running = [first, second, recap].find((run) => run.answer?.streaming)
+    running?.cancel('user')
+  }, [view, ask.answer, ask.cancel, suggest.answer, suggest.cancel, recap.answer, recap.cancel])
 
+  // A replay is remembered as its first press was. A fact-check that names the other side's line was not: its label
+  // quotes that line, and follow-up memory goes out with later questions.
+  const rememberReplay = (id: string, prompt: string): void => {
+    if (id && !prompt.includes(LAST_THEM_SLOT)) pendingUserRef.current = { id, q: ask.answer?.label ?? prompt }
+  }
   const retryAnswer = useCallback(() => {
     const p = ask.answer?.prompt
     if (!p) return
     const id = ask.retry() // replays the original request verbatim (keeps the screenshot for vision retries)
-    if (id) pendingUserRef.current = { id, q: ask.answer?.label ?? p }
+    rememberReplay(id, p)
   }, [ask.answer, ask.retry])
   const goDeeper = useCallback(() => {
     const p = ask.answer?.prompt
     if (!p) return
     const id = ask.deeper() // replays the request with depth:'deeper' → a fuller answer
-    if (id) pendingUserRef.current = { id, q: ask.answer?.label ?? p }
+    rememberReplay(id, p)
   }, [ask.answer, ask.deeper])
   const clearAnswer = useCallback(() => {
     manualSuggestIdRef.current = null
@@ -623,6 +673,7 @@ export function useAskController(deps: AskControllerDeps) {
     onStop,
     retryAnswer,
     goDeeper,
-    clearAnswer
+    clearAnswer,
+    typedSuggestion
   }
 }

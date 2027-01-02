@@ -6,23 +6,15 @@ import {
   Building2,
   CalendarCheck,
   Check,
-  ChevronRight,
   ExternalLink,
-  FileWarning,
-  Timer,
   Users,
   VolumeX,
   X
 } from 'lucide-react'
-import type { BrainRead, BrainStatus, DealEntity, EntityKind, LedgerCommitment } from '@shared/brain'
+import type { BrainRead, BrainStatus, DealEntity, EntityKind } from '@shared/brain'
 import type { AttentionItem, MeetingSummary, Settings } from '@shared/ipc'
 import { computeSilence } from '@shared/silence'
-import {
-  DEFAULT_TIME_SAVED_ASSUMPTIONS,
-  formatSavedTime,
-  timeSavedFromTotals,
-  type TimeSavedAssumptions
-} from '@shared/time-saved'
+import { DEFAULT_TIME_SAVED_ASSUMPTIONS, type TimeSavedAssumptions } from '@shared/time-saved'
 import { MantuMark } from './MantuMark'
 import { TextButton } from './ui'
 import { DealRow, MIXED_COLOR } from './BrainDealRow'
@@ -32,17 +24,23 @@ import { AgentStatus, InlineOrb } from './AgentStatus'
 import { WorkProgressMeter } from './WorkProgressMeter'
 import { SectorBars, WeeklyBars } from './BrainBars'
 export { computeWeeklyBars } from './BrainBars'
-import {
-  BrainRecordPage,
-  recordKey,
-  sortAttentionItems,
-  type BrainRecordRef,
-  type RecentMerge
-} from './BrainRecordPage'
+import { BrainRecordPage, recordKey, type BrainRecordRef, type RecentMerge } from './BrainRecordPage'
+import { AttentionSection, BrainFirstParts, BrainTiles } from './brain/BrainFirstParts'
+import { createEarlyParts } from './brain/early-parts'
+import { createMeetingList } from './brain/meeting-list'
+import { nextStepsCountOf, openPromisesOf } from './brain/commitment-rollups'
 import { BrainIndexErrorBanner } from './brain/BrainIndexErrorBanner'
+import { TimeSavedCard } from './brain/TimeSavedCard'
 import {
-  brainStatusError, brainStatusIsWorking, createBrainSnapshotRead, applyStatusRead,
-  brainStatusPollInterval, createStatusSequencer, failStatusRead, shouldRefreshAfterBrainStatus
+  brainPageError,
+  brainStatusIsWorking,
+  createBrainSnapshotRead,
+  applyStatusRead,
+  brainStatusPollInterval,
+  createStatusSequencer,
+  failStatusRead,
+  createReadAgainRule,
+  sharedFailure
 } from './brain-status-refresh'
 import { createBrainRefresh } from './brain-refresh'
 import {
@@ -64,79 +62,6 @@ import { NO_PROVIDER_INDEX_COPY, runIntelligenceUpdateClick } from '../lib/intel
  * Charts follow the dataviz discipline: single-hue bars for magnitude, status colors only for state
  * (with icon + label, never color alone), thin marks, text in ink tokens.
  */
-
-/**
- * The honest "time saved" card. Deliberately NOT styled like the measured KPI tiles beside it — it shows
- * an "≈", the word "estimate", and the assumption it rests on, because unlike meeting/people/deal counts
- * this is a projection, and this codebase never dresses a projection as a measured fact. Empty until the
- * first meeting is summarized (a "0 hours saved" would read as broken, not honest).
- */
-function TimeSavedCard({
-  usageStats,
-  assumptions,
-  nextSteps,
-  onAdjust
-}: {
-  usageStats: Settings['usageStats']
-  assumptions: TimeSavedAssumptions
-  nextSteps: number
-  onAdjust: () => void
-}): JSX.Element | null {
-  const saved = timeSavedFromTotals(usageStats, assumptions)
-  if (saved.meetings === 0) {
-    return (
-      <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3.5 py-3">
-        <div className="flex items-center gap-2 text-[color:var(--color-ink-3)]">
-          <Timer size={14} />
-          <span className="text-[12px]">Summarize your first meeting to see the time you save.</span>
-        </div>
-      </div>
-    )
-  }
-  const convHours = Math.round((saved.conversationMinutes / 60) * 10) / 10
-  return (
-    <div className="rounded-xl border border-[var(--color-hair-soft)] bg-gradient-to-b from-white/[0.04] to-white/[0.01] px-3.5 py-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">
-            <Timer size={12} /> Time saved with Métis
-          </div>
-          <div className="mt-1 font-ui text-[18px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
-            ≈ {formatSavedTime(saved.savedMinutes)}
-          </div>
-          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[color:var(--color-ink-2)]">
-            <span>{saved.meetings} meetings summarized</span>
-            <span>{convHours}h of conversation captured</span>
-            {nextSteps > 0 && <span>{nextSteps} next-steps extracted</span>}
-          </div>
-        </div>
-      </div>
-      <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--color-hair-soft)] pt-2">
-        <span className="text-[11px] text-[color:var(--color-ink-3)]">
-          Estimate: ~{saved.perMeetingAvgMin} min of write-up avoided per meeting.
-        </span>
-        <button
-          type="button"
-          onClick={onAdjust}
-          className="focus-ring shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-3)] transition-colors hover:text-[color:var(--color-ink)]"
-        >
-          Adjust estimate <ChevronRight size={11} className="ml-0.5 inline align-middle" />
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function StatTile({ value, label }: { value: number | string; label: string }): JSX.Element {
-  return (
-    <div className="flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-2.5">
-      <div className="font-ui text-[18px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
-        {value}
-      </div>
-      <div className="text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">{label}</div>
-    </div>
-  )
-}
 
 function SectionTitle({ children }: { children: React.ReactNode }): JSX.Element {
   return (
@@ -160,7 +85,7 @@ export function BrainView({
   onOpenMeeting?: (file: string) => void
   /** Opens Settings → AI — this view and Settings live in the same window, so this is just a `setView`
    *  swap in App.tsx, not a new cross-window mechanism. Wired into the no-provider CTAs below. */
-  onOpenSettings?: () => void
+  onOpenSettings?: (tab?: 'intelligence') => void
   /** Optional: called once the full Mantu Intelligence dashboard window actually opened successfully —
    *  App.tsx uses this to minimize this in-bar glance panel so it isn't fighting the new window for
    *  screen space. Never called on failure (the error stays visible in THIS panel for the user to read). */
@@ -193,36 +118,68 @@ export function BrainView({
   })
   const [timeSavedAssumptions, setTimeSavedAssumptions] = useState<TimeSavedAssumptions>(DEFAULT_TIME_SAVED_ASSUMPTIONS)
   // Poll the compact status while indexing; hydrate the full dashboard when the batch settles.
-  const statusWasWorkingRef = useRef(false)
-  const statusRevisionRef = useRef<number | undefined>(undefined)
+  const readAgain = useMemo(createReadAgainRule, [])
   const statusSeq = useMemo(createStatusSequencer, [])
+  // Which parts of the first read are in: until then a part is unknown, not empty.
+  const [arrived, setArrived] = useState({ attention: false, meetings: false, settings: false })
+  const readOnceRef = useRef(false)
+  const meetingList = useMemo(
+    () =>
+      createMeetingList(
+        () => window.toto.recallList(),
+        (list) => {
+          setMeetings(list)
+          setArrived((a) => ({ ...a, meetings: true }))
+        }
+      ),
+    []
+  )
   const refresh = useMemo(() => {
+    const nextRead = createEarlyParts(() => !readOnceRef.current)
+    const writeAttention = (att: { items: AttentionItem[] }): void => {
+      setAttention(att.items)
+      setArrived((a) => ({ ...a, attention: true }))
+    }
+    const writeSettings = (settings: Awaited<ReturnType<typeof window.toto.getSettings>>): void => {
+      setProviderReady(settings.providerReady)
+      setLocalFallbackReady(settings.localFallbackReady)
+      setLocalSummaryReady(settings.localSummaryReady)
+      setUsageStats(settings.usageStats)
+      setTimeSavedAssumptions(settings.timeSaved)
+      setArrived((a) => ({ ...a, settings: true }))
+    }
     const full = createBrainSnapshotRead(
       statusSeq,
       async () => {
+        const early = nextRead()
         const [read, st, list, att, settings] = await Promise.all([
           window.toto.brainRead(),
           window.toto.brainStatus(),
-          window.toto.recallList(),
-          window.toto.brainAttention(),
-          window.toto.getSettings()
+          early(window.toto.recallList(), meetingList.write).catch(() => null), // no answer: the last list stays
+          early(window.toto.brainAttention(), writeAttention),
+          early(window.toto.getSettings(), writeSettings)
         ])
         return { read, st, list, att, settings }
       },
       { setStatus, setStatusError, setError },
       ({ read, list, att, settings }) => {
+        readOnceRef.current = true
+        readAgain.shown(read.index.revision)
         setData(read)
-        setMeetings(list)
-        setAttention(att.items)
-        setProviderReady(settings.providerReady)
-        setLocalFallbackReady(settings.localFallbackReady)
-        setLocalSummaryReady(settings.localSummaryReady)
-        setUsageStats(settings.usageStats)
-        setTimeSavedAssumptions(settings.timeSaved)
+        if (list) meetingList.write(list)
+        writeAttention(att)
+        writeSettings(settings)
       }
     )
-    return createBrainRefresh(full.read, full.apply, full.fail, () => setLoading(false))
-  }, [statusSeq])
+    const failed = (message: string): void => {
+      readAgain.failed()
+      full.fail(message)
+    }
+    return createBrainRefresh(full.read, full.apply, failed, () => {
+      setLoading(false)
+      meetingList.firstReadEnded()
+    })
+  }, [statusSeq, meetingList, readAgain])
 
   const refreshStatus = useCallback(async (): Promise<void> => {
     const token = statusSeq.begin()
@@ -316,32 +273,26 @@ export function BrainView({
   const statusWorking = brainStatusIsWorking(status)
   useEffect(() => {
     const onVisible = (): void => {
-      if (typeof document !== 'undefined' && !document.hidden) void refreshStatus()
+      if (typeof document === 'undefined' || document.hidden) return
+      void refreshStatus()
+      meetingList.askIfMissing()
     }
     void refreshStatus()
     const t = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
       void refreshStatus()
+      meetingList.askIfMissing()
     }, brainStatusPollInterval(statusWorking))
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
     return () => {
       clearInterval(t)
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [statusWorking, refreshStatus])
+  }, [statusWorking, refreshStatus, meetingList])
 
   useEffect(() => {
-    const revision = status?.revision
-    const shouldRefresh = shouldRefreshAfterBrainStatus({
-      previousRevision: statusRevisionRef.current,
-      revision,
-      wasWorking: statusWasWorkingRef.current,
-      isWorking: statusWorking
-    })
-    if (typeof revision === 'number') statusRevisionRef.current = revision
-    statusWasWorkingRef.current = statusWorking
-    if (shouldRefresh) void refresh()
-  }, [status?.revision, statusWorking, refresh])
+    if (readAgain.wanted({ firstRead: loading, revision: status?.revision, isWorking: statusWorking })) void refresh()
+  }, [loading, status, statusWorking, readAgain, refresh])
 
   const startBackfill = useCallback(async (): Promise<void> => {
     setBackfilling(true)
@@ -420,43 +371,8 @@ export function BrainView({
     [data]
   )
 
-  // Open promises across all deals and deal-less person ledgers, oldest first, deduped by normalized text+by.
-  const openPromises = useMemo(() => {
-    const dedupeKey = (c: LedgerCommitment): string => `${c.text.trim().toLowerCase()}|${c.by.trim().toLowerCase()}`
-    const seen = new Set<string>()
-    const all: (LedgerCommitment & { deal?: string; person?: string })[] = []
-    for (const d of data?.deals ?? []) {
-      for (const c of d.commitments ?? []) {
-        if (c.status !== 'open') continue
-        const key = dedupeKey(c)
-        if (seen.has(key)) continue
-        seen.add(key)
-        all.push({ ...c, deal: d.name })
-      }
-    }
-    for (const p of data?.people ?? []) {
-      for (const c of p.commitments ?? []) {
-        if (c.status !== 'open') continue
-        const key = dedupeKey(c)
-        if (seen.has(key)) continue
-        seen.add(key)
-        all.push({ ...c, person: p.name })
-      }
-    }
-    return all.sort((a, b) => (a.date || '').localeCompare(b.date || '')).slice(0, 8)
-  }, [data])
-
-  // Distinct next-steps (commitments) extracted across the brain, for the time-saved card's context line.
-  // Deduped by text so a commitment landing on both a deal and its speaker's ledger counts once.
-  const nextStepsCount = useMemo(() => {
-    const seen = new Set<string>()
-    for (const d of data?.deals ?? [])
-      for (const c of d.commitments ?? []) seen.add((c.text || '').trim().toLowerCase())
-    for (const p of data?.people ?? [])
-      for (const c of p.commitments ?? []) seen.add((c.text || '').trim().toLowerCase())
-    seen.delete('')
-    return seen.size
-  }, [data])
+  const openPromises = useMemo(() => openPromisesOf(data), [data])
+  const nextStepsCount = useMemo(() => nextStepsCountOf(data), [data])
 
   // Silence Detector: what accounts STOPPED saying — dropped themes, vanished champions, cooling, or
   // gone fully quiet. Computed from the meeting extractions' topic/people timeline; empty until an
@@ -477,8 +393,7 @@ export function BrainView({
   // reopened dashboard must still show the banner while any source has ok:false, even across a reconcile
   // tick that reset the per-run counter to 0 in between.
   const durableFailed = (status?.failed ?? 0) + (status?.exhausted ?? 0)
-  const topError = status?.topError
-  const visibleError = error || statusError || brainStatusError(status)
+  const visibleError = brainPageError(error, statusError, status)
 
   return (
     <div className="fade-up flex flex-col gap-3 px-1 py-1">
@@ -514,7 +429,21 @@ export function BrainView({
         />
       </div>
 
-      {visibleError && (<div role="alert" className="flex flex-col gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2 text-[11px] text-[var(--color-danger)]"><span>{visibleError}</span><BrainIndexErrorBanner error={visibleError} busy={backfilling} onRebuilt={() => void refresh()} onError={setError} actionOnly /></div>)}
+      {visibleError && (
+        <div
+          role="alert"
+          className="flex flex-col gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2 text-[11px] text-[var(--color-danger)]"
+        >
+          <span>{visibleError}</span>
+          <BrainIndexErrorBanner
+            error={visibleError}
+            busy={backfilling}
+            onRebuilt={() => void refresh()}
+            onError={setError}
+            actionOnly
+          />
+        </div>
+      )}
 
       {durableFailed > 0 && !bf?.running && (
         <div
@@ -524,11 +453,7 @@ export function BrainView({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <AlertTriangle size={13} className="shrink-0" />
-              <span>
-                {topError
-                  ? `Your AI provider is failing: ${topError}. Check Settings → AI`
-                  : (indexProgress?.label ?? 'Some meetings need attention.')}
-              </span>
+              <span>{sharedFailure(status) ?? indexProgress?.label ?? 'Some meetings need attention.'}</span>
             </div>
             <span className="flex shrink-0 items-center gap-1">
               {/* Per-file detail (FIX 4): failedDetails is bounded (up to 20) by main — never the whole
@@ -568,9 +493,19 @@ export function BrainView({
       )}
 
       {loading && !data ? (
-        <div className="flex items-center justify-center py-10">
-          <AgentStatus kind="searching" size="hero" />
-        </div>
+        <>
+          <BrainFirstParts
+            status={status}
+            timeSaved={arrived.settings ? { usageStats, assumptions: timeSavedAssumptions } : null}
+            attention={arrived.attention ? attention : null}
+            meetings={arrived.meetings ? meetings : null}
+            onOpenMeeting={onOpenMeeting}
+            onOpenSettings={onOpenSettings}
+          />
+          <div className="flex items-center justify-center py-10">
+            <AgentStatus kind="searching" size="hero" />
+          </div>
+        </>
       ) : record && data ? (
         <BrainRecordPage
           // Force remount on every record change so local edit drafts never bleed across entities (see recordKey).
@@ -598,10 +533,12 @@ export function BrainView({
               ? `${meetings.length} saved meeting${meetings.length === 1 ? '' : 's'}`
               : 'your meetings'}
           </div>
-          <div className="max-w-[380px] text-[12px] leading-snug text-[color:var(--color-ink-3)]">
+          <div role="status" className="max-w-[380px] text-[12px] leading-snug text-[color:var(--color-ink-3)]">
             {meetings.length > 0
               ? 'Métis extracts people, accounts, deals, and win/loss signals from every saved transcript. Update Intelligence to run that pass now.'
-              : 'Save a meeting, then use Update Intelligence to build your knowledge from the transcript.'}
+              : arrived.meetings
+                ? 'Save a meeting, then use Update Intelligence to build your knowledge from the transcript.'
+                : 'Your saved meetings could not be read. Métis tries again by itself.'}
           </div>
           <IntelligenceUpdateButton
             variant="accent"
@@ -614,7 +551,7 @@ export function BrainView({
           {!canIndex && meetings.length > 0 && (
             <div className="flex flex-col items-center gap-0.5 text-[11px] text-[color:var(--color-ink-3)]">
               <span>{NO_PROVIDER_INDEX_COPY}</span>
-              {onOpenSettings && <TextButton onClick={onOpenSettings}>Open Settings</TextButton>}
+              {onOpenSettings && <TextButton onClick={() => onOpenSettings()}>Open Settings</TextButton>}
             </div>
           )}
           <button
@@ -684,7 +621,7 @@ export function BrainView({
                 {!canIndex && ' Connect an AI provider in Settings to ingest them.'}
               </span>
               <span className="flex shrink-0 items-center gap-1">
-                {!canIndex && onOpenSettings && <TextButton onClick={onOpenSettings}>Open Settings</TextButton>}
+                {!canIndex && onOpenSettings && <TextButton onClick={() => onOpenSettings()}>Open Settings</TextButton>}
                 <IntelligenceUpdateButton
                   variant="retry"
                   updating={backfilling || statusWorking}
@@ -700,17 +637,10 @@ export function BrainView({
             usageStats={usageStats}
             assumptions={timeSavedAssumptions}
             nextSteps={nextStepsCount}
-            onAdjust={() => onOpenSettings?.()}
+            onAdjust={() => onOpenSettings?.('intelligence')}
           />
 
-          {/* FACTUAL — KPI tiles */}
-          <div className="flex gap-2">
-            <StatTile value={ingested} label="Meetings" />
-            <StatTile value={status?.people ?? 0} label="People" />
-            <StatTile value={status?.accounts ?? 0} label="Accounts" />
-            <StatTile value={status?.deals ?? 0} label="Deals" />
-            <StatTile value={status?.edges ?? 0} label="Connections" />
-          </div>
+          <BrainTiles ingested={ingested} status={status} />
 
           {/* Ingested, but nothing extracted — explain the 0/0/0 instead of leaving bare zeros that read
               as "broken". Happens with short or non-client-facing transcripts. */}
@@ -725,57 +655,18 @@ export function BrainView({
               </div>
             )}
 
-          {/* ATTENTION — lint contradictions, AMBIGUOUS fields, and pins a later meeting disputed. Never
-              auto-resolved; each row jumps straight to the entity's record page. Empty state is a single
-              quiet line (not a panel) — an empty queue is good news, not a gap to explain. */}
-          <div>
-            <div className="mb-1.5 flex items-center gap-1.5">
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-                <AlertTriangle size={11} /> Attention
-              </span>
-              {attention.length > 0 && (
-                <span className="rounded-full bg-white/[0.08] px-1.5 py-px text-[11px] font-semibold text-[color:var(--color-ink-2)]">
-                  {attention.length}
-                </span>
-              )}
-            </div>
-            {attention.length === 0 ? (
-              <div className="text-[12px] text-[color:var(--color-ink-3)]">Nothing needs a look right now.</div>
-            ) : (
-              <div className="flex flex-col gap-1 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2.5">
-                {sortAttentionItems(attention)
-                  .slice(0, 8)
-                  .map((item, i) => (
-                    <button
-                      key={`${item.kind}:${item.entityKind ?? 'file'}:${item.id}:${i}`}
-                      type="button"
-                      // 'ingest_failed' has no entity to jump to (see AttentionItemSchema's doc comment)
-                      // — its `id` is the source filename, so it opens the transcript instead.
-                      onClick={() =>
-                        item.kind === 'ingest_failed' ? onOpenMeeting?.(item.id) : openRecord(item.entityKind!, item.id)
-                      }
-                      className="no-drag focus-ring flex items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-white/[0.06]"
-                    >
-                      {item.kind === 'ingest_failed' && (
-                        <FileWarning size={12} className="shrink-0 text-[color:var(--color-danger)]" />
-                      )}
-                      <span className="min-w-0 flex-1">
-                        <span className="text-[12px] font-semibold text-[color:var(--color-ink)]">{item.label}</span>
-                        <span className="block truncate text-[11px] text-[color:var(--color-ink-3)]">
-                          {item.detail}
-                        </span>
-                      </span>
-                      <ChevronRight size={13} className="shrink-0 text-[color:var(--color-ink-3)]" />
-                    </button>
-                  ))}
-              </div>
-            )}
-          </div>
+          <AttentionSection items={attention} onOpenRecord={openRecord} onOpenMeeting={onOpenMeeting} />
 
           {/* FACTUAL — volume + sectors */}
           <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2.5">
             <SectionTitle>Meetings per week</SectionTitle>
-            <WeeklyBars meetings={meetings} />
+            {arrived.meetings ? (
+              <WeeklyBars meetings={meetings} />
+            ) : (
+              <div role="status" className="text-[12px] text-[color:var(--color-ink-3)]">
+                Your saved meetings could not be read. Métis tries again by itself.
+              </div>
+            )}
           </div>
 
           {sectors.length > 0 && (
@@ -1030,7 +921,7 @@ export function BrainView({
               <div className="text-[11px] text-[color:var(--color-ink-2)]">
                 {data?.index.replayError
                   ? `A rebuild could not re-apply your saved corrections: ${data.index.replayError}`
-                  : 'The correction journal on this device was locked after a corruption was detected and preserved. Your prior corrections are safe in a preserved copy.'}
+                  : 'The file that holds your corrections is damaged. A copy of it is kept, and what it holds is not applied again.'}
               </div>
               {status?.corruptionBlocked && (
                 <button

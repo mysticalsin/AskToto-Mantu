@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type { MeetingRecord, MeetingRecordEdit, RecordItem, RecordKind } from '@shared/meeting-record'
 import { clock } from './review/review-format'
+import { savedLinesChanged } from './review/useReviewLines'
+import { FOCUS_AT_END } from './ui'
 
 const SECTIONS: Array<{ kind: RecordKind; title: string; singular: string }> = [
   { kind: 'decision', title: 'Decisions', singular: 'decision' },
@@ -88,7 +90,7 @@ export function RecordItemEditor({
     <div className="flex flex-col gap-1">
       <textarea
         aria-label="Text"
-        autoFocus
+        {...FOCUS_AT_END}
         className="no-drag focus-ring w-full rounded-md bg-white/[0.04] p-1.5 text-[13px]"
         value={draft.text}
         onKeyDown={keys(true)}
@@ -318,9 +320,11 @@ export function MeetingRecordPanel({
       setRecord(null)
     }
   }, [file])
+  // A summary written to the file, a speaker renamed in it or an action saved by the coach changes the record.
+  const changed = useSyncExternalStore(savedLinesChanged.subscribe, savedLinesChanged.get, savedLinesChanged.get)
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, changed])
   const send = useCallback(
     async (op: MeetingRecordEdit) => {
       try {

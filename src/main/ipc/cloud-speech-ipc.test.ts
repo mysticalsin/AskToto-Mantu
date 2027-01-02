@@ -356,6 +356,20 @@ describe('cloud speech main IPC authority boundary', () => {
     expect(JSON.stringify(result)).not.toContain('METIS-OP-1.test')
   })
 
+  it('says whether a brokered cloud session is running, so main does not take it for local speech', async () => {
+    const h = makeHarness()
+    const session = readyRelay()
+    relayHarness.create.mockImplementation(async (options: { onAllocated?: (id: string) => void }) => {
+      options.onAllocated?.(session.identity.sessionId)
+      return { ok: true, value: session }
+    })
+    expect(h.registered.live()).toBe(false)
+    await h.invoke(CLOUD_SPEECH_IPC.start, [request])
+    expect(h.registered.live()).toBe(true)
+    h.registered.invalidateCurrent()
+    await vi.waitFor(() => expect(h.registered.live()).toBe(false))
+  })
+
   it('binds create to the selected route, actual tracks, approved language and main-stamped consent', async () => {
     const h = makeHarness()
     const session = readyRelay()

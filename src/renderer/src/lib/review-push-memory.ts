@@ -1,16 +1,23 @@
 import { fnv1a } from '@shared/hash'
+import { OWN_SECTION } from '@shared/own-sections'
 
 /** Session memory of Review's CRM and "Book next steps" pushes; module scope so it outlives Review. */
 /** The exact payload "Push to CRM" sends — deliberately thin (see the note on the push panel below). */
 export type CrmPayload = { title: string; date: string; summary: string }
 export type CrmPushPhase = 'idle' | 'sending' | 'sent' | 'error'
+/** What a push is remembered by. The start time names the meeting, so a rename or another date format changes
+ *  nothing; the summary is what makes a later push a different record. */
+export type PushedRecord = { summary: string; startedAt?: number }
+
+/** A text as it reads however it got here: a saved meeting keeps neither the blank ends nor CRLF, and reading it
+ *  back takes the person's marked moments along with the summary. */
+const asSaved = (text: string): string => text.replace(/\r\n?/g, '\n').replace(OWN_SECTION, '').trim()
 
 // Session memory of the CRM pushes that already landed. `pushState` below is plain component state:
 // leaving for History unmounts Review entirely, and re-opening a meeting resets it, so on its own an
 // already-pushed meeting re-arms "Push to CRM" and a second Confirm push files a byte-identical duplicate
-// record. Keyed on the payload rather than the meeting file because the payload is what the CRM actually
-// receives — and because savedPath is still null while a live meeting's autosave is retrying, so a file
-// key would miss a push made in that window. Module scope, not a ref: it has to outlive the component.
+// record. Keyed on what was pushed rather than the meeting file, because savedPath is still null while a live
+// meeting's autosave is retrying and a file key would miss a push made then. Module scope: it outlives Review.
 const pushedCrmPayloads = new Set<string>()
 
 /**
@@ -20,13 +27,14 @@ const pushedCrmPayloads = new Set<string>()
  * because it already exists in shared/hash.ts and this is dedupe, not security. An edited recap hashes
  * differently and correctly re-arms the chip — that is a different record, not a duplicate.
  */
-export function crmPushKey(p: CrmPayload, connectionId?: string): string {
-  const fields = connectionId ? [connectionId, p.title, p.date, p.summary] : [p.title, p.date, p.summary]
+export function crmPushKey(p: PushedRecord, connectionId?: string): string {
+  const record = [p.startedAt ?? 0, asSaved(p.summary)]
+  const fields = connectionId ? [connectionId, ...record] : record
   return fnv1a(JSON.stringify(fields)).toString(36)
 }
 
 /** Remember a push the CRM accepted, so re-opening this meeting doesn't offer to send it again. */
-export function markCrmPushed(p: CrmPayload, connectionId?: string): void {
+export function markCrmPushed(p: PushedRecord, connectionId?: string): void {
   pushedCrmPayloads.add(crmPushKey(p, connectionId))
 }
 
@@ -39,7 +47,7 @@ export function seedCrmPushed(key: string | undefined): void {
 /** Whether THIS payload already reached the CRM — drives both the "Pushed to Polo Pre-Sales." line and
  *  the hiding of the "Push to CRM" chip, so neither depends on Review still being mounted. A changed
  *  recap is a different payload and re-arms the chip, which is correct: it is no longer the same record. */
-export function crmPushDone(phase: CrmPushPhase, p: CrmPayload, connectionId?: string): boolean {
+export function crmPushDone(phase: CrmPushPhase, p: PushedRecord, connectionId?: string): boolean {
   if (phase === 'sent') return true
   if (connectionId && pushedCrmPayloads.has(crmPushKey(p, connectionId))) return true
   return pushedCrmPayloads.has(crmPushKey(p))
@@ -82,16 +90,23 @@ export type NextStepPhase = 'idle' | 'sending' | 'sent' | 'error'
  *  structured — see dueDateText's own doc comment in shared/ipc.ts). */
 export type NextStepArgs = { title: string; description: string; project_id?: string }
 const pushedNextSteps = new Set<string>()
-const nextStepIdentity = (connectionId: string, args: NextStepArgs): string =>
-  JSON.stringify([connectionId, args.title, args.description, args.project_id ?? ''])
+// The "From meeting:" line of a description names the meeting; the start time stands for it here.
+const nextStepIdentity = (connectionId: string, args: NextStepArgs, startedAt?: number): string =>
+  JSON.stringify([
+    connectionId,
+    args.title,
+    asSaved(args.description.replace(/^From meeting: .*$/m, '')),
+    args.project_id ?? '',
+    startedAt ?? 0
+  ])
 
 /**
  * The durable fingerprint of one next-step push (Q07, D4-6), kept in the meeting's `next_steps_pushed` list. Two
  * differently salted 32-bit hashes, so a collision between two items in one meeting is out of reach, and short
  * enough (at most 14 characters) for the main-side `[a-z0-9]{1,32}` key contract.
  */
-export function nextStepPushKey(connectionId: string, args: NextStepArgs): string {
-  const identity = nextStepIdentity(connectionId, args)
+export function nextStepPushKey(connectionId: string, args: NextStepArgs, startedAt?: number): string {
+  const identity = nextStepIdentity(connectionId, args, startedAt)
   return fnv1a(identity).toString(36) + fnv1a(`next-step:${identity}`).toString(36)
 }
 const nextStepKey = nextStepPushKey
@@ -102,11 +117,16 @@ export function seedNextStepsPushed(keys: readonly string[] | undefined): void {
 }
 
 /** Remember a next-step push that succeeded, so re-opening this meeting doesn't re-offer it. */
-export function markNextStepPushed(connectionId: string, args: NextStepArgs): void {
-  pushedNextSteps.add(nextStepKey(connectionId, args))
+export function markNextStepPushed(connectionId: string, args: NextStepArgs, startedAt?: number): void {
+  pushedNextSteps.add(nextStepKey(connectionId, args, startedAt))
 }
 
 /** Whether THIS (connectionId, args) pair already landed — mirrors crmPushDone above. */
-export function nextStepPushed(phase: NextStepPhase, connectionId: string, args: NextStepArgs): boolean {
-  return phase === 'sent' || pushedNextSteps.has(nextStepKey(connectionId, args))
+export function nextStepPushed(
+  phase: NextStepPhase,
+  connectionId: string,
+  args: NextStepArgs,
+  startedAt?: number
+): boolean {
+  return phase === 'sent' || pushedNextSteps.has(nextStepKey(connectionId, args, startedAt))
 }

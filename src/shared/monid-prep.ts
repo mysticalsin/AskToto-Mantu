@@ -138,7 +138,9 @@ export const MonidStatusSchema = z
     workspaceName: z.string().max(120).nullable(),
     balanceUsd: z.number().nonnegative().nullable(),
     heldUsd: z.number().nonnegative().nullable(),
-    error: z.string().max(200).optional()
+    error: z.string().max(200).optional(),
+    /** Set by a save that stored nothing: `error` is then about the typed key, not about the stored one. */
+    notSaved: z.boolean().optional()
   })
   .strict()
 export type MonidStatus = z.infer<typeof MonidStatusSchema>

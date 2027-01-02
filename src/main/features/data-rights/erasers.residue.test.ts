@@ -1,10 +1,14 @@
 /** SEC M4: the stores "Delete all my data" used to leave behind, erased by their inventory rows and by the one-button flow. */
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DATA_STORES, dataStoresFor } from '@shared/data-store-inventory'
 import { createProductionErasers, eraseDeleteAllResidue, type ErasureHost } from './erasers'
+import { askLater, onceDiskAnswers } from '../../infra/storage/disk-answers'
+import { appendTimeSavedEvent } from '../../time-saved-log'
+
+vi.mock('electron')
 
 const roots: string[] = []
 afterEach(() => {
@@ -64,6 +68,33 @@ describe.each(Object.keys(STORE_FILES))('production eraser: %s', (id) => {
   })
 })
 
+describe('time-saved log erasure while the disk hangs', () => {
+  it('does not let an event that was waiting for the disk bring the log back', async () => {
+    const l = layout()
+    const log = join(l.user, 'time-saved.jsonl')
+    put(log)
+    // One slow answer, then a question that stays open: the event has to wait.
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(1_000)
+    await askLater(async () => undefined)
+    clock.mockRestore()
+    let answer = (): void => undefined
+    const hung = askLater(() => new Promise<void>((resolve) => (answer = resolve)))
+    expect(appendTimeSavedEvent({ kind: 'note-taking', estimatedMinutes: 5 }, log).ok).toBe(true)
+    expect(readFileSync(log, 'utf8')).toBe('synthetic') // it waits, nothing written yet
+
+    const eraser = createProductionErasers(hostFor(l))['time-saved-log']
+    expect((await eraser?.erase())?.outcome).toBe('erased')
+
+    // The disk answers again: this runs after everything that was still waiting.
+    await new Promise<void>((resolve) => {
+      onceDiskAnswers(l.user, resolve)
+      answer()
+    })
+    await hung
+    expect(existsSync(log)).toBe(false)
+  })
+})
+
 describe('brain backup erasure in the meetings folder', () => {
   it('removes the .backup-v1 copy and its temp, and nothing of the user', async () => {
     const l = layout()
@@ -91,5 +122,35 @@ describe('eraseDeleteAllResidue reports honestly', () => {
     put(join(l.user, 'voiceprints.bin'))
     expect((await eraseDeleteAllResidue({ ...hostFor(l), partitionId: () => null })).ok).toBe(true)
     expect(existsSync(join(l.user, 'voiceprints.bin'))).toBe(false)
+  })
+})
+
+describe('delete all removes conversations, memory and assistants', () => {
+  const files = [
+    'conversations/legacy.bin',
+    'conversations/legacy/turns.bin',
+    'conversations/ask-attachment-names.json',
+    'conversation-workspace/legacy.bin',
+    'assistants/legacy.bin',
+    'user-memory/legacy.um1'
+  ]
+
+  it('erases them, with the memory notes Metis wrote, and keeps files the person made', async () => {
+    const l = layout()
+    for (const f of files) put(join(l.user, f))
+    const note = join(l.meetings, `memory-${'a'.repeat(32)}.md`)
+    put(note)
+    put(join(l.meetings, 'memory-of-the-offsite.md'))
+    expect(await eraseDeleteAllResidue(hostFor(l))).toEqual({ ok: true, failed: [] })
+    for (const f of files) expect(existsSync(join(l.user, f))).toBe(false)
+    expect(existsSync(note)).toBe(false)
+    expect(existsSync(join(l.meetings, 'memory-of-the-offsite.md'))).toBe(true)
+  })
+
+  it('does not report success when it cannot tell whose files are there', async () => {
+    const l = layout()
+    put(join(l.user, 'assistants', 'legacy.bin'))
+    const result = await eraseDeleteAllResidue({ ...hostFor(l), partitionId: () => null })
+    expect(result).toEqual({ ok: false, failed: ['assistants'] })
   })
 })

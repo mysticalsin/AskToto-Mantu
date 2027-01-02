@@ -63,7 +63,8 @@ export function settleDismissals<T>(field: ProvenantField<T>, fp: DismissFp): Pr
         date: next.date,
         source_file: next.source_file,
         confidence: next.confidence ?? 'INFERRED',
-        state: next.source_file === '' ? 'pinned' : 'extracted',
+        // No source and not inferred is a value the user typed; a migrated value of unknown origin is inferred.
+        state: next.source_file === '' && next.confidence !== 'INFERRED' ? 'pinned' : 'extracted',
         superseded: pushSuperseded(others, demoted, next.value, sameValue)
       }
     }

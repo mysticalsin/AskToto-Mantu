@@ -139,13 +139,12 @@ export function leanReleasePlan({
     ...(developerId
       ? [node('Check the Developer ID signing secrets', 'scripts/check-release-secrets.mjs', ['mac-developer-id'])]
       : []),
-    node('Embed the Cloudflare key (when authorised)', 'scripts/embed-cloudflare-key.mjs'),
+    node('Refuse a leftover Cloudflare key bundle', 'scripts/check-no-cloudflare-key.mjs'),
     node(
       'Embed the Operator enrolment blob (when a token is provided)',
       'scripts/embed-operator-enroll-token.mjs',
       qaIdentity ? ['--qa'] : []
     ),
-    node('Validate the embedded Cloudflare key', 'scripts/check-cloudflare-key-valid.mjs'),
     ...(mac
       ? [
           node('Provision the Electron distribution', 'scripts/provision-electron-dist.mjs', [arch]),
@@ -154,6 +153,7 @@ export function leanReleasePlan({
           node('Provision managed Node', 'scripts/fetch-managed-node.mjs', ['mac'])
         ]
       : [
+          node('Build the Windows helper', 'scripts/build-win-helper.mjs'),
           node('Provision managed Node and the VC++ runtime', 'scripts/fetch-managed-node.mjs', ['win'])
         ]),
     { name: 'Build the Intelligence bundle', command: 'npm', args: ['run', 'build:intelligence'] },
@@ -177,10 +177,15 @@ export function leanReleasePlan({
     },
     // electron-builder flips the fuses right before signing, after afterPack, so only the finished package can prove them.
     node('Check the Electron fuses in the package', 'scripts/check-electron-fuses.mjs', [appDir]),
-    node('Check the embedded Cloudflare key in the package', 'scripts/check-embedded-cloudflare-key.mjs', [appDir]),
+    node('Check the package has no Cloudflare key', 'scripts/check-no-cloudflare-key.mjs', [appDir]),
     node('Check the embedded enrolment blob in the package', 'scripts/check-embedded-operator-enroll.mjs', [appDir]),
     ...(developerId
-      ? [node('Verify the Developer ID signature and notarization', 'scripts/verify-signing.mjs', [outputDir, '--require-notarized'])]
+      ? [
+          node('Verify the Developer ID signature and notarization', 'scripts/verify-signing.mjs', [
+            outputDir,
+            '--require-notarized'
+          ])
+        ]
       : []),
     // The QA identity build ships a zip only; the measurement reads the unsigned DMG or Setup it was written for.
     ...(qaIdentity

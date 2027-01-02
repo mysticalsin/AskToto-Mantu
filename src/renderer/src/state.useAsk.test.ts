@@ -22,7 +22,9 @@
  * (dependency-array-aware) stand-in -- no DOM, no React runtime, just enough to exercise the real
  * production code in src/renderer/src/state.ts under the timing model the bug actually depends on.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { RecapWriteCoordinator, beginOwnedMeetingExit, persistRecapOnExit } from './lib/recap-write-coordinator'
+import { recapPersistAction } from './lib/transcript'
 import type { AttachmentView } from '@shared/attachments'
 import type { StreamDelta, StreamDone, StreamError, StreamMeta } from '@shared/ipc'
 
@@ -276,6 +278,7 @@ describe('useAsk follow-up turns replace, never concatenate', () => {
     toto.__fireDelta({ id: id2, text: 'NO-' })
     await host.__settle()
     toto.__fireDelta({ id: id2, text: 'IDEA' })
+    await new Promise((resolve) => setTimeout(resolve, 120)) // later chunks land with their batch, not per frame
     await host.__settle()
 
     expect(view.result.answer?.text).toBe('NO-IDEA')
@@ -975,5 +978,176 @@ describe('G54 composer attachments ride only the owner typed send', () => {
     await host.__settle()
     expect(lastSent()).toMatchObject({ attachmentIds: ['cccccccc'], attachmentConversationKey: 'dock' })
     expect(heldIds()).toEqual([])
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// Streamed text is grouped before it reaches React: each publish re-renders the app root and re-lexes the
+// answer, which a 2-core PC cannot do 60 times a second.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────
+describe('streamed text batching', () => {
+  let toto: TotoStub
+  const frame = globalThis.requestAnimationFrame
+  const globals = globalThis as unknown as { metisPerf?: unknown }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    // A real 60 Hz frame, so the publish rate measured here is the one a screen would see.
+    globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 16) as unknown as number
+    // The rate off the low tiers must not depend on the runner's core count.
+    vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 })
+    host.__reset()
+    toto = installTotoStub()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    globalThis.requestAnimationFrame = frame
+    vi.unstubAllGlobals()
+    delete globals.metisPerf
+  })
+
+  async function start(tier: string): Promise<{ view: { result: ReturnType<typeof useAsk> }; id: string }> {
+    globals.metisPerf = { deviceTier: tier }
+    const view = renderAsk()
+    const id = view.result.run({ mode: 'ask', prompt: 'q' })
+    await vi.advanceTimersByTimeAsync(0)
+    return { view, id }
+  }
+
+  /** 60 tokens a second for one second; returns how many different texts were published. */
+  async function publishesPerSecond(tier: string): Promise<number> {
+    const { view, id } = await start(tier)
+    const seen = new Set<string>()
+    for (let i = 0; i < 60; i++) {
+      toto.__fireDelta({ id, text: `t${i} ` })
+      await vi.advanceTimersByTimeAsync(1000 / 60)
+      seen.add(view.result.answer?.text ?? '')
+    }
+    return seen.size
+  }
+
+  it.each(['low-end', 'ultra-low-end'])('publishes about 12 times a second on the %s tier', async (tier) => {
+    const count = await publishesPerSecond(tier)
+    expect(count).toBeGreaterThanOrEqual(10)
+    expect(count).toBeLessThanOrEqual(14)
+  })
+
+  it('publishes about 30 times a second elsewhere', async () => {
+    const count = await publishesPerSecond('high-end')
+    expect(count).toBeGreaterThanOrEqual(20)
+    expect(count).toBeLessThanOrEqual(31)
+  })
+
+  it('shows the first chunk at once', async () => {
+    const { view, id } = await start('low-end')
+    toto.__fireDelta({ id, text: 'First' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.result.answer?.text).toBe('First')
+  })
+
+  it.each(['done', 'stop', 'error'])('shows the exact full text at once on %s', async (end) => {
+    const { view, id } = await start('low-end')
+    for (const text of ['One ', 'two ', 'three']) toto.__fireDelta({ id, text })
+    if (end === 'done') toto.__fireDone({ id })
+    else if (end === 'error') toto.__fireError({ id, message: 'Interrupted' })
+    else view.result.cancel('user')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.result.answer?.text).toBe('One two three')
+  })
+
+  it('never loses or reorders a character, however the text is cut and timed', async () => {
+    let seed = 7
+    const random = (n: number): number => (seed = (seed * 48271) % 2147483647) % n
+    const full = Array.from({ length: 400 }, (_, i) => `word${i}${i % 9 === 0 ? '\n\n' : ' '}é😀`).join('')
+    const { view, id } = await start('low-end')
+    for (let at = 0; at < full.length; ) {
+      const size = 1 + random(40)
+      toto.__fireDelta({ id, text: full.slice(at, at + size) })
+      at += size
+      await vi.advanceTimersByTimeAsync(random(120))
+      expect(full.startsWith(view.result.answer?.text ?? '')).toBe(true)
+    }
+    toto.__fireDone({ id })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.result.answer?.text).toBe(full)
+  })
+})
+
+describe('a summary still being written when the next meeting starts', () => {
+  let toto: TotoStub
+
+  beforeEach(() => {
+    host.__reset()
+    toto = installTotoStub()
+  })
+
+  const leave = (view: ReturnType<typeof renderAsk>, runId: string, writes: Array<[string, string]>) =>
+    beginOwnedMeetingExit(view.result.cancel, (snapshot) => {
+      void persistRecapOnExit({
+        action: recapPersistAction(snapshot, { ownerId: '1', runId, file: null, priorText: '' }, '1'),
+        path: Promise.resolve('first.md'),
+        isPersisted: () => false,
+        markPersisted: () => {},
+        create: async () => null,
+        update: async (_path, text, status) => {
+          writes.push([text, status])
+          return { ok: true }
+        },
+        coordinator: new RecapWriteCoordinator()
+      })
+    })
+
+  it('runs on and is written whole into the meeting that was left', async () => {
+    const view = renderAsk()
+    const writes: Array<[string, string]> = []
+    const id = view.result.run({ mode: 'recap' })
+    await host.__settle()
+    toto.__fireDelta({ id, text: 'Title: First\nDecisions: ship' })
+    leave(view, id, writes)
+    view.result.run({ mode: 'answer', prompt: 'a question in the next meeting' })
+    await host.__settle()
+    toto.__fireDelta({ id, text: ' on Friday.' })
+    toto.__fireDone({ id })
+    await host.__settle()
+
+    expect(toto.cancel).not.toHaveBeenCalled()
+    expect(writes).toEqual([
+      ['Title: First\n', 'incomplete'],
+      ['Title: First\nDecisions: ship on Friday.', 'complete']
+    ])
+  })
+
+  it('keeps every line of the earlier summary when a retry is left before its first word', async () => {
+    const view = renderAsk()
+    const writes: string[] = []
+    const id = view.result.run({ mode: 'recap' })
+    await host.__settle()
+    const priorText = 'Title: Earlier\nDecisions: ship'
+    beginOwnedMeetingExit(view.result.cancel, (snapshot) => {
+      void persistRecapOnExit({
+        action: recapPersistAction(snapshot, { ownerId: '1', runId: id, file: null, priorText }, '1'),
+        path: Promise.resolve('first.md'),
+        isPersisted: () => false,
+        markPersisted: () => {},
+        create: async () => null,
+        update: async (_path, text) => {
+          writes.push(text)
+          return { ok: true }
+        },
+        coordinator: new RecapWriteCoordinator()
+      })
+    })
+    await host.__settle()
+
+    expect(writes).toEqual([priorText])
+  })
+
+  it('is cancelled when no save asks for it', async () => {
+    const view = renderAsk()
+    const id = view.result.run({ mode: 'recap' })
+    await host.__settle()
+    beginOwnedMeetingExit(view.result.cancel, () => {})
+
+    expect(toto.cancel).toHaveBeenCalledExactlyOnceWith(id)
   })
 })

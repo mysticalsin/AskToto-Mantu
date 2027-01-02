@@ -5,16 +5,7 @@
  * and SHA-256 digest before atomic rename. Disk headroom is checked before any network transfer.
  */
 import { createHash } from 'node:crypto'
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  rmSync,
-  statSync,
-  statfsSync,
-  writeFileSync
-} from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs'
 import { rename, rm, stat } from 'node:fs/promises'
 
 async function renameWithRetry(from: string, to: string, maxAttempts = 4): Promise<void> {
@@ -57,7 +48,9 @@ async function atomicReplace(partial: string, dest: string): Promise<void> {
 import { cpus, totalmem } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { appFetch } from './net/app-request'
+import { isNetworkFailure } from '@shared/bundle-response'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   WHISPER_DEVICE_TIERS,
@@ -73,11 +66,15 @@ import {
   type WhisperTierFile
 } from '@shared/whisper-device-tier'
 import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
+import { bytesOnDisk, continuesPart, openResumablePart, proxyFetch } from './resumable-part'
 import { packagedParakeetRuntimeAvailable } from './features/components/speech-pack/package-runtime-state'
 import { hostAllowed } from './net/egress-policy'
+import { chosenTierFirst, readChosenTier } from './speech-chosen-tier'
+import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlockedNow } from './speech-downloads-blocked'
 import * as storeMod from './store'
 import * as loggerMod from './logger'
 import { parakeetRelease, type WhisperSherpaFiles } from './parakeet'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
 const REQUEST_TIMEOUT_MS = 60_000
@@ -109,9 +106,11 @@ export interface WhisperProvisionerDeps {
   readSpecs: (refreshMemory: boolean) => Promise<DeviceHardwareSpecs>
   runtimeAvailable: () => Promise<boolean>
   isCloudOnly: () => boolean
+  /** Why the company allows no download now: `localSpeechPack: blocked`, or a policy that cannot be verified. */
+  downloadsBlocked?: () => boolean | string | Promise<boolean | string>
   egressAllowed: (host: string) => boolean
   selectedEngine: () => string
-  fetchImpl: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>
+  fetchImpl: (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<Response>
   releaseHost: () => Promise<void>
   audit: (event: WhisperTierAuditEvent, data: Record<string, unknown>) => void
   log: { info: (...args: unknown[]) => void; warn: (...args: unknown[]) => void }
@@ -132,9 +131,7 @@ export function whisperDeviceUserError(error: unknown): string {
   if (/sha256|did not verify|expected /i.test(text)) return VERIFY_ERROR
   const leaked = /\/Users|\\Users|Application Support|[A-Za-z]:\\/.test(text)
   if (leaked && /\b(ENOENT|EACCES|EPERM|ENOSPC|EIO)\b/.test(text)) return SAVE_ERROR
-  if (/\b(ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN)\b|network|offline|fetch failed/i.test(text)) {
-    return CONNECTION_ERROR
-  }
+  if (isNetworkFailure(text) || /network|offline/i.test(text)) return CONNECTION_ERROR
   if (leaked || /[\\/]/.test(text)) return GENERIC_ERROR
   return text.length > 0 && text.length <= 240 ? text : GENERIC_ERROR
 }
@@ -159,16 +156,6 @@ export function readFreeDiskBytes(targetDir: string): number | null {
   } catch {
     return null
   }
-}
-
-function sha256Of(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(path)
-    stream.on('data', (chunk: string | Buffer) => hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
 }
 
 function abortedError(signal: AbortSignal): Error {
@@ -212,7 +199,6 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
   let lastError: string | undefined
   let inFlight: Promise<InstalledWhisperTier | null> | null = null
   let stopDownload: AbortController | null = null
-  let transferSeq = 0
   let memoryRefreshedOnce = false
 
   function tierDir(tierId: WhisperDeviceTierId): string {
@@ -275,7 +261,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     if (pending) return pending
     const task = (async (): Promise<boolean> => {
       try {
-        const digest = await sha256Of(path)
+        const digest = await sha256OfFile(path)
         if (digest !== spec.sha256) {
           verifiedCache.delete(path)
           return false
@@ -307,7 +293,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     for (const tierId of WHISPER_TIER_PRIORITY) {
       if (await isTierVerified(tierId)) found.push(tierId)
     }
-    return found
+    return chosenTierFirst(found, deps.rootDir())
   }
 
   async function readSpecsFreshIfNeeded(): Promise<DeviceHardwareSpecs> {
@@ -363,14 +349,13 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     spec: WhisperDeviceTierSpec,
     file: WhisperTierFile,
     dest: string,
-    seq: number,
     onChunk: (n: number) => void,
     parent: AbortSignal
   ): Promise<void> {
     parent.throwIfAborted()
     mkdirSync(dirname(dest), { recursive: true })
-    const partial = `${dest}.${seq}.partial`
-    for (const stale of [partial, `${dest}.partial`]) await rm(stale, { force: true }).catch(() => undefined)
+    const partial = `${dest}.part`
+    const resume = await openResumablePart(partial, file.bytes)
 
     const ctrl = new AbortController()
     const stopParent = (): void => {
@@ -389,12 +374,14 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     let outputClosed: Promise<void> | undefined
     try {
       const url = whisperTierFileUrl(spec, file)
-      const res = await deps.fetchImpl(url, { signal: ctrl.signal })
+      const res = await deps.fetchImpl(url, { signal: ctrl.signal, headers: resume.headers })
       if (ctrl.signal.aborted) throw abortedError(ctrl.signal)
       if (!res.ok) throw new Error(`${file.filename}: HTTP ${res.status}`)
+      const appending = await continuesPart(res, resume)
+      const kept = appending ? resume.have : 0
       const header = res.headers.get('content-length')
       const declared = header === null ? Number.NaN : Number(header)
-      if (Number.isFinite(declared) && declared !== file.bytes) {
+      if (Number.isFinite(declared) && declared !== file.bytes - kept) {
         const error = new Error(`${file.filename}: server declared ${declared} bytes, expected ${file.bytes}`)
         ctrl.abort(error)
         await res.body?.cancel(error).catch(() => undefined)
@@ -403,9 +390,10 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
       if (!res.body) throw new Error(`${file.filename}: response carried no body`)
 
       const reader = res.body.getReader()
-      const hash = createHash('sha256')
-      let receivedBytes = 0
-      const writer = createWriteStream(partial, { autoClose: true, emitClose: true })
+      const hash = appending ? resume.hash : createHash('sha256')
+      let receivedBytes = kept
+      if (kept) onChunk(kept)
+      const writer = createWriteStream(partial, { flags: appending ? 'a' : 'w', autoClose: true, emitClose: true })
       outputClosed = new Promise<void>((resolve) => writer.once('close', resolve))
       arm(IDLE_TIMEOUT_MS, `${file.filename}: stalled mid-download`)
 
@@ -441,14 +429,15 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
       }
       const digest = hash.digest('hex')
       if (digest !== file.sha256) {
+        await rm(partial, { force: true }).catch(() => undefined)
         throw new Error(`${file.filename}: sha256 did not verify`)
       }
       await atomicReplace(partial, dest)
       const st = await stat(dest)
       verifiedCache.set(dest, { size: st.size, mtimeMs: st.mtimeMs, sha256: digest })
     } catch (error) {
+      // What arrived stays for the next try; bytes that cannot be right are dropped when it opens.
       if (outputClosed) await outputClosed.catch(() => undefined)
-      await rm(partial, { force: true }).catch(() => undefined)
       throw error
     } finally {
       if (timer) clearTimeout(timer)
@@ -463,6 +452,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
 
     const controller = new AbortController()
     stopDownload = controller
+    activeDownloadTierId = options.explicit ? null : 'whisper-base' // kept after a failure: the error is this size's
 
     const run = (async (): Promise<InstalledWhisperTier | null> => {
       try {
@@ -489,8 +479,9 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
 
         const specs = await readSpecsFreshIfNeeded()
         if (controller.signal.aborted) return null
-        const rec = recommendWhisperDeviceTier(specs)
-        const spec = tiers[rec.tierId]
+        // By itself Métis fetches the one model Settings marks as picked: Base. A larger size is the person's own pick.
+        const spec = tiers[options.explicit ? recommendWhisperDeviceTier(specs).tierId : 'whisper-base']
+        activeDownloadTierId = spec.id
 
         if (await isTierVerified(spec.id)) {
           if (controller.signal.aborted) return null
@@ -502,11 +493,23 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
           return { tier: spec, files: filesForTier(spec) }
         }
         if (controller.signal.aborted) return null
+        const blocked = await deps.downloadsBlocked?.()
+        const kept = await bytesOnDisk(tierDir(spec.id), spec.files)
+        if (controller.signal.aborted) return null
+        if (blocked) {
+          status = 'error'
+          lastError = typeof blocked === 'string' ? blocked : SPEECH_DOWNLOADS_BLOCKED
+          return null
+        }
 
-        assertDiskHeadroom(spec.totalBytes, specs.freeDiskBytes ?? null)
+        try {
+          assertDiskHeadroom(spec.totalBytes - kept, specs.freeDiskBytes ?? null)
+        } catch (error) {
+          status = 'error'
+          lastError = whisperDeviceUserError(error)
+          throw error
+        }
 
-        const seq = ++transferSeq
-        activeDownloadTierId = spec.id
         status = 'downloading'
         lastError = undefined
         bytesTotal = spec.totalBytes
@@ -533,7 +536,6 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
               spec,
               file,
               dest,
-              seq,
               (chunkBytes) => {
                 completedBytes += chunkBytes
                 bytesDone = Math.min(bytesTotal, completedBytes)
@@ -566,7 +568,6 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
         }
       } finally {
         if (stopDownload === controller) stopDownload = null
-        activeDownloadTierId = null
       }
     })()
 
@@ -592,16 +593,26 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
   ): Promise<InstalledWhisperTier | null> {
     if (deps.selectedEngine() !== 'whisper') return null
     if (options.resetUserRemoved) setUserRemoved(false)
-    if (isUserRemoved()) return null
+    // A size the person picked is never followed by a second, automatic download.
+    if (isUserRemoved() || (await readChosenTier(deps.rootDir()))) return null
     if (!(await deps.runtimeAvailable())) return null
     if (deps.isCloudOnly()) return null
-    if (!deps.egressAllowed(HUGGINGFACE_HOST)) return null
+    // A size already here and usable is enough: an earlier version may have installed a larger one by itself.
+    const existing = await bestInstalledWhisperTier()
+    if (existing) return existing
+    // A blocked host is left to installTier, which records why; a silent return read as "still downloading".
     try {
       return await installTier({ explicit: false })
     } catch (error) {
       deps.log.warn('[whisper-tier] auto-install skipped:', whisperDeviceUserError(error))
       return null
     }
+  }
+
+  /** Stop on a model card: what arrived stays for the next try, and nothing restarts it by itself. */
+  function stopWhisperDownload(): void {
+    setUserRemoved(true)
+    stopDownload?.abort(new Error('stopped'))
   }
 
   async function removeWhisperDeviceModels(): Promise<void> {
@@ -713,8 +724,8 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
       recommendedTierId: rec.tierId,
       installedTierId: null,
       activeTierId: null,
-      label: rec.spec.label,
-      bytesTotal: rec.spec.totalBytes,
+      label: tiers[(status === 'error' && activeDownloadTierId) || rec.tierId].label,
+      bytesTotal: tiers[(status === 'error' && activeDownloadTierId) || rec.tierId].totalBytes,
       bytesDone: 0,
       progress: 0,
       ramGB: rec.ramGB,
@@ -731,6 +742,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     ensureBestWhisperForDevice,
     installRecommendedWhisperTier: installTier,
     maybeAutoInstallBestWhisperForDevice,
+    stopWhisperDownload,
     removeWhisperDeviceModels,
     getWhisperDeviceTierState
   }
@@ -760,9 +772,10 @@ const defaultProvisioner = createWhisperDeviceProvisioner({
   readSpecs: readDefaultDeviceSpecs,
   runtimeAvailable: packagedParakeetRuntimeAvailable,
   isCloudOnly: () => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})),
+  downloadsBlocked: speechDownloadsBlockedNow,
   egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
   selectedEngine: () => storeMod.getSettings?.().asrEngine ?? 'parakeet',
-  fetchImpl: (url, init) => net.fetch(url, init),
+  fetchImpl: proxyFetch((url, init) => appFetch(url, init)),
   releaseHost: parakeetRelease,
   audit: (event, data) => loggerMod.auditLog?.(event, data),
   log: loggerMod.mainLog
@@ -781,6 +794,7 @@ export const installRecommendedWhisperTier = (options?: {
 export const maybeAutoInstallBestWhisperForDevice = (options?: {
   resetUserRemoved?: boolean
 }): Promise<InstalledWhisperTier | null> => defaultProvisioner.maybeAutoInstallBestWhisperForDevice(options)
+export const stopWhisperDownload = (): void => defaultProvisioner.stopWhisperDownload()
 export const removeWhisperDeviceModels = (): Promise<void> => defaultProvisioner.removeWhisperDeviceModels()
 export const getWhisperDeviceTierState = (): Promise<WhisperDeviceTierState> =>
   defaultProvisioner.getWhisperDeviceTierState()

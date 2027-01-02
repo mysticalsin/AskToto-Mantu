@@ -23,7 +23,7 @@ const bounds = {
 
 describe('compiled Electron speech worker incremental record path', () => {
   it('canonicalizes and issues a one-use receipt through the built worker thread', async () => {
-    expect(process.versions.electron).toBe('43.8.3')
+    expect(process.versions.electron).toBe('43.10.1')
     const service = createMeetingSpeechPersistenceService({
       readLimits: () => limits,
       readBounds: () => bounds,

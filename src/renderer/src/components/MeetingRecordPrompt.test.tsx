@@ -21,6 +21,15 @@ describe('MeetingRecordPrompt', () => {
     expect(html).toContain('data-meeting-record-dismiss')
   })
 
+  it('marks Record, and only Record, as a click that may start listening', () => {
+    const html = renderToStaticMarkup(
+      <MeetingRecordPrompt payload={payload} listening={false} onRecord={vi.fn()} onDismiss={vi.fn()} />
+    )
+    const marked = html.match(/<button[^>]*data-metis-meeting-start[^>]*>/g) ?? []
+    expect(marked).toHaveLength(1)
+    expect(marked[0]).toContain('data-meeting-record-accept')
+  })
+
   it('renders nothing once listening is already active', () => {
     const html = renderToStaticMarkup(
       <MeetingRecordPrompt payload={payload} listening={true} onRecord={vi.fn()} onDismiss={vi.fn()} />

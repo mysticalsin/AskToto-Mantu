@@ -7,6 +7,7 @@ import {
   createImportJobView,
   createImportJobsSnapshotScopeGuard,
   emptyImportJobsSnapshot,
+  readAgainAfterSettingsChange,
   readImportJobsSnapshot,
   trackMainDocument
 } from './import-jobs-snapshot-ipc'
@@ -238,5 +239,27 @@ describe('import jobs IPC snapshot boundary', () => {
     const settingsGuard = captureScope()!
     state.settingsEpoch += 1
     expect(settingsGuard()).toBe(false)
+  })
+
+  it('reads once more when a settings change overlapped the read, so the page is not told there is nothing', async () => {
+    const { state, captureScope } = fixture()
+    let reads = 0
+    const readSnapshot = async (): Promise<ImportJobsSnapshot> => {
+      if (++reads === 1) state.settingsEpoch += 1
+      return completeSnapshot
+    }
+    await expect(
+      readAgainAfterSettingsChange(
+        () =>
+          readImportJobsSnapshot(
+            () => true,
+            captureScope,
+            readSnapshot,
+            () => view
+          ),
+        () => state.settingsEpoch
+      )
+    ).resolves.toEqual({ ...completeSnapshot, jobs: [view] })
+    expect(reads).toBe(2)
   })
 })

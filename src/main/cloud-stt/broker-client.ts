@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import WebSocket from 'ws'
 import { z } from 'zod'
 import { parseOperatorLicense } from '../../shared/operator-license'
+import { getActiveEgressAllowlist, hostAllowed, notifyEgressBlocked, requestHostname } from '../net/egress-policy'
 import { operatorHmacHeaders } from '../operator-hmac-sign'
 
 export const SPEECH_BROKER_MAX_REQUEST_BYTES = 8_192
@@ -201,7 +202,7 @@ export type BrokerFailureCode =
   | 'TIMEOUT'
   | 'CANCELLED'
   | 'UNKNOWN_ALLOCATION'
-export type BrokerResult<T> = { ok: true; value: T } | { ok: false; code: BrokerFailureCode }
+export type BrokerResult<T> = { ok: true; value: T } | { ok: false; code: BrokerFailureCode; error?: string }
 
 export function normalizeSpeechOperatorOrigin(raw: string): string | null {
   try {
@@ -226,6 +227,8 @@ export type SpeechBrokerClientOptions = {
   operatorUrl: string
   operatorLicenseToken: string
   deviceIdHash: string
+  /** Optional managed egress allowlist override; defaults to the active policy installed by egress-guard.ts. */
+  egressAllowlist?: readonly string[] | null
   fetchImpl?: typeof fetch
   WebSocketImpl?: typeof WebSocket
   now?: () => number
@@ -468,6 +471,17 @@ export class SpeechBrokerClient {
     }
     const url = new URL(`/v1/speech/sessions/${session.sessionId}/tracks/${track}`, this.origin!)
     url.protocol = 'wss:'
+    const targetHost = requestHostname(url)
+    const allowlist = this.options.egressAllowlist ?? getActiveEgressAllowlist()
+    if (targetHost === null || !hostAllowed(targetHost, allowlist)) {
+      if (targetHost !== null) notifyEgressBlocked(targetHost, 'websocket')
+      scope.value.cleanup()
+      return {
+        ok: false,
+        code: 'WS_CONNECT',
+        error: 'Cloud STT connection is blocked by the managed network policy.'
+      }
+    }
     return new Promise((resolve) => {
       let socket: WebSocket
       try {

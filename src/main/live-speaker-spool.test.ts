@@ -42,11 +42,43 @@ describe('live-speaker-spool', () => {
     ]
 
     const res = realignSavedLinesWithDiarization(savedLines, timeline, segments)
-    expect(res.lines[0].name).toBe('Speaker 1')
+    expect(res.lines[0].name).toBe('Sarah Chen') // a confirmed name is never overwritten
     expect(res.lines[1].speaker).toBe('you')
-    expect(res.lines[2].name).toBe('Speaker 2')
-    expect(res.lines[3].name).toBe('Speaker 1')
+    // A summary written at Stop uses the live numbers, so a voice keeps the number most of its lines had.
+    expect(res.lines[2].name).toBe('Speaker 1')
+    expect(res.lines[3].name).toBe('Speaker 3')
     expect(res.lines[4].name).toBe('Manual Name')
-    expect(res.preservedBindings.get('Speaker 1')).toBe('Sarah Chen')
+    expect(res.preservedBindings.get('Speaker 3')).toBe('Sarah Chen')
+  })
+})
+
+describe('live-speaker-spool: names after Stop', () => {
+  const t0 = 1_700_000_000_000
+  const sixSeconds = new Float32Array(16_000 * 6)
+  const oneVoice = (endSec: number) => [{ startSec: 0, endSec, speaker: 'Speaker 1', overlap: false }]
+  const them = (name: string, at: number) => ({ speaker: 'them' as const, name, text: 'a line', t: at })
+
+  it('never gives a line past the recording limit the label of a speaker from the recorded part', () => {
+    const spool = createLiveSpeakerSpool({ maxMinutes: 1 })
+    for (let s = 6; s <= 120; s += 6) spool.append('k', sixSeconds, t0 + s * 1000)
+    const taken = spool.takeForDiarization('k')!
+    const lines = [them('Speaker 2', t0 + 6000), them('Speaker 1', t0 + 65_000), them('Speaker 1', t0 + 110_000)]
+    const res = realignSavedLinesWithDiarization(lines, taken.timeline, oneVoice(taken.timeline.at(-1)!.endSec))
+    // The recorded voice keeps its own live number, so no new "Speaker 101" appears for the later lines.
+    expect(res.lines.map((l) => l.name)).toEqual(['Speaker 2', 'Speaker 1', 'Speaker 1'])
+  })
+
+  it('keeps a name the screen or a person confirmed', () => {
+    const spool = createLiveSpeakerSpool({ maxMinutes: 8 })
+    spool.append('k', sixSeconds, t0 + 6000)
+    spool.append('k', sixSeconds, t0 + 60_000)
+    const taken = spool.takeForDiarization('k')!
+    const segments = [
+      { startSec: 0, endSec: 6, speaker: 'Speaker 1', overlap: false },
+      { startSec: 6.25, endSec: 12.25, speaker: 'Speaker 2', overlap: false }
+    ]
+    const lines = [them('Ada Quill', t0 + 6000), them('Ada Quill', t0 + 60_000)]
+    const res = realignSavedLinesWithDiarization(lines, taken.timeline, segments)
+    expect(res.lines.map((l) => l.name)).toEqual(['Ada Quill', 'Ada Quill'])
   })
 })

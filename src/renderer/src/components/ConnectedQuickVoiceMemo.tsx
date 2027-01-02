@@ -5,8 +5,10 @@ import {
   type BarSpeakToWriteController,
   type BarSpeakToWriteState
 } from '../lib/bar-speak-to-write'
+import { VOICE_MEMO_MAX_MS, VOICE_MEMO_SEGMENT_MS } from '../lib/bar-speak-audio'
 import { QuickVoiceMemoButton } from './QuickVoiceMemoButton'
 import { isWindows } from '../lib/keys'
+import { sherpaSpeakFeeds } from '../lib/speak-engines'
 
 export interface ConnectedQuickVoiceMemoProps {
   disabled?: boolean
@@ -16,6 +18,9 @@ export interface ConnectedQuickVoiceMemoProps {
 export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: ConnectedQuickVoiceMemoProps): JSX.Element {
   const [status, setStatus] = useState<BarSpeakToWriteState>('idle')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const incompleteRef = useRef(false)
   const durationRef = useRef(0)
   const startedAtRef = useRef<number | null>(null)
   const manualStopRef = useRef(false)
@@ -37,6 +42,8 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
         .split(/[.!?\n]/)[0]
         ?.trim()
         .slice(0, 60) || 'Voice memo'
+    // The recorder is idle by now, so the write needs its own flag for the button to stay busy.
+    setSaving(true)
     try {
       const created = await createMemo({
         title,
@@ -46,15 +53,21 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
         tags: ['memo']
       })
       if (!created) {
+        setNotice(null)
         setErrorMessage('Could not save voice memo.')
         return false
       }
       setErrorMessage(null)
+      if (incompleteRef.current) setNotice('Saved, but part could not be transcribed')
+      else if (durationSec * 1000 >= VOICE_MEMO_MAX_MS - 1000) setNotice('10 minute limit reached, memo saved')
       onSavedRef.current?.()
       return true
     } catch {
+      setNotice(null)
       setErrorMessage('Could not save voice memo.')
       return false
+    } finally {
+      setSaving(false)
     }
   }, [])
 
@@ -80,6 +93,12 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
 
   useEffect(() => {
     const controller = createBarSpeakToWriteController({
+      maxDurationMs: VOICE_MEMO_MAX_MS,
+      segmentMs: VOICE_MEMO_SEGMENT_MS,
+      onMicNotice: setNotice,
+      onIncomplete: () => {
+        incompleteRef.current = true
+      },
       getAsrBackend: () => settingsRef.current?.asrEngine,
       getLanguage: () => settingsRef.current?.asrLanguage,
       getMicDeviceId: () => settingsRef.current?.micDeviceId,
@@ -88,10 +107,7 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
       appleSpeechFeed: !isWindows
         ? (samples, speaker, startedAt, partial) => window.toto.appleSpeechFeed(samples, speaker, startedAt, partial)
         : undefined,
-      whisperSherpaFeed: (samples, speaker, startedAt, partial, language) =>
-        window.toto.whisperSherpaFeed(samples, speaker, startedAt, partial, language),
-      cohereSherpaFeed: (samples, speaker, startedAt, partial, language) =>
-        window.toto.cohereSherpaFeed(samples, speaker, startedAt, partial, language),
+      ...sherpaSpeakFeeds(),
       onStateChange: (next, msg) => {
         setStatus(next)
         if (next === 'error') {
@@ -126,17 +142,26 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
     })
     controllerRef.current = controller
     return () => {
-      controller.dispose()
+      // Closing the panel must not throw away what was said: stop, which saves, then release. A memo already being
+      // transcribed has released the microphone and is left to finish.
+      const state = controller.getState()
+      if (state === 'listening') void controller.stop().finally(() => controller.dispose())
+      else if (state !== 'transcribing') controller.dispose()
       controllerRef.current = null
     }
   }, [persistTranscript])
 
+  const busy = status === 'transcribing' || saving
   return (
     <QuickVoiceMemoButton
       recording={status === 'listening'}
-      disabled={disabled || status === 'transcribing'}
+      disabled={disabled || busy}
+      transcribing={busy}
       errorMessage={errorMessage}
+      notice={notice}
       onStartRecording={async () => {
+        setNotice(null)
+        incompleteRef.current = false
         durationRef.current = 0
         startedAtRef.current = Date.now()
         setErrorMessage(null)

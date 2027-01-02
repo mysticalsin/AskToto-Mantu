@@ -90,7 +90,7 @@ const REASONS = [
   },
   {
     match: 'transcripts.test.ts',
-    why: 'Plants a real file symlink with a draft-shaped name to prove recovery never follows it. File symlinks need elevation or Developer Mode on Windows; the gateway isSymlink classification itself runs on every platform in gateway.test.ts.'
+    why: 'Plants a real file symlink with a draft-shaped name to prove recovery never follows it. It runs on hosted Windows runners; only a Windows account without the right to create file symlinks (no elevation, no Developer Mode) skips it.'
   },
   {
     match: 'meetings-storage.test.ts',
@@ -98,7 +98,7 @@ const REASONS = [
   },
   {
     match: 'history-actions.test.ts',
-    why: 'Opens and exports a meeting file that is a real FIFO, the kernel-blocking stand-in for a cloud-only read, to prove History settles within the read deadline with the event loop free; and (Q06) asserts the decrypted Open copy is mode 0o444, a POSIX permission bit Windows does not have. Windows has no FIFOs or POSIX modes; the Open and Export copy decoding, missing-file and cloud-only paths run on every platform in the same file.'
+    why: 'Opens and exports a meeting file that is a real FIFO, the kernel-blocking stand-in for a cloud-only read, to prove History settles within the read deadline with the event loop free. Windows has no FIFOs; the Open and Export copy decoding, missing-file and cloud-only paths run on every platform in the same file.'
   },
   {
     match: 'OnboardingExperience.browser.test.ts',
@@ -217,6 +217,27 @@ const REASONS = [
   {
     match: 'main/store.durable-write.test.ts',
     why: 'Tests POSIX directory fsync error recovery after atomic rename; Windows does not support directory fsync semantics.'
+  },
+  {
+    match: 'intune-detect.contract.test.ts',
+    why: 'Runs the real Windows PowerShell against deploy/intune/Detect.ps1: the version table through its function, and the whole script against a per-user and a per-machine exe. Only a Windows host has PowerShell 5.1 and exe version resources; hosted windows-latest runs both cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly two. The same table runs on every platform in the same file.'
+  },
+  {
+    match: 'process/win-helper.contract.test.ts',
+    why: 'Runs the built metis-win-helper.exe beside the real Windows PowerShell. The program compiles and runs on Windows only; hosted windows-latest builds it first and runs all eight cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly eight. The start, refusal and PowerShell second way run on every platform in win-helper.test.ts and beside each caller.'
+  },
+  {
+    match: 'main/history-read.listing.test.ts :: takes a Mac volume that is away for unanswered, not for empty',
+    exact: true,
+    why: 'Asks about a folder under /Volumes, which only a Mac has. The same rule for a Windows drive or share that is away runs on every platform in the same file. win32 is raised by exactly one.'
+  },
+  {
+    match: 'main/win-security.machine-policy.test.ts :: ',
+    why: 'Three cases of the company policy file off Windows: only root may write it (owner and mode bits) and a symbolic link is not followed. Windows has neither; there the owner and the permissions decide, and those cases run on every platform in the same file. win32 is raised by exactly three.'
+  },
+  {
+    match: 'main/import-audio.test.ts :: ',
+    why: 'Two cases about reading a picked file: one takes the read permission away, one makes a slow read with a named pipe. Windows has neither; the same read runs on every platform in the other cases. win32 is raised by exactly two.'
   }
 ]
 
@@ -229,7 +250,6 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // listed in REASONS. A provisioned local Mac keeps the stricter 6.
 // Q09 (2.12) added three cases to the declared opt-in OnboardingExperience browser check (focus on scene change,
 // short-window scroll, managed-lock toggle): +3 on every platform.
-// Q06 added the POSIX read-only Open-copy case to history-actions.test.ts: +1 on win32 only.
 // Q12 added the POSIX-only canned-stderr ffmpeg stand-in case: +1 on win32 only.
 // V08 added three real-FIFO cases to qa-voice-hooks.test.ts (POSIX named pipes): +3 on win32 only.
 // G24 added four win32-only powershell.exe script cases (win-ax-helper.script.test.ts): +4 on darwin and linux.
@@ -240,21 +260,24 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // G2 adds one opt-in live Parakeet case (asr-fixture-wer.contract.test.ts): +1 on every platform.
 // Lowered to the hosted counts measured on PR 698 (run 49891027192): win32 39, darwin 45, linux 49. Every test
 // passed; the old values carried slack that would have hidden new skips.
-const BASELINE = { win32: 39, darwin: hostedCi ? 45 : 35, linux: hostedCi ? 49 : 60 }
+// The Intune detection script added two win32-only powershell.exe cases (intune-detect.contract.test.ts): +2 on
+// darwin and linux.
+// The read-only Open copy, the planted draft symlink and the two locked-page cases now run on Windows (with its own
+// rules and real access denials): win32 is 37.
+// One win32-only live icacls case (win-security.test.ts, ctime after a permission change): +1 on darwin and linux.
+// The Windows helper program added eight win32-only cases (win-helper.contract.test.ts): +8 on darwin and linux.
+// History added one case about a Mac volume that is away (history-read.listing.test.ts): +1 on win32 only.
+// The policy file off Windows added three POSIX-only cases (win-security.machine-policy.test.ts): +3 on win32 only.
+// Two win32-only live cases start the real tools while the person's variables are set, and two ask the real PowerShell
+// about a policy and about programs that count (win-security.test.ts): +4 on darwin and linux.
+// Two POSIX-only cases about reading a picked file (import-audio.test.ts): +2 on win32 only.
+const BASELINE = { win32: 43, darwin: hostedCi ? 60 : 50, linux: hostedCi ? 64 : 75 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4
 const pwshMissing =
   !hostedCi && spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0'], { timeout: 30_000 }).status !== 0
 const reasonFor = (id) => REASONS.find((reason) => (reason.exact ? id === reason.match : id.includes(reason.match)))
-
-const platform = process.platform
-const allowed =
-  BASELINE[platform] === undefined ? undefined : BASELINE[platform] + (pwshMissing ? PWSH_BASELINE_SKIPS : 0)
-if (allowed === undefined) {
-  console.error(`[check:skips] FAIL — no declared skip baseline for platform ${platform}.`)
-  process.exit(1)
-}
 
 const REQUIRED_SUMMARY_COUNTS = [
   'numTotalTestSuites',
@@ -341,8 +364,34 @@ function validateSuppliedReport(report) {
   if (assertions !== report.numTotalTests) failReport('[report:incomplete]')
 }
 
-const reportArgs = process.argv.slice(2)
+const cliArgs = process.argv.slice(2)
+let platformOverride = null
+const reportArgs = []
+for (let i = 0; i < cliArgs.length; i += 1) {
+  const arg = cliArgs[i]
+  if (arg === '--platform') {
+    if (platformOverride !== null || i + 1 >= cliArgs.length) failReport('[report:arguments]')
+    platformOverride = cliArgs[++i]
+  } else if (arg.startsWith('--platform=')) {
+    if (platformOverride !== null) failReport('[report:arguments]')
+    platformOverride = arg.slice('--platform='.length)
+  } else if (arg.startsWith('--')) {
+    failReport('[report:arguments]')
+  } else {
+    reportArgs.push(arg)
+  }
+}
 if (reportArgs.length > 1) failReport('[report:arguments]')
+if (platformOverride !== null && reportArgs.length !== 1) failReport('[report:arguments]')
+
+const platform = platformOverride ?? process.platform
+const allowed = Object.hasOwn(BASELINE, platform)
+  ? BASELINE[platform] + (pwshMissing ? PWSH_BASELINE_SKIPS : 0)
+  : undefined
+if (allowed === undefined) {
+  console.error(`[check:skips] FAIL — no declared skip baseline for platform ${platform}.`)
+  process.exit(1)
+}
 
 const suppliedReport = reportArgs.length === 1
 let reportPath

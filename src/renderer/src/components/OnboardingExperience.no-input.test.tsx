@@ -47,8 +47,10 @@ class MiniNode {
   parentNode: MiniNode | null = null
   ownerDocument: MiniDoc
   namespaceURI: string | null
-  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } &
-    Record<string, string>
+  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } & Record<
+    string,
+    string
+  >
   attributes = new Map<string, string>()
   className = ''
   classList: {
@@ -84,7 +86,10 @@ class MiniNode {
       },
       remove: (...tokens: string[]) => {
         const drop = new Set(tokens)
-        this.className = this.className.split(/\s+/).filter((token) => token && !drop.has(token)).join(' ')
+        this.className = this.className
+          .split(/\s+/)
+          .filter((token) => token && !drop.has(token))
+          .join(' ')
       },
       contains: (token: string) => this.className.split(/\s+/).includes(token)
     }
@@ -176,7 +181,10 @@ class MiniNode {
   }
 
   querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
     const found: MiniNode[] = []
     const visit = (node: MiniNode): void => {
       if (parts.some((part) => matches(node, part))) found.push(node)
@@ -259,7 +267,10 @@ class MiniDoc extends MiniNode {
   }
 
   querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
     const found: MiniNode[] = []
     const visit = (node: MiniNode): void => {
       if (parts.some((part) => matches(node, part))) found.push(node)
@@ -482,9 +493,9 @@ describe('OnboardingExperience does not finish itself', () => {
     })
     for (let second = 0; second < 8; second += 1) await advance(1_000)
     expect(host.textContent).toContain(AI_DETECT_TIMEOUT_COPY)
-    expect(host.textContent).not.toMatch(/not configured yet/i)
+    expect(host.textContent).not.toMatch(/Connect an AI/)
     for (let second = 0; second < 6; second += 1) await advance(1_000)
-    expect(host.textContent).toMatch(/not configured yet/i)
+    expect(host.textContent).toMatch(/Connect an AI/)
   })
 
   it('gives the CLI probe a full 8s after a 6s setup stagger', async () => {
@@ -509,7 +520,7 @@ describe('OnboardingExperience does not finish itself', () => {
           setTimeout(() => {
             resolve({
               providerReady: true,
-              provider: 'cloudflare',
+              provider: 'anthropic',
               cliConnected: {},
               lastClickedCli: null
             })
@@ -535,9 +546,9 @@ describe('OnboardingExperience does not finish itself', () => {
     await advance(2_000)
     expect(verify).toHaveBeenCalledTimes(2)
     expect(host.textContent).not.toContain('settings did not load')
-    expect(host.textContent).not.toContain('Ready: Cloudflare AI connected')
+    expect(host.textContent).not.toContain('Ready: Claude · Anthropic configured')
     await advance(7_000)
-    expect(host.textContent).toContain('Ready: Cloudflare AI connected')
+    expect(host.textContent).toContain('Ready: Claude · Anthropic configured')
     expect(host.textContent).not.toContain('settings did not load')
   })
 

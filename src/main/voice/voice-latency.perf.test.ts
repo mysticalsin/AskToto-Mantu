@@ -167,6 +167,7 @@ function rig(clip: Float32Array, warmOn: boolean) {
     qaIdentity: true,
     getSettings: () => ({ voiceActions: { ...DEFAULT_VOICE_ACTIONS_SETTINGS } }),
     requireAuth: () => true,
+    currentContext: () => ({ authSessionGeneration: 1, contextRevision: 1 }),
     authority: { activeLease: null, hasMeetingReservation: false, hardStop: () => undefined } as never,
     activation: { mintFromHardware: () => true, revokeHardware: () => undefined },
     mainFrame: () => null,

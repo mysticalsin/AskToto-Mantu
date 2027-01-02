@@ -37,7 +37,9 @@ describe('PermissionsSection — screen capture self-check is two passes', () =>
     expect(settingsSrc).toMatch(/const pass = nextScreenCheckPass\(lastCheckPass\)/)
     expect(settingsSrc).toMatch(/window\.toto[\s\S]{0,40}screenCaptureCheck\(pass\)/)
     expect(settingsSrc).toMatch(/Check screen capture/)
-    expect(settingsSrc).toMatch(/Check again with AI/)
+    expect(settingsSrc).toMatch(/Check again on this device/)
+    // The second check reads on device: the card promises no AI and no sent frame.
+    expect(settingsSrc).not.toMatch(/send a frame|Check again with AI|Asking the model/)
   })
 
   it('never turns the self-check into an overlay ask or a teammate send', () => {

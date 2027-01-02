@@ -149,7 +149,9 @@ describe('MQA-283 — Ready\'s honest empty-state line (Métis\'s equivalent of 
 describe('MQA-283 — adding a personal AI provider from Ready is optional, never a gate', () => {
   it('the provider link only renders when onOpenAiSettings was actually passed in', () => {
     expect(experienceSrc).toMatch(/\{onOpenAiSettings && \(/)
-    expect(experienceSrc).toMatch(/onboardingReadinessCopy\(asrReady, aiReady\)/)
+    expect(experienceSrc).toMatch(/onboardingReadinessCopy\(asrReady, aiReady, asrStopped\)/)
+    // The row's own stop, so a failure with no "Try again" (repair or reinstall) counts too.
+    expect(experienceSrc).toContain("asrStopped: asrRow.state === 'action'")
     expect(experienceSrc).toMatch(/\{readinessCopy\.aiAction\}/)
     expect(experienceSrc).not.toMatch(/You'll add a provider key on the next step/)
   })
@@ -166,7 +168,7 @@ describe('MQA-283 — adding a personal AI provider from Ready is optional, neve
 describe('MQA-283 — Replay onboarding in Settings re-arms the same gate a first run uses', () => {
   it('the button patches onboardingDone back to false — no separate replay state to keep in sync', () => {
     expect(settingsSrc).toMatch(/Replay onboarding/)
-    expect(settingsSrc).toMatch(/patch\(\{ onboardingDone: false \}\)/)
+    expect(settingsSrc).toMatch(/setSettings\(\{ onboardingDone: false \}\)/)
   })
 
   it('only enters onboarding after a confirmed save, and keeps a replay failure actionable', () => {
@@ -175,9 +177,9 @@ describe('MQA-283 — Replay onboarding in Settings re-arms the same gate a firs
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
     const block = settingsSrc.slice(start, end)
-    expect(block).toMatch(/const saved = await patch\(\{ onboardingDone: false \}\)/)
+    expect(block).toMatch(/const saved = await window\.toto\.setSettings\(\{ onboardingDone: false \}\)/)
     expect(block).toMatch(/saved\.onboardingDone !== false/)
-    expect(block.indexOf('const saved = await patch({ onboardingDone: false })')).toBeLessThan(
+    expect(block.indexOf('const saved = await window.toto.setSettings({ onboardingDone: false })')).toBeLessThan(
       block.indexOf('haltAllOnboardingAudio()')
     )
     expect(block.indexOf('haltAllOnboardingAudio()')).toBeLessThan(block.indexOf('window.toto.onboardingEnter()'))

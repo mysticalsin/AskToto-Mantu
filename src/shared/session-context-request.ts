@@ -21,6 +21,9 @@ export const SESSION_CONTEXT_MAX_TAIL = 20_000
 /** The tail a suggestion or screen ask uses when it names no size (matches the previous renderer constant). */
 export const SESSION_CONTEXT_DEFAULT_TAIL = 6_000
 
+/** Shown when the line a fact-check was pressed on is gone: another line is never checked in its place. */
+export const STALE_CLAIM_MESSAGE = 'The line this checked is no longer in the transcript. Press Fact-check again.'
+
 export const AskContextRequestSchema = z
   .object({
     kind: z.enum(SESSION_OUTPUT_KINDS),
@@ -29,7 +32,18 @@ export const AskContextRequestSchema = z
     /** Fill the request's `transcript` field (the suggest and screen-fusion shape) from the snapshot. */
     field: z.boolean().optional(),
     /** Refuse the ask when main holds no transcript, instead of sending an empty transcript block. */
-    requireTranscript: z.boolean().optional()
+    requireTranscript: z.boolean().optional(),
+    /**
+     * Which line of the other side a fact-check is about: its commit time, and its utterance id when it has one.
+     * Never its text. Without this, a replay (Retry) would fill the claim from whatever was said last by then.
+     */
+    claim: z
+      .object({
+        t: z.number().int().nonnegative(),
+        utteranceId: z.string().regex(LEDGER_ID_PATTERN).optional()
+      })
+      .strict()
+      .optional()
   })
   .strict()
 export type AskContextRequest = z.output<typeof AskContextRequestSchema>

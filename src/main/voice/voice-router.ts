@@ -26,7 +26,7 @@ import { mayProposeActions, type ContextRecord } from '@shared/context-authority
 import { looksLikeQuestion, parseVoiceUtteranceFrom, startsWithActionVerb } from '@shared/voice/voice-grammar'
 
 export type VoiceRoute =
-  | { kind: 'action'; request: DesktopActionRequest; via: 'grammar' | 'classifier' }
+  | { kind: 'action'; request: DesktopActionRequest; via: 'grammar' | 'classifier'; confirm?: true }
   | { kind: 'ask'; text: string }
   | { kind: 'cancelled' }
   | { kind: 'incomplete'; missing: 'title' | 'query' | 'too_long' }
@@ -101,7 +101,12 @@ export function createVoiceRouter(deps: VoiceRouterDeps): VoiceRouter {
       const utterance = parseVoiceUtteranceFrom(input)
       switch (utterance.kind) {
         case 'action':
-          return { kind: 'action', request: utterance.request, via: 'grammar' }
+          return {
+            kind: 'action',
+            request: utterance.request,
+            via: 'grammar',
+            ...(utterance.confirm ? { confirm: true as const } : {})
+          }
         case 'question':
           return { kind: 'ask', text: utterance.text }
         case 'cancelled':

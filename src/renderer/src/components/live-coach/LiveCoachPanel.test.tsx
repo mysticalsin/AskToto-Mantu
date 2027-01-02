@@ -55,6 +55,22 @@ const html = (
 const count = (haystack: string, needle: string): number => haystack.split(needle).length - 1
 
 describe('LiveCoachPanel', () => {
+  it('says once that there is nothing to add while paused, not twice in two ways', () => {
+    const paused = (nothingNew: boolean): string =>
+      renderToStaticMarkup(
+        createElement(LiveCoachPanel, {
+          variant: 'dock',
+          state: stateOf({ status: 'paused-user' }),
+          nothingNew,
+          onDone: vi.fn(),
+          onNotUseful: vi.fn()
+        })
+      )
+    expect(paused(true)).toContain(LIVE_COACH_COPY.nothingNew)
+    expect(paused(true)).not.toContain(LIVE_COACH_COPY.waiting)
+    expect(paused(false)).toContain(LIVE_COACH_COPY.waiting)
+  })
+
   it('shows one cue card and, under Then ask, the next question', () => {
     const out = html(stateOf({}, cue))
     expect(count(out, 'data-cue-card')).toBe(1)

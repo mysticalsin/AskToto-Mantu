@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, type Mock } from 'vitest'
-import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
+import { pinOverlayOnAllWorkspaces, pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
+import { focusBoundOverlayForAsk } from './windows/overlay-key-window'
 
 type WorkspacePin = (visible: boolean, options: { visibleOnFullScreen: boolean }) => void
 
@@ -38,5 +39,26 @@ describe('pinWindowOnAllWorkspaces', () => {
     pinWindowOnAllWorkspaces(overlay, 'win32')
 
     expect(overlay.setVisibleOnAllWorkspaces).not.toHaveBeenCalled()
+  })
+})
+
+describe('the window that takes the keys of the Ask field', () => {
+  const typingWindow = () => ({
+    ...fakeWindow(),
+    isDestroyed: () => false,
+    setFocusable: vi.fn(),
+    setIgnoreMouseEvents: vi.fn(),
+    show: vi.fn(),
+    focus: vi.fn()
+  })
+
+  it.each(['darwin', 'win32'] as const)('stays the overlay when another window is pinned after it (%s)', (platform) => {
+    const [overlay, coach] = [typingWindow(), typingWindow()]
+    pinOverlayOnAllWorkspaces(overlay, platform)
+    pinWindowOnAllWorkspaces(coach, platform)
+    focusBoundOverlayForAsk()
+    expect(overlay.focus).toHaveBeenCalledOnce()
+    expect(coach.show).not.toHaveBeenCalled()
+    expect(coach.focus).not.toHaveBeenCalled()
   })
 })

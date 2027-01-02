@@ -1,4 +1,5 @@
 import * as nodeTls from 'node:tls'
+import { Worker } from 'node:worker_threads'
 import { mainLog } from '../logger'
 
 /**
@@ -13,13 +14,15 @@ import { mainLog } from '../logger'
  * Electron's fuses disable NODE_OPTIONS, so NODE_USE_SYSTEM_CA / --use-system-ca cannot be relied on; this is the
  * programmatic equivalent: tls.setDefaultCACertificates(default roots + system roots).
  *
+ * Reading the OS store is synchronous (about half a second on a weak Windows PC), so the start reads it in a second
+ * thread and only sets the default here, which counts for this thread alone.
+ *
  * Guarantees:
  *   - Additive only. The roots Node already trusts (bundled, plus anything NODE_EXTRA_CA_CERTS added) are always kept
  *     and listed first; nothing is ever removed.
- *   - Only the process-wide DEFAULT changes. A connection that passes its own `ca` / `checkServerIdentity` (the
+ *   - Only this thread's DEFAULT changes. A connection that passes its own `ca` / `checkServerIdentity` (the
  *     way certificate pinning is done) keeps verifying against exactly that, so adding system roots can never let an
- *     intercepting CA satisfy a pin. No such pin exists in src/main today; system-ca.pinning.test.ts keeps it that way
- *     until a reviewer signs a new one off.
+ *     intercepting CA satisfy a pin. No such pin exists in src/main today.
  *   - Fail-safe. A Node without the API, an empty store or a throwing store leaves the bundled roots untouched and logs
  *     once. It never throws and never blocks boot.
  *   - Content-free. Only counts and a status word are logged, never a subject, issuer or certificate body.
@@ -51,8 +54,14 @@ function record(next: SystemCaOutcome, message: string, warn: boolean): SystemCa
   return next
 }
 
-/** Idempotent: the first call decides, later calls return the same outcome without touching tls or the log. */
-export function installSystemCaTrust(api: TlsTrustApi = nodeTls as unknown as TlsTrustApi): SystemCaOutcome {
+/**
+ * Idempotent: the first call decides, later calls return the same outcome without touching tls or the log.
+ * `systemRoots` is the store as already read by the second thread; without it the store is read here.
+ */
+export function installSystemCaTrust(
+  api: TlsTrustApi = nodeTls as unknown as TlsTrustApi,
+  systemRoots?: string[]
+): SystemCaOutcome {
   if (outcome) return outcome
   try {
     const { getCACertificates, setDefaultCACertificates } = api
@@ -64,7 +73,7 @@ export function installSystemCaTrust(api: TlsTrustApi = nodeTls as unknown as Tl
       )
     }
     const base = getCACertificates.call(api, 'default')
-    const system = getCACertificates.call(api, 'system')
+    const system = systemRoots ?? getCACertificates.call(api, 'system')
     if (system.length === 0) {
       return record(
         { status: 'no-system-roots', added: 0, system: 0 },
@@ -90,6 +99,66 @@ export function installSystemCaTrust(api: TlsTrustApi = nodeTls as unknown as Tl
   }
 }
 
+// Source text, not a bundled entry: two lines need no build input, packaged file or output list of their own.
+const SYSTEM_ROOTS_THREAD = `const { parentPort } = require('node:worker_threads')
+parentPort.postMessage(require('node:tls').getCACertificates('system'))`
+/** Nobody waits longer than this for the thread; a slow store read takes about half a second. */
+export const SYSTEM_ROOTS_WAIT_MS = 5_000
+
+export interface SystemRootsThread {
+  on(event: 'message', listener: (message: unknown) => void): this
+  on(event: 'error', listener: (error: unknown) => void): this
+  on(event: 'exit', listener: (code: number) => void): this
+  unref(): void
+}
+
+function startSystemRootsThread(): SystemRootsThread {
+  return new Worker(SYSTEM_ROOTS_THREAD, { eval: true })
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
+let reading: Promise<SystemCaOutcome> | null = null
+
+/**
+ * installSystemCaTrust with the store read off this thread. The start and every request that needs the roots before
+ * they are there wait for the same thread. One that cannot start, dies or answers nonsense leaves the read to happen
+ * here, as before. One that is silent is not waited for: reading here would freeze the app on the same slow store, so
+ * the bundled roots go on alone and a late answer still installs the rest. Never rejects.
+ */
+export function installSystemCaTrustOffThread(
+  api: TlsTrustApi = nodeTls as unknown as TlsTrustApi,
+  startThread: () => SystemRootsThread = startSystemRootsThread
+): Promise<SystemCaOutcome> {
+  // Already decided, or a runtime without the API: nothing to read, so no thread.
+  if (outcome || typeof api.getCACertificates !== 'function' || typeof api.setDefaultCACertificates !== 'function') {
+    return Promise.resolve(installSystemCaTrust(api))
+  }
+  reading ??= new Promise((resolve) => {
+    const readHere = (): void => {
+      if (!outcome) mainLog.warn('[net] no OS roots from the second thread; reading the store in place')
+      resolve(installSystemCaTrust(api))
+    }
+    try {
+      const thread = startThread()
+      thread.on('message', (roots) => (isStringList(roots) ? resolve(installSystemCaTrust(api, roots)) : readHere()))
+      thread.on('error', readHere)
+      thread.on('exit', readHere) // also follows an answer; then the outcome stands and this changes nothing
+      thread.unref() // after the listeners, which hold the event loop again
+      setTimeout(() => {
+        if (!outcome)
+          mainLog.warn('[net] the OS certificate store has not answered yet; going on with the bundled roots')
+        resolve({ status: 'failed', added: 0, system: 0 })
+      }, SYSTEM_ROOTS_WAIT_MS).unref()
+    } catch {
+      readHere()
+    }
+  })
+  return reading
+}
+
 /** True once installSystemCaTrust has decided (any status): the OS store is not read again. */
 export function isSystemCaTrustSettled(): boolean {
   return outcome !== null
@@ -104,4 +173,5 @@ export function systemCaTrustGeneration(): number {
 export function resetSystemCaTrustForTests(): void {
   outcome = null
   installGeneration = 0
+  reading = null
 }

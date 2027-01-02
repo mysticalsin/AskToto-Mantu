@@ -125,6 +125,11 @@ export interface LiveMeetingJournal {
   retractLocal(input: LiveJournalAppendLocalInput): Promise<LiveJournalAppendOutcome>
   /** Ends one meeting's session (meeting stop). Files stay for recovery. */
   close(startedAt: number): Promise<void>
+  /**
+   * The meeting is over for good (saved or disregarded): closes its session, and no later line opens a journal for it
+   * again in this process. A transcription still running would otherwise bring a discarded meeting back at launch.
+   */
+  end(startedAt: number): Promise<void>
   /** Ends the sessions of a revoked owner. A session opened signed out (`ownerKey` null) is never closed by it. */
   closeOwnedBy(ownerKey: string): Promise<void>
   /** Ends every session (kill switch off, will-quit). */
@@ -280,6 +285,8 @@ export function createLiveMeetingJournal(deps: LiveMeetingJournalDeps): LiveMeet
   const generationOf = new Map<number, number>()
   /** Journal ids opened for each meeting by this process (the owner key is not recoverable from an id). */
   const idsOf = new Map<number, Set<string>>()
+  /** Meetings that are over for good: the most recent ones, which are the only ones a late line can still name. */
+  const ended = new Set<number>()
   const closing = new Set<Promise<void>>()
 
   const enabled = (): boolean => {
@@ -516,6 +523,7 @@ export function createLiveMeetingJournal(deps: LiveMeetingJournalDeps): LiveMeet
         return refused('DISABLED')
       }
       sweep()
+      if (ended.has(input.startedAt)) return refused('STALE_OWNER')
       const binding = deps.bindingOf(input.startedAt)
       if (!binding || binding.frameOwner !== input.frameOwner) return refused('NOT_OWNER')
       const json = build()
@@ -581,6 +589,16 @@ export function createLiveMeetingJournal(deps: LiveMeetingJournalDeps): LiveMeet
     appendLocal: (input) => write(input, () => localRecordBytes(input)),
     retractLocal: (input) => write(input, () => localRetractBytes(input)),
     async close(startedAt) {
+      const session = sessions.get(startedAt)
+      if (session) await closeSession(session)
+    },
+    async end(startedAt) {
+      ended.add(startedAt)
+      while (ended.size > GENERATION_MEMORY) {
+        const oldest = ended.values().next()
+        if (oldest.done) break
+        ended.delete(oldest.value)
+      }
       const session = sessions.get(startedAt)
       if (session) await closeSession(session)
     },

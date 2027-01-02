@@ -60,6 +60,7 @@ export function hermeticEnv(sandbox, extra = {}) {
     METIS_TEST_HOME: sandbox.home,
     // Unique per run/worktree — __mocks__/electron.ts derives every app.getPath(...) answer from this,
     // so a concurrent run (another worktree, a parallel agent) never shares a userData/documents path.
+    // Under vitest each test file replaces it with a folder of its own (src/test-helpers/own-folders.setup.ts).
     ASKTOTO_TEST_SANDBOX_ROOT: sandbox.home,
     ...extra
   }

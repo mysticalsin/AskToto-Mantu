@@ -31,7 +31,9 @@ function buildHarness(options: { signedIn?: boolean; refuse?: boolean } = {}) {
       sections: input.sections
     })),
     remove: vi.fn(async () => true),
-    match: vi.fn(async () => BUILT_IN_RECAP_TEMPLATES[2])
+    match: vi.fn(async () => BUILT_IN_RECAP_TEMPLATES[2]),
+    choose: vi.fn(async () => null),
+    chosen: vi.fn(async () => null)
   }
   const autoFiler = {
     list: vi.fn(async () => []),
@@ -120,6 +122,7 @@ function buildHarness(options: { signedIn?: boolean; refuse?: boolean } = {}) {
     continueMeeting,
     saveScratchpadNotes,
     voiceMemos,
+    getDigestSources,
     call: (channel: string, raw?: unknown) => handlers.get(channel)!({}, raw)
   }
 }
@@ -153,6 +156,24 @@ describe('meeting-workflows-ipc', () => {
     for (const s of h.surfaces) {
       expect(s).toMatchObject({ requireOwner: false, allowedFrames: 'main-window-top' })
     }
+  })
+
+  it('fails the digest while the saved meetings cannot be read, so the screen offers to try again', async () => {
+    const h = buildHarness()
+    h.getDigestSources.mockRejectedValueOnce(new Error('The meetings folder did not answer.'))
+    await expect(h.call(MEETING_WORKFLOWS_IPC.getDailyDigest, {})).rejects.toThrow('did not answer')
+    expect(await h.call(MEETING_WORKFLOWS_IPC.getDailyDigest, { date: '2026-12-08' })).toMatchObject({
+      meetingCount: 1
+    })
+  })
+
+  it('shows the meetings of the day while the voice memos cannot be opened', async () => {
+    const h = buildHarness()
+    h.voiceMemos.list.mockRejectedValueOnce(new Error('The memo file cannot be opened.'))
+    expect(await h.call(MEETING_WORKFLOWS_IPC.getDailyDigest, { date: '2026-12-08' })).toMatchObject({
+      meetingCount: 1,
+      memoCount: 0
+    })
   })
 
   it('refuses unauthorized senders on every channel before touching stores', async () => {

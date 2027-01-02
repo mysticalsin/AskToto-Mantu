@@ -121,7 +121,7 @@ describe('field dismiss review round', () => {
       expect(await rebuild(SEQ)).toEqual(live)
       expect(await rebuild([SEQ[2], SEQ[0], SEQ[1]])).toEqual(live)
       expect(await rebuild([SEQ[1], SEQ[2], SEQ[0]])).toEqual(live)
-    })
+    }, 120_000) // Twelve ingests and three rebuilds on real disk: over 30 s on a loaded Windows runner.
 
     it('a different value that is older than the dismissed one still becomes pending', async () => {
       await ingest(meeting('X'), '2026-06-05', 'm1.md')
@@ -265,7 +265,9 @@ describe('field dismiss review round', () => {
       await ingest(meeting('other-stage'), '2026-06-02', 'm2.md')
       writeFileSync(join(folder, 'm1.md'), md('2026-06-01').replace('---\n\n', 'confidential: true\n---\n\n'))
       await retractMeeting(s, 'm1.md', { reason: 'confidential' })
-      const leaks = brainFiles(s).filter((f) => !f.path.replace(/\\/g, '/').includes('/meetings/') && f.text.includes(SECRET))
+      const leaks = brainFiles(s).filter(
+        (f) => !f.path.replace(/\\/g, '/').includes('/meetings/') && f.text.includes(SECRET)
+      )
       expect(leaks.map((f) => f.path)).toEqual([])
     })
 

@@ -7,7 +7,7 @@ for the full runbook.
 
 Internal note: the package name (`asktoto`), the `com.mantu.asktoto` app id, and the
 release feed all stay stable through the Métis rebrand on purpose — macOS TCC grants and the
-auto-updater are keyed to them. The active feed is this repository's `AskToto-Mantu` GitHub Releases page.
+auto-updater are keyed to them. The active feed is the public `mysticalsin/Metis-Releases` GitHub Releases page.
 Everything user-visible says Métis.
 
 ## 1. Environment setup
@@ -19,7 +19,7 @@ version risks a native-module ABI mismatch with `sherpa-onnx-node` (see §4).
 
 `@dust-tt/client@1.2.6` still declares its publisher's exact Node 20.19.2 build environment, so npm
 prints one upstream `EBADENGINE` warning on install. Métis uses only its compiled `DustAPI` client.
-The application now pins Electron 43.8.3, whose runtime is Node 24.22.0; this is distinct from the
+The application now pins Electron 43.10.1, whose runtime is Node 24.24.0; this is distinct from the
 Node 22.22.3 build host. The warning does not establish account-integration compatibility: test Dust
 authentication and API workflows on each target platform. The unused bundled MCP server tree is removed from installers
 and verified from the finished `app.asar` by `scripts/check-packaged-runtime.mjs`.
@@ -76,7 +76,13 @@ login password during boot): the packaged app keeps the 32-byte master key as a 
 written through `/usr/bin/security` (`src/main/infra/process/mac-keychain-key.ts`, service
 `com.mantu.asktoto.master-key`, `.qa.master-key` for the QA identity), migrates it out of `secret-key.bin` after a
 verified read-back, and falls back to the file if the Keychain fails. `ASKTOTO_LOCAL_KEYSTORE=1` set explicitly
-(operator, QA, tests) keeps the pure file keystore and never calls `security`. Rolling back to a pre-2.12 build after migration shows profile recovery; re-upgrading restores access (the key is still in the Keychain), and a recovery done meanwhile is kept by the file-wins rule: a differing 32-byte `secret-key.bin` is newer than the Keychain item, so the stale item is archived under `.metis-recovery-stale-*`, deleted, and the file is migrated. Settings/keys live under `app.getPath('userData')`
+(operator, QA, tests) keeps the pure file keystore and never calls `security`. The identity key
+(`identity/owner-key-salt.v1`, from which the keys of saved chats and memory are derived) is sealed with that master key
+too, so nothing in a packaged Mac start calls `safeStorage`. One that 2.21 sealed with `safeStorage` is opened once, after
+the window shows and the person agreed (`src/main/lifecycle/earlier-owner-key.ts`). The profile recovery ("Create new local
+profile", `src/main/lifecycle/profile-recovery.ts`) moves the master key into a recovery folder together with everything that
+only it opens: settings, credentials, each store the inventory marks as always encrypted, and the identity key. The new
+profile gets its own. It does not begin while the Keychain gives no answer, because the key may still be there. Rolling back to a pre-2.12 build after migration shows profile recovery; re-upgrading restores access (the key is still in the Keychain), and a recovery done meanwhile is kept by the file-wins rule: a differing 32-byte `secret-key.bin` is newer than the Keychain item, so the stale item is archived under `.metis-recovery-stale-*`, deleted, and the file is migrated. Settings/keys live under `app.getPath('userData')`
 (`src/main/store.ts`), encrypted with a versioned marker: `ATKENC2` (current, AES-GCM file backend),
 `ATKENC1` (legacy `safeStorage`, migrated to `ATKENC2` on next write when running the file backend), or
 unmarked legacy plaintext (migrated on next write). `app.getPath('userData')` resolves from the app name
@@ -85,6 +91,8 @@ dev and packaged builds); on macOS that's `~/Library/Application Support/asktoto
 `%APPDATA%\asktoto`. Delete that directory for a clean-state test.
 
 ## 2. Run / test / debug workflows
+
+Tests run only in GitHub Actions (rule D-28 in `AGENTS.md`). Do not run `npm test`, `npm run dev` or `npm run typecheck` on a Mac: push the branch and read the run. The commands below are subject to that rule.
 
 ```bash
 npm run dev            # electron-vite dev — overlay running from source, hot-reloadable
@@ -95,17 +103,15 @@ npm run test:smoke:import  # builds, then runs scripts/smoke-import.mjs (playwri
 ```
 
 **Logging** (`src/main/logger.ts`): main-process diagnostic logs go through `electron-log`, rotated at
-5 MB, written to a file (mode `0o600`) under the OS-standard userData logs location; console output is
+5 MB, written to a file (mode `0o600`) under the OS-standard userData logs location, in the background once the
+window is up (a disk that hangs must not hold the main process); console output is
 `'silly'`-level only when `NODE_ENV === 'development'`, otherwise silent. A **separate** append-only
 audit log (`<userData>/logs/audit.log`, one JSON object per line, mode `0o600`) records only
 security-relevant events (`auth.signin`, `key.set`, `capture.blocked`, `transcript.deleted`, etc. — see
 the `AuditEvent` union in `logger.ts`) — metadata only, never message/transcript content. Don't confuse
 the two logs when debugging.
 
-**DevTools:** no window in `src/main/index.ts` or `src/main/intelligence.ts` calls
-`webContents.openDevTools()`, and none of the three `webPreferences` blocks in the codebase set
-`devTools: false` either — so DevTools are reachable via Electron's standard shortcut
-(`Cmd+Opt+I` / `Ctrl+Shift+I`) but are not auto-opened on launch.
+**DevTools:** windows set `devTools` from `devToolsEnabled()` (`src/main/dev-env.ts`). It is on in unpackaged builds and off in packaged builds.
 
 ## 3. The one trap that will eat an afternoon: bytecode main bundle
 
@@ -119,8 +125,8 @@ The dynamic-import ban stays. If a future compiler produces a cache this Electro
 bytecode comes back, and V8 bytecode has no dynamic-import host callback, so **any** `await import(...)`
 in `src/main/**` throws `A dynamic import callback was not specified.` at runtime.
 
-This is invisible under `npm run dev` (runs source, not bytecode) and only breaks `npm run build` /
-packaged builds — so it reproduces nowhere in your normal dev loop. It has already bitten several
+With bytecode off this failure does not occur today. If bytecode returns, it would show only in `npm run build` /
+packaged builds, not under `npm run dev`. It has already bitten several
 features per the guard script's own comment (Dust/Spotlight, recap summary, SSO sign-in, MCP
 connectors).
 
@@ -181,7 +187,7 @@ Every privileged `ipcMain.handle` in `src/main/index.ts` opens with `assertMainW
 checks both that the sender is the main window's `webContents` *and* that the sending frame is the top
 frame at the exact URL the main window has loaded — a compromised or unexpected sub-frame can't call
 privileged IPC. A second guard, `assertBrainReader(event)`, additionally allows the separate Mantu
-Intelligence dashboard window to call only the three read-only `brain:*` channels, via its own minimal
+Intelligence dashboard window to call the `brain:*` channels its preload exposes (mostly reads, plus some writes), via its own minimal
 preload (`src/preload/intelligence.ts`) and a same-document URL check (`isIntelligenceSender()` in
 `src/main/intelligence.ts`) — everything else stays main-window-only through `assertMainWindow`.
 `requireAuth()` (`src/main/auth.ts`) additionally gates SSO-locked features.
@@ -208,30 +214,19 @@ workspace.
   and `src/main/**` (`store`, `auth`, `transcripts`, `recall`, `graphify`, `dust-oauth`,
   `license`, `metrics`, `import-demux`, `import-jobs`, `import-audio`, `cli`/`cli-win`, `llm/*`,
   `brain/*`, `mcp/*`).
-- **Renderer coverage is thin:** only `state.test.ts`, `components/RecallView.test.ts`, and a handful of
-  `lib/` unit tests (`vad`, `keys`, `consent`, `transcript`, `import-audio`, `import-stream-decode`, `listen`, `entity-casing`)
-  exist. Components like `Bar.tsx`, `Settings.tsx`, `Copilot.tsx`, and `App.tsx` have zero test coverage.
-  `playwright` (a devDependency) is used only by `scripts/smoke-import.mjs`
-  (`npm run test:smoke:import` — a single packaged-app import smoke test); there is no Playwright
-  UI/E2E suite or config beyond that one script.
+- **Renderer tests** sit next to the components and in `lib/`, including `*.browser.test.ts` files that drive
+  Chromium with `playwright`. `scripts/smoke-import.mjs` (`npm run test:smoke:import`) is the import smoke test.
 - **`intelligence/`:** `src/lib/{brainAdapter,ledgerstats,momentum,slug}.test.ts` — pure-TS lib tests,
   no DOM dependency, which is why the shared `environment: 'node'` vitest config covers them fine
   alongside the main app's tests.
-- **`src/main/mcp/bidstackClient.test.ts` binds a real localhost TCP port.** It spins up an actual
-  `node:http` server plus the MCP SDK's `StreamableHTTPServerTransport` to test
-  `connectBidstack`/`pushToBidstack` end-to-end against a spec-faithful local mock — not a stub. It
-  does **not** prove connectivity to a real BidStack instance (the test file's own header comment says
-  so explicitly). This test needs the ability to bind a local port and will fail in a
-  network-sandboxed CI/agent environment that blocks socket binds — that's an environment limitation,
-  not a broken test.
 - **Coverage reporting** (`vitest.config.ts`'s `coverage.include`) only instruments `src/main/**`,
   `src/shared/**`, `src/preload/**`. Renderer and `intelligence/` files are tested (per the `include`
   glob above) but never show up in the coverage report.
 
 ## 7. Packaging / release quick reference
 
-Full runbook, signing setup, and the enterprise/customer checklist: **`docs/ENTERPRISE_RELEASE.md`**
-and **`docs/SIGNING.md`**. This section is only the map of what exists.
+How a release is made, checked and rolled back: **`docs/runbooks/update.md`**. Build requirements:
+**`docs/ENTERPRISE_RELEASE.md`**. Signing: **`docs/SIGNING.md`**. This section is only the map of what exists.
 
 ```bash
 npm run installers        # build the installer for this OS, print the installable files
@@ -241,9 +236,8 @@ npm run release             # signed macOS build only; does not publish independ
 npm run release:win          # signed Windows build only; does not publish independently
 ```
 
-Only the `v<package-version>` tag workflow publishes. It waits for both native signed builds, verifies
-their final packaged runtime payloads, uploads them to one draft, and makes that release public only
-after the complete Mac + Windows asset set is present.
+Only the `v<package-version>` tag workflow publishes. macOS and Windows publish independently: the first
+platform to finish makes the release public once its own assets are verified, and the other joins that release.
 
 Every `predist*`/`dist*`/`release*` script chains `check-sherpa-platform.mjs` before touching
 electron-builder — see §4.
@@ -264,12 +258,5 @@ native addons cannot load from inside an asar.
   if OneDrive sync is causing you build flakiness.
 - **Bytecode-compiled main process — dynamic `import()` fails only in built/packaged builds.** See §3.
   This is the single most common "works in dev, breaks in the build" bug in this codebase.
-- **`bidstackClient.test.ts` binds a real local TCP port** and will fail under network-sandboxed
-  CI/agent environments that block socket binds (see §6). If `npm test` fails only on this file in such
-  an environment, that's expected — it is not evidence of a regression.
-- **GitHub Actions billing was reported blocked on 2026-07-10.** That is mutable external state, so
-  verify the current run before treating billing as the active cause of a failure. If a run still ends
-  before its first step, the repository gates have not executed; use the local verification commands
-  above and see `docs/MANTU-IT-REQUEST.md` for the recorded billing ask.
 - **Node is pinned exactly.** `.nvmrc`, `.node-version`, `package.json#engines`, and both workflows use
   Node 22.22.3 (§1). Run `nvm use` before dependency or native-package work.

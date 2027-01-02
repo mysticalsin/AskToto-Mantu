@@ -1,5 +1,7 @@
 import type { BrainRead } from './brainAdapter.ts'
 import { slug } from './slug.ts'
+import { localDay } from '../../../src/shared/brain-decision-labels'
+import { dayOf } from './dates.ts'
 
 /**
  * Going-Cold engine (innovation #8) — the graph learns time.
@@ -7,8 +9,7 @@ import { slug } from './slug.ts'
  * Every relationship node (person / account / deal) gets a freshness read from its own meeting
  * history: when it was last touched, how many days quiet, and a fresh / cooling / cold tier. The
  * graph fades what's going cold so entropy is VISIBLE, the rail names the coldest relationships
- * worth saving, and each row carries an honest re-engagement hook — an open commitment when one
- * exists (the strongest possible reopener: something already owed), otherwise the last real topic.
+ * worth saving, and each row says what is still owed, or the last meeting when nothing is.
  *
  * Structural risk reads from the same graph: single-threaded deals (every deal at an account where
  * only one human is mapped hangs on one thread) and unmapped accounts (zero humans known — the
@@ -30,7 +31,7 @@ export interface ColdRailRow {
   type: 'person' | 'account'
   account?: string
   daysQuiet: number
-  hook: string // the drafted re-engagement move, grounded in ledger/topics — never invented
+  hook: string // what is still owed, or the last meeting; never advice
 }
 
 export interface GoingCold {
@@ -75,29 +76,29 @@ function touchOf(meetings: Array<{ date: string; title?: string }> | undefined, 
   const dated = (meetings ?? []).filter((m) => m.date)
   if (dated.length === 0) return null
   const last = dated.reduce((a, b) => (a.date > b.date ? a : b))
-  const t = parseDateUTC(last.date)
+  const day = dayOf(last.date)
+  const t = parseDateUTC(day)
   if (t === null) return null
-  const daysQuiet = Math.max(0, Math.floor((now - t) / DAY))
-  return { lastTouch: last.date.slice(0, 10), daysQuiet, freshness: freshnessOf(daysQuiet) }
+  // Calendar days, from the person's own today.
+  const daysQuiet = Math.max(0, Math.round((Date.parse(`${localDay(new Date(now))}T00:00:00Z`) - t) / DAY))
+  return { lastTouch: day, daysQuiet, freshness: freshnessOf(daysQuiet) }
 }
 
 type Commitment = { text: string; by: string; status: string }
 
-/** The strongest honest reopener: an open promise (owed either way) beats any invented icebreaker.
- *  `by` is a freeform LLM-written string (no enum — see brain.ts's LedgerCommitmentSchema), so the
- *  sentinel comparison against 'you'/'them' must be case-insensitive or a casing drift like "You"/"Them"
- *  either misses the yours-branch entirely or renders backwards grammar. Compare lowercased; display
- *  the ORIGINAL casing for a genuine named third party (never for the you/them sentinels themselves). */
+/** What is still owed, or the last meeting when nothing is. Facts only: no advice, and nobody is lent
+ *  another person's promise (the caller passes only this entity's own open commitments).
+ *  `by` is a freeform string, so the 'you'/'them' sentinels are compared case-insensitively. */
 function hookFor(openCommitments: Commitment[], lastTitle: string): string {
   const yours = openCommitments.find((c) => c.by.toLowerCase() === 'you')
-  if (yours) return `You still owe them: ${yours.text}. Deliver it as the reopener.`
+  if (yours) return `You still owe them: ${yours.text}.`
   const theirs = openCommitments[0]
   if (theirs) {
     const theirsIsThem = theirs.by.toLowerCase() === 'them'
     const who = theirsIsThem ? 'They' : theirs.by
-    return `${who} still owe${theirsIsThem ? '' : 's'} you: ${theirs.text}. Chase it.`
+    return `${who} still owe${theirsIsThem ? '' : 's'} you: ${theirs.text}.`
   }
-  return lastTitle ? `No open thread. Reopen with a value note on "${lastTitle}".` : 'No open thread. Reopen with a value note.'
+  return lastTitle ? `No open promise. Last meeting: "${lastTitle}".` : 'No open promise.'
 }
 
 export function buildGoingCold(b: BrainRead, now: number): GoingCold {
@@ -167,12 +168,10 @@ export function buildGoingCold(b: BrainRead, now: number): GoingCold {
     const id = `person:${personId}`
     touch.set(id, t)
     if (t.freshness !== 'fresh') {
-      // A person's own open commitments beat the account-level pool as a reopener. Same legacy-status
-      // fallback as the deal-level pool above.
+      // Same legacy-status fallback as the deal-level pool above.
       const own = (p.commitments ?? []).filter((c) => (c.status ?? 'open') === 'open')
-      const pool = own.length ? own : p.account ? (openByAccount.get(resolveAccountKey(p.account)) ?? []) : []
       const lastTitle = [...(p.meetings ?? [])].filter((m) => m.date).sort((x, y) => x.date.localeCompare(y.date)).pop()?.title ?? ''
-      rail.push({ nodeId: id, label: p.name, type: 'person', account: p.account ?? undefined, daysQuiet: t.daysQuiet, hook: hookFor(pool, lastTitle) })
+      rail.push({ nodeId: id, label: p.name, type: 'person', account: p.account ?? undefined, daysQuiet: t.daysQuiet, hook: hookFor(own, lastTitle) })
     }
   }
 

@@ -19,7 +19,7 @@ export function OsSettingsHint({
       <button
         type="button"
         onClick={() => void window.toto.openSystemSettings(pane).catch(() => undefined)}
-        className="no-drag cl-focus text-[11px] font-medium text-[color:var(--cl-primary)] hover:underline"
+        className="no-drag cl-focus text-[11px] font-medium text-[color:var(--color-accent-text)] hover:underline"
       >
         {openSettingsTitle()}
       </button>

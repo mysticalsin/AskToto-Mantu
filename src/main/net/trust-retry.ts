@@ -1,5 +1,5 @@
 import { isTlsInspectionError } from '../features/custom-mcp/session'
-import { installSystemCaTrust, isSystemCaTrustSettled, systemCaTrustGeneration } from './system-ca'
+import { installSystemCaTrustOffThread, isSystemCaTrustSettled, systemCaTrustGeneration } from './system-ca'
 
 /**
  * On-demand OS trust for main-process fetch (CA-DEFER).
@@ -7,7 +7,7 @@ import { installSystemCaTrust, isSystemCaTrustSettled, systemCaTrustGeneration }
  * Installing the OS root set costs a synchronous keychain read plus a parse of every root, so it no longer runs on the
  * boot critical path (see installProxyAwareFetch). The boot-idle hook installs it shortly after first show; this wrapper
  * covers the request that races ahead of that hook: when a request fails with a TLS trust error and the OS trust has not
- * been installed yet, install it now and replay that request exactly once.
+ * been installed yet, wait for that install (or start it) and replay that request exactly once.
  *
  * Invariants:
  *   - At most one retry per call, never a loop. A call whose request began before another call installed the trust also
@@ -34,14 +34,14 @@ function isReplayable(input: Parameters<FetchFn>[0], init: Parameters<FetchFn>[1
 
 export interface TrustRetryDeps {
   isSettled: () => boolean
-  install: () => { status: string }
+  install: () => Promise<{ status: string }>
   /** Increments each time an install changed the trust; a request compares it with the value at its start. */
   generation: () => number
 }
 
 const defaultDeps: TrustRetryDeps = {
   isSettled: isSystemCaTrustSettled,
-  install: installSystemCaTrust,
+  install: installSystemCaTrustOffThread,
   generation: systemCaTrustGeneration
 }
 
@@ -56,7 +56,7 @@ export function withOsTrustRetry(base: FetchFn, deps: TrustRetryDeps = defaultDe
       // so it still gets its one retry. A request that started after the install and failed is a real trust error.
       const installedMeanwhile = deps.generation() !== startedAt
       if (!installedMeanwhile) {
-        if (deps.isSettled() || deps.install().status !== 'installed') throw e
+        if (deps.isSettled() || (await deps.install()).status !== 'installed') throw e
       }
       return await base(input, init)
     }

@@ -60,6 +60,20 @@ describe('runTranscriptCompletion (G73)', () => {
     expect(opts.idleMs).toBe(4_000)
   })
 
+  it('tells the transport when a policy pinned the model', async () => {
+    const createStream = vi.fn((opts: Opts) => {
+      opts.handlers.onDelta('hello')
+      opts.handlers.onDone({})
+      return { abort: () => {} }
+    })
+    pin.mockImplementation((_s, _cap, _provider, current) => current || 'synthetic-policy-model')
+    await runTranscriptCompletion(request, deps(createStream))
+    expect(createStream.mock.calls[0][0]).toMatchObject({ modelPinned: true })
+    pin.mockImplementation((_s, _cap, _provider, current) => current)
+    await runTranscriptCompletion(request, deps(createStream))
+    expect(createStream.mock.calls[1][0]).toMatchObject({ modelPinned: false })
+  })
+
   it('falls back to the next candidate and reports labelled failure copy', async () => {
     const createStream = vi.fn((opts: Opts) => {
       opts.handlers.onError('boom')

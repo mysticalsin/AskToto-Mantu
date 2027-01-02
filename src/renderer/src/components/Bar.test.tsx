@@ -44,9 +44,16 @@ describe('Bar minimize-to-circle is layout-gated', () => {
     const bar = renderToStaticMarkup(<Bar {...props({ canMinimize: overlayAllowsMinimize('bar') })} />)
     const hide = renderToStaticMarkup(<Bar {...props({ canMinimize: overlayAllowsMinimize('hide') })} />)
     const island = renderToStaticMarkup(<Bar {...props({ canMinimize: overlayAllowsMinimize('island') })} />)
-    expect(bar).toContain('Minimize to the orb')
-    expect(hide).not.toContain('Minimize to the orb')
-    expect(island).not.toContain('Minimize to the orb')
+    expect(bar).toContain('Shrink Métis to a small globe')
+    expect(hide).not.toContain('Shrink Métis to a small globe')
+    expect(island).not.toContain('Shrink Métis to a small globe')
+  })
+
+  it('says what the fold button does and how to get the bar back, to the eye and to a screen reader', () => {
+    const bar = renderToStaticMarkup(<Bar {...props({ canMinimize: true })} />)
+    const says = 'Shrink Métis to a small globe. Click the globe to open it again.'
+    expect(bar).toContain(`title="${says}"`)
+    expect(bar).toContain(`aria-label="${says}"`)
   })
 
   it('docks a solving thinking-orb at rest with no painted caption', () => {
@@ -188,6 +195,15 @@ describe('Bar screen-share visibility control (MQA-036)', () => {
     const visible = renderToStaticMarkup(<Bar {...props({ stealth: false })} />)
     expect(visible).toContain('Visible in screen share')
     expect(visible).toContain('Click to hide Métis')
+  })
+
+  it('a locked setting says the state in force, and that the organisation manages it', () => {
+    const off = renderToStaticMarkup(<Bar {...props({ stealth: false, stealthLocked: true })} />)
+    expect(off).toContain('Visible in screen share: managed by your organization')
+    expect(off).not.toContain('Hidden from screen share')
+
+    const on = renderToStaticMarkup(<Bar {...props({ stealth: true, stealthLocked: true })} />)
+    expect(on).toContain('Hidden from screen share: managed by your organization')
   })
 })
 
@@ -502,6 +518,12 @@ describe('Bar speak-to-write mic button, report issue button, and centered ModeP
     expect(barSrc).toContain('-translate-x-1/2')
     expect(barSrc).toContain('max-w-[calc(100%-16px)]')
     expect(barSrc).toContain("style={{ left: '50%' }}")
+  })
+
+  // It opens over the quick-action chips, and the listening glass is see-through: the menu has its own solid ground.
+  it('draws the ModePicker popover on a solid background, also while listening', () => {
+    const popover = barSrc.split('data-bar-mode-popover')[1]!.split('style=')[0]!
+    expect(popover).toContain('bg-[rgb(from_var(--aw-glass-bot)_r_g_b_/_1)]!')
   })
 
   it('wraps bar content in .aw-widget__content inside .aw-widget for clean orb morph choreography', () => {

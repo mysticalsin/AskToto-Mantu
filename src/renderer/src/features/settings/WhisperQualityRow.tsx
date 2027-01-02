@@ -4,7 +4,14 @@ import { shouldUseBundledAsr } from '../../lib/asr-offline'
 import { TextButton } from '../../components/ui'
 import { ToggleRow } from '../../ui/Toggle'
 
-type AsrImportModelState = { status: string; progress: number; ready: boolean; bytes: number }
+type AsrImportModelState = {
+  status: string
+  progress: number
+  ready: boolean
+  bytes: number
+  /** False: main never loads this model on this computer. */
+  enoughMemory?: boolean
+}
 type ModelActionResult = { ok: boolean; error?: string }
 
 function modelFailure(ready: boolean, detail: string | undefined): string {
@@ -36,8 +43,8 @@ export function WhisperQualityRow({
   }
   return (
     <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
-      Live Whisper uses the compact Whisper base model in this build. The optional larger model applies to imported
-      recordings, not live transcription.
+      Live Whisper uses the Whisper model you chose, or else the best one on this computer; low free memory can mean a
+      smaller one. The optional import model applies to imported recordings, not live transcription.
     </p>
   )
 }
@@ -51,17 +58,32 @@ export function asrImportModelDescription(state: AsrImportModelState, engine: Pu
       `${Math.round(state.progress * 100)}% of ${gb} GB.`
     )
   }
+  const tooSmall = state.enoughMemory === false
   const availability = state.ready
     ? `Whisper large-v3-turbo import model installed (${gb} GB).`
-    : `Optional Whisper large-v3-turbo import model: ${gb} GB download. ` +
-      'Whisper imports use the compact base model until it is available.'
+    : tooSmall
+      ? `Whisper large-v3-turbo import model (${gb} GB): not installed.`
+      : `Optional Whisper large-v3-turbo import model: ${gb} GB download.`
   const selection =
     engine === 'parakeet'
-      ? ' Parakeet is selected, so imports still use Parakeet. Select Whisper to use this model for imports.'
+      ? ' Parakeet is selected, so imports still use Parakeet.'
       : engine === 'cohere'
-        ? ' Cohere Transcribe 2 is selected, so imports use Cohere Transcribe 2 when installed. Select Whisper to use this model for imports.'
-        : ' Available larger models are used for Whisper imports.'
-  return `${availability}${selection} This does not upgrade live transcription.`
+        ? ' Cohere Transcribe 2 is selected, so imports use Cohere Transcribe 2 when installed.'
+        : engine === 'tinyasr'
+          ? ' TinyASR is selected, so imports use TinyASR when it is installed and knows the language.'
+          : ''
+  // Main takes a model from "Speech on this computer" before this one, and loads this one only with 16 GB of
+  // memory in total and 5 GB free (whisper-import.ts), never while Parakeet, Cohere or TinyASR is selected (onDecodeAdmission).
+  const order = tooSmall
+    ? ' This computer has too little memory for it (it needs 16 GB usable by the system): Whisper imports use a' +
+      ' model from Speech on this computer, or else the compact base model.'
+    : selection
+      ? ' Imports use this model only while Whisper or Apple Speech is selected.'
+      : ' Whisper imports use a model from Speech on this computer first' +
+        (state.ready
+          ? ', this one only when there is none and 5 GB of memory is free.'
+          : '; with none, the compact base model until this one is downloaded, then this one when 5 GB of memory is free.')
+  return `${availability}${selection}${order} This does not upgrade live transcription.`
 }
 
 /** Optional import-only model; state its download size before the user starts the transfer. */
@@ -73,6 +95,7 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
     ready: boolean
     bytes: number
     available?: boolean
+    enoughMemory?: boolean
   } | null>(null)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -123,11 +146,11 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
   return (
     <div className="-mt-1 flex flex-col gap-1 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
       <div className="flex items-start justify-between gap-3">
-        <span>
+        <span className="min-w-0 flex-1 break-words">
           {asrImportModelDescription(state, engine)}
           {state.status === 'error' && state.error ? ` ${state.error}` : ''}
         </span>
-        {state.status !== 'downloading' && (
+        {state.status !== 'downloading' && (state.ready || state.enoughMemory !== false) && (
           <TextButton
             disabled={busy}
             onClick={async () => {

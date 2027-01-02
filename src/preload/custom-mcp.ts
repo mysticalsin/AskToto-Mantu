@@ -6,7 +6,7 @@ import {
   CustomMcpIdPayloadSchema,
   CustomMcpRequestEnablePayloadSchema,
   CustomMcpSetResearchToolsPayloadSchema,
-  type CustomMcpCatalogEntry,
+  type CustomMcpCatalog,
   type CustomMcpDraftFromCatalogPayload,
   type CustomMcpDraftPayload,
   type CustomMcpResponse,
@@ -32,8 +32,8 @@ export function createCustomMcpPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
   customMcp: {
     list(): Promise<CustomMcpResponse<{ servers: CustomMcpView[] }>>
     draft(input: CustomMcpDraftPayload): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
-    /** Content-free tiles for the servers the admin policy admits. */
-    catalog(): Promise<CustomMcpResponse<{ entries: CustomMcpCatalogEntry[] }>>
+    /** Content-free tiles for the servers the admin policy admits, and its rule against a person's own servers. */
+    catalog(): Promise<CustomMcpResponse<CustomMcpCatalog>>
     /** Draft one admitted server. The renderer sends a key, never a path or URL. */
     draftFromCatalog(input: CustomMcpDraftFromCatalogPayload): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
     /** Asks main to show the confirm card; resolves with the owner's decision. The renderer never sees an approval id. */

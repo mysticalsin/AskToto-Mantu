@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PublicSettings } from '@shared/ipc'
+import { consentNoticeLanguage } from '@shared/recording-consent-notice'
 import { Bar } from '../../components/Bar'
 import {
   appendSpokenText,
@@ -19,7 +20,7 @@ import { CommandProposalHost } from '../../components/CommandProposalHost'
 import { CloudSpeechConsentPrompt } from '../../components/CloudSpeechConsentPrompt'
 import { QuickActions } from '../../components/QuickActions'
 import { FailoverChip } from '../../components/FailoverChip'
-import { ApiKeyPrompt } from '../../components/ApiKeyPrompt'
+import { ApiKeyPrompt, CONNECT_AI_NOTICE, orgBlockedNotice, removedAiPrompt } from '../../components/ApiKeyPrompt'
 import { Panel } from '../../components/Panel'
 import { VoiceActionsLayer } from '../../components/voice/VoiceActionsLayer'
 import { useCommandPalette } from './useCommandPalette'
@@ -27,14 +28,16 @@ import { ModelDownloadStatus } from './ModelDownloadStatus'
 import { ConfirmSheet } from '../../ui/ConfirmSheet'
 import { LazyPanel, SettingsSheet } from '../../ui/PanelLoading'
 import { preloadView, surfaceLabel } from '../../lib/lazy-views'
+import { withCoachOn } from '../../lib/live-coach/turn-coach-on'
 import { prepareListenStartWindow, prepareTranscriptOpenWindow } from '../../lib/listen-start-window'
-import { dropsMeetingStartGrant } from '../../lib/consent'
+import { consentReminderSettings, dropsMeetingStartGrant } from '../../lib/consent'
 import { stopInProgress } from '../../lib/meeting-session'
 import { resolveOrbMood } from '../../lib/bar-pill-orb'
 import { isWindows } from '../../lib/keys'
 import { overlayRestsHidden, overlayShowsSettingsSheet } from '@shared/overlay-chrome'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { circleRestSpringClassName, overlayHideParkedClassName, overlaySpringClassName } from '../../lib/overlay-motion'
+import { sherpaSpeakFeeds } from '../../lib/speak-engines'
 import { PROVIDERS, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
 export { commandSpeechPanelView } from '../../components/command-speech-panel-model'
 
@@ -228,14 +231,11 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         externalOpenCoachEdgeTool(tool, company)
         return
       }
-      if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
-        openSettings?.('modes', 'Live Coach is managed off by your organization.')
-        return
-      }
-      if (!settings?.liveCoach) void patch?.({ liveCoach: true })
-      setLocalCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++localCoachToolSeqRef.current })
+      withCoachOn(settings, patch, openSettings, () =>
+        setLocalCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++localCoachToolSeqRef.current })
+      )
     },
-    [externalOpenCoachEdgeTool, openSettings, patch, settings?.liveCoach, settings?.managedKeys]
+    [externalOpenCoachEdgeTool, openSettings, patch, settings]
   )
   const runDeeperAsk = useCallback(
     (prompt: string) => {
@@ -246,7 +246,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       if (typeof ask?.run === 'function') {
         setView?.('answer')
         setCollapsed?.(false)
-        ask.run({ mode: 'answer', prompt, inputOrigin: 'user-typed' })
+        ask.run({ mode: 'answer', prompt, redactPrompt: true }) // a coach card's words come from the meeting
       } else if (typeof setInput === 'function') {
         setInput(prompt)
       }
@@ -284,10 +284,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       appleSpeechFeed: !isWindows
         ? (samples, speaker, startedAt, partial) => window.toto.appleSpeechFeed(samples, speaker, startedAt, partial)
         : undefined,
-      whisperSherpaFeed: (samples, speaker, startedAt, partial, language) =>
-        window.toto.whisperSherpaFeed(samples, speaker, startedAt, partial, language),
-      cohereSherpaFeed: (samples, speaker, startedAt, partial, language) =>
-        window.toto.cohereSherpaFeed(samples, speaker, startedAt, partial, language),
+      ...sherpaSpeakFeeds(),
       onStateChange: (nextState, message) => {
         if (nextState === 'listening') {
           speakBaseInputRef.current = latestInputRef.current
@@ -411,9 +408,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     <div
       ref={setRoot}
       {...(minimized ? {} : windowDrag)}
-      // Auto-hide (MQA-274): enter reveals the bar from the peek strip, leave arms the grace collapse (reducer).
-      // Suppress immediate hover-expand while parked on the interactive top-center Liquid-Morph Pill so the user
-      // can calmly click the satellite record circle without the full bar snapping open.
+      // Auto-hide (MQA-274): enter reveals from the peek strip, leave arms the grace collapse. Not on the Pill.
       onMouseEnter={interactiveTopIslandPill ? undefined : onOverlayPointerEnter}
       onMouseLeave={onOverlayPointerLeave}
       data-morphing={isMorphing ? '' : undefined}
@@ -421,14 +416,11 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       data-surface-view={`${view}:${panelOpen ? 'panel' : 'bar'}:${showListeningChrome ? 'listen' : 'idle'}:${transcriptShown ? 'tx' : 'notx'}`}
       className={[
         'relative flex w-full flex-col gap-2',
-        // Settings fills the 880×800 surface (without h-full its last rows clipped); circle rest must not keep
-        // h-full or the hug becomes a Settings-tall gray slab.
+        // Settings fills the 880×800 surface; circle rest must not keep h-full (a Settings-tall gray slab).
         overlayShowsSettingsSheet(view, minimized) ? 'h-full min-h-0' : '',
-        // The absolutely positioned right-edge drawer needs its host to fill the 360×560 sidecar window.
         rightEdgeDockVisible ? 'h-full min-h-0' : '',
         // Stealth (contentProtection) paints a halo ~34px past the widget (.aw-hidden-rainbow) that the hugging
-        // window would clip into a flat band, so the transparent margin widens only while invisible; Settings is
-        // opaque glass and skips the 20px stealth pad.
+        // window would clip, so the margin widens only while invisible; opaque Settings skips that stealth pad.
         overlayPeeked
           ? 'p-0'
           : rightEdgeDockVisible
@@ -438,12 +430,17 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
               : hiddenFromScreenShare(settings?.contentProtection) && !minimized
                 ? 'p-5 stealth-glow'
                 : 'p-1.5',
-        showListeningChrome ? 'listening' : ''
+        showListeningChrome ? 'listening' : '',
+        navigationGuardRequest ? 'min-h-52' : '' // the window hugs this box: a question needs room in a short bar
       ].join(' ')}
     >
       <ConfirmSheet guard={navigationGuard} request={navigationGuardRequest} />
       {overlayShowsSettingsSheet(view, minimized) ? null : <WalkthroughCoachDock />}
-      <CommandProposalHost state={commandState} />
+      <CommandProposalHost
+        state={commandState}
+        minimized={minimized}
+        ownRow={!barHidden && !overlayShowsSettingsSheet(view, minimized)}
+      />
       <CloudSpeechConsentPrompt flow={cloudConsentFlow} onStart={startListen} />
       <FeedbackOpenBridge openSettings={typeof openSettings === 'function' ? openSettings : undefined} />
       {overlayToasts ?? (
@@ -467,15 +464,16 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
           onDismissOpenMeetingError={() => setOpenMeetingError(null)}
           operatorGateNotice={operatorGateNotice}
           onDismissOperatorGate={() => setOperatorGateNotice(null)}
-          onListenRightsReady={() =>
+          micOnlyBarred={rightsStart.micBarred}
+          onListenRightsReady={(micOnly) =>
             rightsStart.runPending(
               { listen: toggleListen, 'new-meeting': newMeeting, resume: resumePastMeeting },
-              listen.listening
+              listen.listening,
+              micOnly
             )
           }
           {...consentListenProps(listen, showListeningChrome)}
-          lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
-          requireConsentIndicator={settings?.requireConsentIndicator ?? false}
+          {...consentReminderSettings(settings, patch)}
           consentReminderOpen={consentReminderOpen}
           onConsentReminderOpenChange={(open) => {
             setConsentReminderOpen(open)
@@ -490,19 +488,14 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
           onDismissConsent={() => {
             if (dropsMeetingStartGrant('dismiss')) setConsentReminderOpen(false)
           }}
-          onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
           onOpenShortcuts={() => openSettings('shortcuts')}
           onOpenSpeechSettings={() => openSettings('audio')}
           onOpenReport={() => {
             requestReporter('crash')
             if (typeof openSettings === 'function') openSettings('about')
           }}
-          consentLanguage={
-            (settings?.outputLanguage && settings.outputLanguage !== 'auto'
-              ? settings.outputLanguage
-              : settings?.asrLanguage) || null
-          }
-          consentObjectionStopped={consentObjectionStopped === true}
+          consentLanguage={consentNoticeLanguage(settings?.asrLanguage, settings?.outputLanguage)}
+          consentObjectionStopped={consentObjectionStopped}
           onDismissConsentObjectionStopped={onDismissConsentObjectionStopped}
           onConsentObjectionStop={onConsentObjectionStop}
         />
@@ -513,7 +506,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         listening={listen.listening}
         stopping={stopInProgress(meetingSessionRef.current)}
         contentProtection={hiddenFromScreenShare(settings?.contentProtection)}
-        onHideIt={onHideIt}
+        onHideIt={settings?.managedKeys?.includes('contentProtection') ? undefined : onHideIt}
         onAskDeeper={palette.askDeeperFromCue}
         onEnableMajorMedia={palette.enableMajorMedia}
         requestedTool={coachToolReq}
@@ -525,7 +518,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
             <ControlPill
               orbMood={resolveOrbMood({
                 factcheck: ask?.answer?.kind === 'factcheck' && !!ask?.answer?.streaming,
-                thinking: !!(ask?.answer?.streaming || suggest?.answer?.streaming)
+                thinking: !!(props.summaryWriting || ask?.answer?.streaming || suggest?.answer?.streaming)
               })}
               listening={showListeningChrome}
               degradedNote={listen.captureDegraded?.note ?? null}
@@ -555,8 +548,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
               overlayIdle && !rightEdgePresentation
                 ? overlayHideParkedClassName(overlaySpring, overlaySurfaceRevealed, overlayRestsHidden(overlayLayout))
                 : '',
-              // The drawer's own position is absolute. Keep this animation host full-height too so
-              // percentage heights resolve to the 360×560 native sidecar rather than its empty flow box.
+              // Full height, so the absolute drawer's percentages resolve to the 360×560 sidecar.
               rightEdgeDockVisible ? 'h-full' : ''
             ].join(' ')}
             onAnimationEnd={(e) => {
@@ -589,9 +581,9 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 onComposerActivity={rightEdge.noteComposerActivity}
                 onComposingChange={rightEdge.setComposing}
                 busy={capturing || ask?.answer?.streaming === true || suggest?.answer?.streaming === true}
-                stoppable={ask?.answer?.streaming === true || suggest?.answer?.streaming === true}
+                stoppable={!!(ask?.answer?.streaming || suggest?.answer?.streaming || props.summaryStoppable)}
                 body={barBody}
-                listening={listen.listening}
+                listening={listen.listening && !stopInProgress(meetingSessionRef.current)}
                 paused={listen.paused}
                 startedAt={meetingStartRef.current}
                 pausedMs={meetingPauseRef.current.pausedMs}
@@ -610,7 +602,8 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 onSettings={onBarSettings}
                 onOpenReader={openRightEdgeReader}
                 detailsAvailable={commandState.proposalId !== null || readerDetailErrors.length > 0}
-                readerStrings={rightEdgeCopy} stealth={hiddenFromScreenShare(settings?.contentProtection)}
+                readerStrings={rightEdgeCopy}
+                stealth={hiddenFromScreenShare(settings?.contentProtection)}
               />
             ) : rightEdgePresentation ? null : (
               <Bar
@@ -618,7 +611,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 onChange={setInput}
                 onSubmit={handleBarSubmit}
                 onStop={onStop}
-                busy={(ask?.answer?.streaming || suggest?.answer?.streaming) ?? false}
+                busy={!!(ask?.answer?.streaming || suggest?.answer?.streaming || props.summaryStoppable)}
                 listening={showListeningChrome}
                 onToggleListen={onBarToggleListen}
                 paused={listen.paused}
@@ -656,7 +649,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 orbStyle={overlayOrbStyle}
                 orbMood={resolveOrbMood({
                   factcheck: ask?.answer?.kind === 'factcheck' && !!ask?.answer?.streaming,
-                  thinking: !!(ask?.answer?.streaming || suggest?.answer?.streaming)
+                  thinking: !!(props.summaryWriting || ask?.answer?.streaming || suggest?.answer?.streaming)
                 })}
                 stealth={hiddenFromScreenShare(settings?.contentProtection)}
                 onToggleStealth={onToggleStealth}
@@ -837,8 +830,9 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 !showListeningChrome && (
                   <FailoverChip hop={settings.lastFailover} onHide={setFailoverDismissedAt} refresh={refresh} />
                 )}
-              {/* Suppressed once the on-device safety net can answer (matches requireProvider gate). */}
+              {/* Suppressed once the on-device safety net can answer; same three cases as requireProvider (MQA-216). */}
               {apiKeyNotice ??
+                removedAiPrompt(settings, view === 'settings' || showListeningChrome, openSettings, patch) ??
                 (settings &&
                   !rightEdgeDockVisible &&
                   !settings.providerReady &&
@@ -848,7 +842,6 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                   !showListeningChrome &&
                   (() => {
                     const activeDef = PROVIDERS[settings.provider]
-                    // MQA-216: same three cases as requireProvider above, in the same order.
                     const blockedByOrg =
                       !!settings.allowedProviders && !settings.allowedProviders.includes(settings.provider)
                     const needsEndpoint =
@@ -862,11 +855,11 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                             ? `Add your ${activeDef.label} endpoint URL`
                             : `Set up ${activeDef.label} in Settings`
                     const notice = blockedByOrg
-                      ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
+                      ? orgBlockedNotice(settings.allowedProviders!)
                       : needsEndpoint
-                        ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
-                        : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
-                    return <ApiKeyPrompt label={cta} onOpen={() => openSettings('ai', notice)} />
+                        ? `No endpoint URL set for ${activeDef.label}. Open Settings → AI Models and add it.`
+                        : CONNECT_AI_NOTICE
+                    return <ApiKeyPrompt label={cta} connections={settings} onOpen={() => openSettings('ai', notice)} />
                   })())}
               {isPanelBody &&
                 panelOpen &&

@@ -19,10 +19,13 @@ import { CLI_PROVIDER_IDS, type CliProviderId } from '@shared/ask-routing'
 import type { PublicSettings } from '@shared/ipc'
 import { AiConnectConnector, CLI_FALLBACK_LINE, type ConnectorRow } from './AiConnectConnector'
 import { limitRowFor, ProviderLimitLine } from '../features/settings/ProviderLimitLine'
+import { onAppActive } from '../lib/permission-ask'
 import { pickReadyProvider } from '../features/settings/provider-readiness'
 
 type Variant = 'settings' | 'onboarding'
 const AI_DETECT_TIMEOUT_MS = 8_000
+/** The least time between two looks for a missing tool on the way back to Métis. */
+const LOOK_AGAIN_MS = 10_000
 const CLI_COLOR: Record<AiCliKey, string> = {
   'claude-cli': '--color-cli-claude',
   'codex-cli': '--color-cli-codex',
@@ -43,7 +46,7 @@ const CONNECT_PRIMARY = [
 ].join(' ')
 const CONNECT_SOFT = [
   'no-drag cl-focus rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-0.5 text-[11px]',
-  'font-medium text-[color:var(--cl-primary)] hover:opacity-80'
+  'font-medium text-[color:var(--color-accent-text)] hover:opacity-80'
 ].join(' ')
 const ONBOARDING_STYLE = {
   primary: CONNECT_PRIMARY,
@@ -122,9 +125,7 @@ export function AiConnectCard({
   initialFound
 }: {
   settings: Pick<PublicSettings, 'lastClickedCli' | 'cliConnected' | 'allowedProviders' | 'managedKeys'> &
-    Partial<
-      Pick<PublicSettings, 'unhealthyProviders' | 'provider' | 'hasKeys' | 'dustWorkspaceId' | 'providerModels'>
-    >
+    Partial<Pick<PublicSettings, 'unhealthyProviders' | 'provider' | 'hasKeys' | 'dustWorkspaceId' | 'providerModels'>>
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
   variant?: Variant
   /** Settings only: stop using one connected tool (it stays installed). */
@@ -185,6 +186,37 @@ export function AiConnectCard({
       if (detectTimer.current !== undefined) clearTimeout(detectTimer.current)
     }
   }, [foundSeed])
+
+  // A tool is installed in a terminal, outside Métis. Look again when the person comes back, so a row does not
+  // keep saying "Not installed" until they find a button.
+  const missing = useRef(false)
+  missing.current = !!found?.some((f) => !f.installed)
+  useEffect(() => {
+    let live = true
+    let looking = false
+    let lookedAt = -LOOK_AGAIN_MS
+    const off = onAppActive(() => {
+      if (!missing.current || looking || connectBusy.current) return
+      // A look starts a process per tool, and some tools are never installed. Quick window switching does not repeat it.
+      if (Date.now() - lookedAt < LOOK_AGAIN_MS) return
+      lookedAt = Date.now()
+      looking = true
+      const epoch = sweepEpoch.current
+      void window.toto.aiClisDetect().then(
+        (next) => {
+          looking = false
+          if (live && sweepEpoch.current === epoch) setFound(next)
+        },
+        () => {
+          looking = false
+        }
+      )
+    })
+    return () => {
+      live = false
+      off()
+    }
+  }, [])
 
   const connect = useCallback(async () => {
     const epoch = ++sweepEpoch.current
@@ -268,7 +300,10 @@ export function AiConnectCard({
     // While the sweep is in flight, write only this key. The replay after it returns sets the selection.
     if (connectBusy.current) {
       const job = patch({ cliConnected: { [id]: on } })
-      choiceWrite.current = choiceWrite.current.then(() => job, () => job)
+      choiceWrite.current = choiceWrite.current.then(
+        () => job,
+        () => job
+      )
       return
     }
     if (!on && onDisconnect) {
@@ -324,14 +359,9 @@ export function AiConnectCard({
           const isSel = !held && !!f.askProvider && selected === f.askProvider
           const blocked = !!f.askProvider && !!allowed && !allowed.includes(f.askProvider)
           const limitRow = isSel && f.askProvider ? limitRowFor(settings.unhealthyProviders ?? [], f.askProvider) : null
-          const toggleDisabled =
-            locked || held || blocked || !f.askProvider || (!isSel && !isUsableAiCli(f, allowed))
+          const toggleDisabled = locked || held || blocked || !f.askProvider || (!isSel && !isUsableAiCli(f, allowed))
           const canBeFirst =
-            f.label.trim().length > 0 &&
-            !!f.askProvider &&
-            !held &&
-            !blocked &&
-            (isUsableAiCli(f, allowed) || isSel)
+            f.label.trim().length > 0 && !!f.askProvider && !held && !blocked && (isUsableAiCli(f, allowed) || isSel)
           return {
             key: f.key,
             label: f.label,

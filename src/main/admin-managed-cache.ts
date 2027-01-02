@@ -1,4 +1,4 @@
-export type AdminPolicyIdentity = { path: string; mtime: number; dev: number; ino: number }
+export type AdminPolicyIdentity = { path: string; mtime: number; ctime?: number; dev: number; ino: number }
 type Snapshot = AdminPolicyIdentity & { at: number; content: string | null }
 
 /** Pure cache policy; the existing store owns legacy filesystem and verified-fd reads. */
@@ -24,6 +24,7 @@ export class AdminManagedCache {
       cached &&
       cached.path === id.path &&
       cached.mtime === id.mtime &&
+      cached.ctime === id.ctime &&
       cached.dev === id.dev &&
       cached.ino === id.ino &&
       now - cached.at >= 0 &&

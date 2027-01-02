@@ -217,6 +217,20 @@ describe('MF-102: a question that did not ask for the screen is not a capture fa
     expect(view.result.answer?.screenMissed).not.toBe(true)
   })
 
+  it('a typed question that never pointed at the screen reports no miss when none was available', async () => {
+    const view = renderAsk()
+    const id = view.result.run({
+      mode: 'answer',
+      prompt: 'How much is our renewal?',
+      inputOrigin: 'user-typed',
+      wantsScreenContext: true
+    })
+    await host.__settle()
+    toto.__fireMeta({ id, provider: 'anthropic', tier: 'base', usedScreen: false })
+    await host.__settle()
+    expect(view.result.answer?.screenMissed).toBeFalsy()
+  })
+
   it('a later typed question does not inherit a real screen miss', async () => {
     const view = renderAsk()
     const screen = view.result.run({ mode: 'answer', prompt: 'what is this error?', wantsScreenContext: true })

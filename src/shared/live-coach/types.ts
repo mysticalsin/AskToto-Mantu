@@ -117,6 +117,8 @@ export interface CaptureItem {
   t: number
   by: 'you' | 'them' | null
   source: 'local' | 'model'
+  /** The words it came from already name a day or date, so nobody is asked for one. */
+  due?: boolean
   /** Resolved real speaker name when known (e.g. "Sarah Poncet"), avoiding generic "Them". */
   ownerName?: string
 }

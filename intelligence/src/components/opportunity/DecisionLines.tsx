@@ -1,5 +1,6 @@
 import type { DecisionRow } from '../../lib/opportunity/decisions'
 import { Pill } from './parts'
+import { shortDate } from '../../lib/dates'
 
 type Result = DecisionRow['result']
 
@@ -59,7 +60,7 @@ export function DecisionLines({ rows, today }: { rows: readonly DecisionRow[]; t
             <div className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 flex-1 break-words text-xs font-medium text-white/85 [overflow-wrap:anywhere]">{row.dealName}</span>
               <Pill tone={r.tone}>{r.label}</Pill>
-              <span className="text-xs text-white/50">{duration}</span>
+              <span className="text-xs text-white/60">{duration}</span>
             </div>
             <div className="relative mx-2 mt-3 h-3" aria-hidden="true">
               <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-white/15" />
@@ -67,7 +68,7 @@ export function DecisionLines({ rows, today }: { rows: readonly DecisionRow[]; t
                 <span
                   key={`${d.day}-${j}`}
                   data-dot="meeting"
-                  title={d.day}
+                  title={shortDate(d.day, today)}
                   className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-mantu-light"
                   style={{ left: `${d.at}%` }}
                 />

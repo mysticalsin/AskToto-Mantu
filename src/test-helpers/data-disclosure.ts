@@ -97,6 +97,22 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     ]
   },
   {
+    id: 'unsaved-meetings',
+    kind: 'personal',
+    title: 'Meetings waiting to be saved',
+    reads: 'A meeting your meetings folder refused to save: its transcript, title and notes.',
+    storedAt:
+      'Métis app data on this computer, kept apart for each account. Encrypted when transcript encryption is on.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention:
+      'Moved to your meetings folder at a later launch, once the folder accepts it. None under a summary-only policy.',
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes the copies of the open account.',
+    userDataEntries: ['unsaved-meetings'],
+    evidence: ['src/main/features/meetings/unsaved-meeting-keep', 'src/main/features/meetings/kept-meeting-path']
+  },
+  {
     id: 'speech-audio',
     kind: 'personal',
     title: 'Meeting audio',
@@ -162,12 +178,12 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'personal',
     title: 'Speaker voices',
     reads: 'Voice samples of speakers you name, kept as voice signatures to recognise them later.',
-    storedAt: ON_THIS_MAC,
+    storedAt: 'Métis app data on this Mac, sealed, in a separate file for each account.',
     privacyClass: 'P2',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
-    howToDelete: 'Erase in Settings › Meetings › Your data deletes the voice signatures with the rest of your data.',
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes the voice signatures of the open account.',
     userDataEntries: ['voiceprints.bin', 'voiceprints.json'],
     evidence: ['src/main/speaker-id']
   },
@@ -189,16 +205,15 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     id: 'user-memory',
     kind: 'personal',
     title: 'Memory and dictation',
-    reads:
-      'Facts you ask Métis to remember, your dictation history, personal dictionary, interrupted clip recovery, and local voice insights.',
+    reads: 'Facts you ask Métis to remember, your dictation history, personal dictionary, and local voice insights.',
     storedAt: 'Métis app data on this Mac, sealed separately for each signed-in owner.',
     privacyClass: 'P2',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: 'Remembered items stay until you delete them. Dictation history: not yet stated.',
     howToDelete:
-      'Delete items in Settings › Privacy. Erase in Settings › Meetings › Your data clears dictation history, clips, insights, and dictionary.',
-    userDataEntries: ['user-memory', 'dictation-memory', 'dictation-recovery', 'dictation-insights'],
+      'Delete items in Settings › Privacy. Erase in Settings › Meetings › Your data clears dictation history, insights, and dictionary.',
+    userDataEntries: ['user-memory', 'dictation-memory', 'dictation-insights'],
     evidence: [
       'src/main/lifecycle/user-memory-wiring',
       'src/main/features/dictation/dictation-memory',
@@ -251,13 +266,15 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
   {
     id: 'general-answer-cache',
     kind: 'personal',
-    title: 'Cached general answers',
-    reads: 'General questions you ask and their answers, reused locally without calling the AI model again.',
+    title: 'Remembered answers',
+    reads:
+      'Questions you ask and their answers, including answers built on your meetings, reused locally without calling the AI model again.',
     storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
     privacyClass: 'P2',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
-    retention: 'Expired entries are pruned automatically; kept up to the cache cap until cleared.',
+    retention:
+      'Kept 7 days at most, up to the cache cap. Answers built on meetings are dropped when retention deletes meetings.',
     howToDelete: 'Clear the answer cache in Settings, or Erase in Settings › Meetings › Your data.',
     userDataEntries: ['general-answer-cache'],
     evidence: ['src/main/features/answer-cache/general-answer-cache-store']
@@ -342,23 +359,23 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      'An action goes to the tool when you send it; a failed send is retried later. Actions from confidential meetings are never sent.',
-    retention: 'Queued actions stay until they are sent or given up.',
-    howToDelete: 'Erase in Settings › Meetings › Your data removes connected accounts and queued actions.',
+      'An action goes to the tool when you send it and confirm it; a send that fails is reported so you can send it again. Actions from confidential meetings are never sent.',
+    retention: 'Actions are not queued. A queue file from an older version is deleted at start.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes connected accounts and any old queue file.',
     userDataEntries: ['connector-accounts', 'mcp-push-queue.json'],
-    evidence: ['src/main/features/connectors/account-store', 'src/main/mcp/pushQueue']
+    evidence: ['src/main/features/connectors/account-store', 'src/main/lifecycle/mcp-push-queue-runtime']
   },
   {
     id: 'custom-mcp',
     kind: 'personal',
     title: 'Custom MCP servers',
     reads:
-      'Servers you register and their checked tools; keys kept apart. Your typed Ask question (secrets removed) goes to Use for Ask tools, never meeting content.',
+      'Servers you register and their checked tools; keys kept apart. Ask sends your typed question (secrets removed) to them as told below, never meeting content.',
     storedAt: ON_THIS_MAC,
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      'Métis contacts a server when you add, refresh or use it; a typed Ask outside a live meeting sends your question (secrets removed) to tools you turned on with Use for Ask, never meeting content. Changes wait for your confirmation. A stdio server is a local process the network guard does not see.',
+      'Métis contacts a server when you add, refresh or use it. Outside a live meeting a typed Ask sends your question (secrets removed) to Use for Ask tools and to the company knowledge server while it is on, never meeting content. Changes wait for your confirmation. The network guard does not see a stdio server.',
     retention: 'Kept until you remove the server or erase your data; sign out turns it off.',
     howToDelete: 'Remove the server, or Erase in Settings › Meetings › Your data, which deletes the saved server list.',
     userDataEntries: ['custom-mcp'],
@@ -395,6 +412,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'logs',
       'time-saved.jsonl',
       'update-receipt.json',
+      'update-failed-version.json',
       'upgrade-receipts.jsonl',
       'diagnostics',
       'Crashpad',
@@ -464,7 +482,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'auth-lkg-config.json',
       'auth-configured.flag',
       'license-cache.bin',
-      '.cloudflare-key-seeded',
+      'key-cloudflare.bin',
+      '.cloudflare-key-retired',
       'machine-id.txt',
       'identity',
       'identity.json'
@@ -491,6 +510,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete: 'Nothing to delete: Métis removes it itself.',
     userDataEntries: ['.startup-probe'],
     evidence: ['src/main/lifecycle/startup-reason']
+  },
+  {
+    id: 'publish-removal',
+    kind: 'app-component',
+    title: 'Unfinished page removal',
+    reads: 'Nothing: an empty file saying that published pages still have to be removed.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Removed once the pages are gone, or when publishing is turned on again.',
+    howToDelete: 'Nothing to delete: Métis removes it itself.',
+    userDataEntries: ['publish-removal-pending'],
+    evidence: ['src/main/brain/published-removal']
   },
   {
     id: 'teams-notice-told',
@@ -528,12 +561,12 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     title: 'Teams transcript sync memory',
     reads:
       'One-way hashes of Teams meeting transcripts already imported, with sync timestamps, so they are not imported twice.',
-    storedAt: ON_THIS_MAC,
+    storedAt: 'Métis app data on this Mac, in a separate file for each account.',
     privacyClass: 'P1',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
-    retention: 'Up to 1,000 recent sync hashes kept until overwritten or erased.',
-    howToDelete: 'Erase in Settings › Meetings › Your data.',
+    retention: 'Up to 1,000 recent sync hashes per account, kept until overwritten or erased.',
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes the list of the open account.',
     userDataEntries: ['teams-transcripts-synced.json'],
     evidence: ['src/main/teams-transcript-sync']
   },
@@ -574,7 +607,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'app-component',
     title: 'Speech and AI models',
     reads:
-      'Nothing personal: models, packs and tools, plus the on-device speech backup, downloaded automatically from huggingface.co (a file request only).',
+      'Nothing personal: models, tools, on-device speech backup (downloaded automatically from huggingface.co), this PC\u2019s processor and speech speed.',
     storedAt: `${ON_THIS_MAC} Backup off: Settings › Audio "Turn off", admin policy or egress allowlist.`,
     privacyClass: 'P0',
     leavesDevice: 'never',
@@ -583,25 +616,30 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete: 'Dragging Métis to the Trash does not remove them; delete Métis app data.',
     userDataEntries: [
       'asr-models',
+      'speech-speed.json',
       'local-llm',
       'models',
       'speech-packs',
       'voxtral-audio',
       'whisper-sherpa',
       'cohere-sherpa',
+      'tinyasr',
       'managed-node',
       'managed-cli',
       'vcredist',
       'skills-overrides',
       'run',
       'component-offload-receipts.json',
-      'speech-backup-state.json'
+      'speech-backup-state.json',
+      'speech-speed.json'
     ],
     evidence: [
+      'src/shared/tinyasr-packs',
       'src/main/speech-pack-bootstrap',
       'src/main/features/components/speech-pack/auto-backup',
       'src/main/features/components/speech-pack/speech-backup-state',
       'src/main/asr-model-download',
+      'src/main/lifecycle/speech-speed-wiring',
       'src/main/voxtral-provisioner',
       'src/main/whisper-device-provisioner',
       'src/main/llm/local-models',
@@ -643,7 +681,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'personal',
     title: 'Local workflows, memos and rules',
     reads:
-      'Your recap templates, auto-filing rules, voice memos, webhook settings, voice routes, and import dedupe hashes.',
+      'Your recap templates, auto-filing rules, voice memos, webhook settings, voice routes, and import dedupe hashes. Voice memos are always saved encrypted.',
     storedAt: ON_THIS_MAC,
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',

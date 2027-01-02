@@ -7,6 +7,7 @@ import { retiringMeeting } from './lib/retiring-meeting'
 import * as meetingSession from './lib/meeting-session'
 import { InterventionGate } from './lib/intervention-gate'
 import { startShadowPregeneration, type ShadowPregenerationArgs } from './lib/use-intervention-wiring'
+import { createMicOnlyOnce } from './lib/listen-preflight'
 import { readModuleSource } from '../../test-helpers/module-source'
 
 const appText = [
@@ -254,7 +255,8 @@ function makeHarness() {
     setCaptureError: vi.fn(),
     setPastMeeting: vi.fn(),
     setConsentObjectionStopped: vi.fn(),
-    setDemoDismissed: vi.fn()
+    setDemoDismissed: vi.fn(),
+    startWatchdog: { disarm: vi.fn() }
   }
   const lines = MEETING_A_LINES.map((line) => ({ ...line }))
   context = vm.createContext({
@@ -302,6 +304,8 @@ function makeHarness() {
       fail: vi.fn()
     },
     suggest: { answer: null, run: vi.fn(), clear: vi.fn(), cancel: vi.fn() },
+    recap: { answer: null, cancel: vi.fn(() => null), clear: vi.fn() },
+    cancelForExit: vi.fn(() => null),
     speculative: { answer: initialAnswer, run: speculativeRun, clear: speculativeClear },
     followup: { clear: vi.fn() },
     coaching: { clear: vi.fn() },
@@ -334,6 +338,7 @@ function makeHarness() {
     captureError: null,
     transcriptShown: false,
     pastMeeting: null,
+    rightsStart: createMicOnlyOnce(),
     cloudConsentFlow: {
       authorizeSettingsStart: vi.fn(() => true)
     },
@@ -526,7 +531,7 @@ describe('actual App speculative meeting lifecycle', () => {
         projectedId: projected?.id ?? null
       }).toEqual({
         pendingBeforeReset: true,
-        ownerAdvanced: true,
+        ownerAdvanced: false, // a running meeting keeps its id until its drain has saved it
         staleAnswerStillAvailable: true,
         adopted: false,
         projectedId: null

@@ -9,32 +9,46 @@
  * - GDPR-safe AX Active-Speaker + Hungarian speaker attribution helper
  * - 500ms Main-Thread Stall Monitor, generation-fenced Power Transition Coordinator & Time Machine cache exclusion
  */
+import { isMeetingPausedNow } from './meeting-phase-wiring'
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import {
-  desktopCapturer,
-  powerMonitor,
-  systemPreferences,
-  type BrowserWindow,
-  type IpcMain,
-  type IpcMainEvent,
-  type IpcMainInvokeEvent
-} from 'electron'
+import { powerMonitor, type BrowserWindow, type IpcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import type { Settings } from '@shared/ipc'
+import type { PersonEntity } from '@shared/brain'
 import type { LocalMcpStatus, MeetingWebhookConfig, MeetingWebhookEvent, VoiceCommandRoute } from '@shared/local-tools'
 import {
   DEFAULT_MEETING_DETECTION_CONFIG,
   type AutoStopReason,
   type MeetingDetectionConfig
 } from '@shared/meeting-workflows'
+import { enqueueIngest } from '../brain/ingest'
+import { decryptSecret, encryptSecret } from '../secrets'
 import { loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
+import { isUsersEntry } from '../brain/who-said'
 import type { ExternalPreBriefEnrichment } from '../calendar/external-prebrief'
 import { getLatestMeetingAlertCalendar, parseCalendarStartMs } from '../calendar/meeting-alert'
-import { listMeetings } from '../history-read'
+import { listMeetings, readMeetings } from '../history-read'
+import { spokenWordCount } from '../features/meetings/legacy-transcript'
+import { resolveMeetingsFolder } from '../transcripts'
+import {
+  saveImportedTranscripts,
+  saveImportedZoomMeetings,
+  type ImportedMeetingDeps
+} from '../features/import/save-imported-meetings'
+import { canRetainImportedTranscript } from '../import-retention-policy'
+import { isErasureFenced } from '../memory-partition/erasure-fence'
+import { localMark } from '../memory-partition/item-owner'
+import { saveMeeting } from '../transcripts'
 import { presentOpenDialogOverOverlay } from '../import-audio'
-import { detectMcpClients, installMcpClient, uninstallMcpClient } from '../features/local-mcp/mcp-client-installer'
+import {
+  detectMcpClients,
+  installMcpClient,
+  refreshMcpClients,
+  uninstallMcpClient
+} from '../features/local-mcp/mcp-client-installer'
 import { LocalMcpServer } from '../features/local-mcp/mcp-server'
+import { offerDetectedCall } from '../features/meetings/call-offer'
 import { createAutoFilingRuleStore } from '../features/meetings/meeting-auto-filer'
 import { continueMeetingFile, saveScratchpadToMeetingFile } from '../features/meetings/meeting-continuation'
 import { createMeetingDetector } from '../features/meetings/meeting-detector'
@@ -45,7 +59,15 @@ import {
   subscribeMeetingSpeechActivity,
   type LinkedCalendarWindow
 } from '../features/meetings/smart-auto-stop-controller'
-import { buildDailyDigest, type DigestDictationItem, type DigestMeetingItem } from '../features/memos/daily-digest'
+import { openWindowTitles } from '../open-window-titles'
+import { noteCallWindowTitles } from '../recording-invite'
+import {
+  buildDailyDigest,
+  meetingsOfDay,
+  localDay,
+  type DigestDictationItem,
+  type DigestMeetingItem
+} from '../features/memos/daily-digest'
 import { createVoiceMemoStore } from '../features/memos/voice-memo-store'
 import { PhoneCompanionLanServer } from '../features/phone-companion/lan-server'
 import {
@@ -60,6 +82,7 @@ import { createMainStallMonitor } from '../infra/scheduler/main-stall-monitor'
 import { startMeetingDetectPoll } from '../infra/scheduler/meeting-detect-poll'
 import { startSmartAutoStopPoll } from '../infra/scheduler/smart-auto-stop-poll'
 import { registerExternalImportIpc } from '../ipc/external-import-ipc'
+import { readDictationDatabase } from '../features/import/read-dictation-database'
 import { registerLocalToolsIpc } from '../ipc/local-tools-ipc'
 import { registerMeetingWorkflowsIpc } from '../ipc/meeting-workflows-ipc'
 import { gateOverlaySender, type AuthorizeSender, type SenderEventLike } from '../ipc/sender-auth'
@@ -71,9 +94,12 @@ export interface NextWaveWiringDeps {
   authorizeSender: AuthorizeSender
   requireAuth: () => boolean
   userDataDir: string
+  /** The app's own secret sealing (`encryptSecret` / `decryptSecret`). */
+  seal: (plain: string) => Buffer
+  open: (sealed: Buffer) => string
   getMainWindow: () => BrowserWindow | null
   isListening: () => boolean
-  listSavedMeetings: () => Promise<DigestMeetingItem[]>
+  listSavedMeetings: (day: string) => Promise<DigestMeetingItem[]>
   searchMeetings: (query: string, limit?: number) => Promise<unknown>
   getMeeting: (id: string) => Promise<unknown>
   searchBrain: (query: string, limit?: number) => Promise<unknown>
@@ -90,6 +116,11 @@ export interface NextWaveWiringDeps {
   now?: () => number
   logWarn?: (msg: string, detail?: unknown) => void
   logError?: (msg: string, detail?: unknown) => void
+  /** Writers for imported transcripts and Zoom recordings; without them nothing is saved. */
+  importedMeetings?: Pick<
+    ImportedMeetingDeps,
+    'getSettings' | 'saveMeeting' | 'enqueueIngest' | 'accountMark' | 'erased'
+  >
 }
 
 export interface NextWaveRuntime {
@@ -206,7 +237,15 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const outbox = new MeetingWebhookOutbox({ filePath: join(dataRoot, 'webhook-outbox.json') })
   const templates = createRecapTemplateStore(join(dataRoot, 'recap-templates.json'))
   const autoFiler = createAutoFilingRuleStore(join(dataRoot, 'auto-filing-rules.json'))
-  const voiceMemos = createVoiceMemoStore(join(dataRoot, 'voice-memos.json'))
+  // Always sealed, whatever the transcript setting says: no other program reads this file.
+  const voiceMemos = createVoiceMemoStore(join(dataRoot, 'voice-memos.json'), {
+    cipher: {
+      encrypt: (plain) => deps.seal(plain).toString('base64'),
+      decrypt: (sealed) => deps.open(Buffer.from(sealed, 'base64'))
+    }
+  })
+  // In the background: a file that cannot be sealed now stays as it is and is tried again at the next start.
+  void voiceMemos.sealPlainFile().catch(() => deps.logWarn?.('[voice-memos] the file could not be sealed yet'))
   const detector = createMeetingDetector()
 
   let detectConfigCache: MeetingDetectionConfig = { ...DEFAULT_MEETING_DETECTION_CONFIG }
@@ -214,23 +253,6 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
     detectConfigCache = { ...DEFAULT_MEETING_DETECTION_CONFIG, ...cfg }
   })
   let detectConfigWriteChain: Promise<unknown> = Promise.resolve()
-
-  const defaultProbeOpenWindowTitles = async (): Promise<readonly string[] | null> => {
-    if (!desktopCapturer || typeof desktopCapturer.getSources !== 'function') return null
-    if (process.platform === 'darwin') {
-      if (typeof systemPreferences?.getMediaAccessStatus !== 'function') return null
-      if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') return null
-    }
-    try {
-      const sources = await desktopCapturer.getSources({
-        types: ['window'],
-        thumbnailSize: { width: 0, height: 0 }
-      })
-      return sources.map((s) => s.name)
-    } catch {
-      return null
-    }
-  }
 
   const defaultGetLinkedCalendar = (sessionStartedAt: number): LinkedCalendarWindow | null => {
     const snap = getLatestMeetingAlertCalendar()
@@ -241,7 +263,13 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const smartAutoStop = createSmartAutoStopController({
     getConfig: () => detectConfigCache,
     isListening: () => deps.isListening(),
-    probeOpenWindowTitles: deps.probeOpenWindowTitles ?? defaultProbeOpenWindowTitles,
+    isPaused: isMeetingPausedNow,
+    // The same probe is the evidence of which meeting this recording is.
+    probeOpenWindowTitles: async () => {
+      const titles = await (deps.probeOpenWindowTitles ?? openWindowTitles)()
+      noteCallWindowTitles(titles)
+      return titles
+    },
     getForegroundTitle: deps.getForegroundTitle,
     getLinkedCalendar: deps.getLinkedCalendar ?? defaultGetLinkedCalendar,
     stopListening: (reason) => deps.stopListening?.(reason),
@@ -252,9 +280,9 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const unsubscribeSpeech = subscribeMeetingSpeechActivity((atMs) => smartAutoStop.noteSpeechActivity(atMs))
 
   const buildDigestForDate = async (date?: string) => {
-    const iso = date || new Date().toISOString().slice(0, 10)
+    const iso = date || localDay(new Date())
     const [meetings, memos, dictations] = await Promise.all([
-      deps.listSavedMeetings().catch(() => []),
+      deps.listSavedMeetings(iso),
       voiceMemos.list().catch(() => []),
       deps.listDictations(100).catch(() => [])
     ])
@@ -288,12 +316,21 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
     }
   })
 
+  const mcpSpec = () => ({ url: mcpServer.getUrl(), bearerToken: mcpServer.getToken() })
+
+  // A start makes a new key: the programs set up earlier get it, or they would be refused.
+  const startMcpServer = async (port?: number): Promise<void> => {
+    if (mcpServer.isRunning()) return
+    await mcpServer.start(port)
+    await refreshMcpClients(mcpSpec())
+  }
+
   const resolveMcpStatus = async (): Promise<LocalMcpStatus> => ({
     enabled: mcpServer.isRunning(),
     port: mcpServer.getPort(),
     url: mcpServer.getUrl(),
     tokenPreview: mcpServer.isRunning() ? mcpServer.getTokenPreview() : '',
-    clients: await detectMcpClients()
+    clients: await detectMcpClients(undefined, mcpServer.isRunning() ? mcpSpec() : undefined)
   })
 
   registerLocalToolsIpc({
@@ -304,18 +341,15 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
       getStatus: resolveMcpStatus,
       async setEnabled(enabled, port) {
         if (enabled) {
-          if (!mcpServer.isRunning()) await mcpServer.start(port)
+          await startMcpServer(port)
         } else if (mcpServer.isRunning()) {
           await mcpServer.stop()
         }
         return resolveMcpStatus()
       },
       async installClient(clientId) {
-        if (!mcpServer.isRunning()) await mcpServer.start()
-        const res = await installMcpClient(clientId, {
-          url: mcpServer.getUrl(),
-          bearerToken: mcpServer.getToken()
-        })
+        await startMcpServer()
+        const res = await installMcpClient(clientId, mcpSpec())
         return { status: await resolveMcpStatus(), backupPath: res.backupPath }
       },
       async uninstallClient(clientId) {
@@ -433,9 +467,9 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
       }),
     saveScratchpadNotes: (input) => saveScratchpadToMeetingFile(input.filePath, input.notes, input.timestamp),
     voiceMemos,
-    getDigestSources: async () => {
+    getDigestSources: async (date) => {
       const [meetings, dictations] = await Promise.all([
-        deps.listSavedMeetings().catch(() => []),
+        deps.listSavedMeetings(date),
         deps.listDictations(100).catch(() => [])
       ])
       return { meetings, dictations }
@@ -447,6 +481,12 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
     const existing = new Set(await importedHashesStore.read())
     for (const h of hashes) existing.add(h)
     await importedHashesStore.write([...existing])
+  }
+  const importedMeetings: ImportedMeetingDeps | undefined = deps.importedMeetings && {
+    ...deps.importedMeetings,
+    rememberHashes,
+    signedIn: deps.requireAuth,
+    logWarn: (message, detail) => deps.logWarn?.(message, detail)
   }
 
   registerExternalImportIpc({
@@ -470,50 +510,44 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
       })
       return res.canceled ? null : (res.filePaths[0] ?? null)
     },
+    sqliteReader: readDictationDatabase,
+    recordingImportBlocked: () =>
+      importedMeetings !== undefined && !canRetainImportedTranscript(importedMeetings.getSettings()),
     getExistingHashes: async () => new Set(await importedHashesStore.read()),
-    persistZoomMeetings: async (items) => {
-      for (const item of items) {
-        const transcript = item.transcriptText || item.chatText || `Imported Zoom recording: ${item.title}`
-        await voiceMemos.create({
-          title: item.title,
-          transcript,
-          durationSec: 0,
-          source: 'desktop',
-          tags: ['imported', 'zoom']
-        })
-      }
-      await rememberHashes(items.map((i) => i.contentHash))
-    },
-    persistTranscripts: async (items) => {
-      for (const item of items) {
-        await voiceMemos.create({
-          title: item.title,
-          transcript: item.text,
-          durationSec: 0,
-          source: 'desktop',
-          tags: ['imported', item.format]
-        })
-      }
-      await rememberHashes(items.map((i) => i.contentHash))
-    },
+    persistZoomMeetings: async (items) =>
+      importedMeetings ? saveImportedZoomMeetings(importedMeetings, items) : { failed: items.length },
+    persistTranscripts: async (items) =>
+      importedMeetings ? saveImportedTranscripts(importedMeetings, items) : { failed: items.length },
     persistDictations: async (items) => {
-      for (const item of items) {
-        await voiceMemos.create({
+      const memos = await voiceMemos.createMany(
+        items.map((item) => ({
           title: item.appName ? `Imported dictation (${item.appName})` : 'Imported dictation',
           transcript: item.text,
           durationSec: 0,
           source: 'desktop',
-          tags: ['imported', 'dictation']
-        })
-      }
-      await rememberHashes(items.map((i) => i.contentHash))
+          tags: ['imported', 'dictation'],
+          createdAt: item.createdAt
+        }))
+      )
+      await rememberHashes(items.filter((_, i) => memos[i]).map((item) => item.contentHash))
+      return { failed: memos.filter((memo) => !memo).length }
     }
   })
 
   const detectPoll = startMeetingDetectPoll({
     isEnabled: () => detectConfigCache.autoDetectCalls,
     isListening: () => deps.isListening(),
-    poll: async () => undefined
+    poll: () =>
+      offerDetectedCall({
+        detector,
+        getConfig: () => detectConfigCache,
+        isSignedIn: deps.requireAuth,
+        isListening: () => deps.isListening(),
+        probeOpenWindowTitles: deps.probeOpenWindowTitles ?? openWindowTitles,
+        getLinkedCalendar: (now) => (deps.getLinkedCalendar ?? defaultGetLinkedCalendar)(now),
+        notify: deps.notify
+      }),
+    onError: (err) => deps.logWarn?.('[call-detect] poll failed', err instanceof Error ? err.message : String(err))
   })
 
   const smartAutoStopPoll = startSmartAutoStopPoll({
@@ -634,21 +668,27 @@ export function createProductionNextWaveWiring(host: {
     authorizeSender,
     requireAuth: host.requireAuth,
     userDataDir: host.userDataDir,
+    seal: encryptSecret,
+    open: decryptSecret,
     getMainWindow: host.getMainWindow,
-    isListening: host.isListening,
-    listSavedMeetings: async () => {
-      const rows = await listMeetings().catch(() => [])
-      return rows.slice(0, 60).map((row) => ({
-        id: row.file,
-        title: row.title || 'Meeting',
-        timestamp: row.date || new Date().toISOString(),
-        durationSec: typeof row.durationMin === 'number' ? row.durationMin * 60 : undefined,
-        preview: row.topics?.join(', ') || ''
-      }))
+    importedMeetings: {
+      getSettings: host.getSettings,
+      saveMeeting,
+      enqueueIngest: (file, assertAdmission) => enqueueIngest(file, undefined, assertAdmission),
+      accountMark: localMark,
+      erased: isErasureFenced
     },
+    isListening: host.isListening,
+    // A list that cannot be read throws: the local tools then answer "failed", never "no meetings".
+    listSavedMeetings: async (day) =>
+      meetingsOfDay(day, await listMeetings(), async (files) => {
+        const read = await readMeetings(resolveMeetingsFolder(host.getSettings()), files)
+        // The count only: no transcript text goes into the digest.
+        return read.map((meeting) => (meeting?.text ? spokenWordCount(meeting.text) : undefined))
+      }),
     searchMeetings: async (query, limit = 10) => {
       const q = query.trim().toLowerCase()
-      const rows = await listMeetings().catch(() => [])
+      const rows = await listMeetings()
       return rows
         .filter((r) =>
           `${r.title} ${(r.topics ?? []).join(' ')} ${(r.participants ?? []).join(' ')}`.toLowerCase().includes(q)
@@ -656,7 +696,7 @@ export function createProductionNextWaveWiring(host: {
         .slice(0, limit)
     },
     getMeeting: async (id) => {
-      const rows = await listMeetings().catch(() => [])
+      const rows = await listMeetings()
       return rows.find((r) => r.file === id) ?? null
     },
     searchBrain: async (query, limit = 10) => {
@@ -679,11 +719,17 @@ export function createProductionNextWaveWiring(host: {
       const s = host.getSettings()
       const q = name.trim().toLowerCase()
       const slugs = await loadEntitySlugs(s, 'person').catch(() => [])
-      for (const slug of slugs.slice(0, 80)) {
+      const found: PersonEntity[] = []
+      for (const slug of q ? slugs : []) {
         const p = await loadPerson(s, slug).catch(() => null)
-        if (p && p.name.toLowerCase().includes(q)) return p
+        if (p && !isUsersEntry(p, s) && p.name.toLowerCase().includes(q)) found.push(p)
       }
-      return null
+      const exact = found.filter((p) => p.name.trim().toLowerCase() === q)
+      const matches = exact.length > 0 ? exact : found
+      // Several people answer to the name: they are listed, none is picked.
+      if (matches.length > 1) return { matches: matches.slice(0, 20).map((p) => ({ name: p.name })) }
+      const person = matches[0]
+      return person ? { ...person, stance_trail: person.stance_trail.filter((t) => t.said) } : null
     },
     listCommitments: async (status = 'open', limit = 20) => {
       const s = host.getSettings()

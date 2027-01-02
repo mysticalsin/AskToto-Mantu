@@ -10,13 +10,15 @@
  * Policy, labelled ASSUMED until the owner reviews it (every cell is data, so flipping one is a one-line change):
  *  - Kept after erasure: the audit hash chain (content-free), the erasure receipt log (it is the proof), the
  *    identity folder (partition ledger, owner salt, erasure fence: needed to recognise the owner and keep the
- *    fence), and settings (a reset is G20's archive flow).
+ *    fence), and settings (a reset is G20's archive flow; the profiles it set aside are erased).
  *  - Ask and conversation history has no persisted store: turns live in memory and in the encrypted meeting files.
  *  - Not owner data, so not listed: model packs, the managed Node/CLI installs, the licence cache, machine id and
  *    key files, the boot sentinel and sidecar run state.
  *
  * Pure and Electron free.
  */
+
+import { SETTINGS_STORES, type SettingsStoreId } from './data-store-settings-rows'
 
 export type DataStoreId =
   | 'meetings'
@@ -64,7 +66,7 @@ export type DataStoreId =
   | 'audit-log'
   | 'erasure-receipts'
   | 'identity'
-  | 'settings'
+  | SettingsStoreId
   | 'memory-server'
   | 'operator-records'
   | 'cloud-sync-copies'
@@ -236,14 +238,14 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'dictation-assist',
-    label: 'Interrupted dictation clip recovery and local voice insights',
+    label: 'Local voice insights (counts only, never words)',
     dataClass: 'dictation',
     location: 'user-data',
     encryptedAtRest: 'never',
     scope: 'device',
     exportable: false,
     phase: 2,
-    recreatedBy: ['dictation recovery', 'voice insights'],
+    recreatedBy: ['voice insights'],
     names: ['dictation-recovery', 'dictation-insights'],
     owner: 'lifecycle/dictation-assist-wiring.ts',
     paths: ['dictation-recovery', 'dictation-insights']
@@ -416,7 +418,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'general-answer-cache',
-    label: 'Cached general answers (zero-token reuse)',
+    label: 'Remembered answers (zero-token reuse)',
     dataClass: 'cache',
     location: 'user-data',
     encryptedAtRest: 'always',
@@ -558,7 +560,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'mcp-push-queue',
-    label: 'Queued tool pushes',
+    label: 'Tool push queue from older versions',
     dataClass: 'outbox',
     location: 'user-data',
     encryptedAtRest: 'never',
@@ -566,7 +568,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     phase: 1,
     recreatedBy: ['tool push'],
     names: ['mcp-push-queue.json'],
-    owner: 'mcp/pushQueue.ts',
+    owner: 'lifecycle/mcp-push-queue-runtime.ts',
     paths: ['mcp-push-queue.json']
   }),
   row({
@@ -727,18 +729,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['identity'],
     owner: 'memory-partition/partition-ledger.ts'
   }),
-  row({
-    id: 'settings',
-    label: 'Settings',
-    dataClass: 'receipt',
-    location: 'user-data',
-    encryptedAtRest: 'always',
-    scope: 'device',
-    erase: 'retain',
-    reason: 'reset-is-profile-recovery',
-    names: ['settings.json'],
-    owner: 'store.ts'
-  }),
+  ...SETTINGS_STORES,
   row({
     id: 'memory-server',
     onMeetingDelete: 'external',
@@ -831,7 +822,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     label: 'Local workflow rules, templates, webhooks, and voice memos',
     dataClass: 'memory',
     location: 'user-data',
-    encryptedAtRest: 'never',
+    encryptedAtRest: 'never', // for the folder; voice-memos.json alone is always sealed
     scope: 'device',
     phase: 2,
     recreatedBy: ['saving a workflow rule, template, webhook, or voice memo'],
